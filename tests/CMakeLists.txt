@@ -1423,6 +1423,29 @@ if(UVRPC_BASH_EXECUTABLE)
         RUN_SERIAL TRUE)
 endif()
 
+# Scale-out unit: independent instances on separate loops in separate threads.
+# The library creates no threads; this checks the instances really are
+# independent (no shared mutable state). TSan-friendly: link pthread is enough.
+add_executable(multiloop_threads
+    acceptance/multiloop_threads.c
+)
+target_link_libraries(multiloop_threads
+    uvrpc
+    pthread
+    m
+    rt
+)
+target_include_directories(multiloop_threads
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+add_test(NAME multiloop_threads COMMAND multiloop_threads)
+set_tests_properties(multiloop_threads PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 120)
+
 # UDP with many peers: the server's per-peer address table must route every
 # echo back to the peer that sent it. Stop-and-wait with bounded resends keeps
 # the assertion exact even if loopback drops a datagram.

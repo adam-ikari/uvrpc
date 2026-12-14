@@ -103,6 +103,23 @@ cmake --build build -j$(nproc)
 | --- | --- |
 | `streaming_demo.c` | 服务端用 `uvrpc_request_send_response_more()` 连发多帧，客户端用 `uvrpc_response_is_stream_more()` / `..._is_stream_end()` 判断结束 |
 
+## 微服务组合
+
+| 示例 | 说明 |
+| --- | --- |
+| `minimal_gateway.c` | 最小的服务组合：frontend 的 handler 内调用 backend，再回包给客户端 |
+
+```bash
+./dist/bin/minimal_gateway
+# client: quad(10) call rc=0
+# frontend: quad(10) forwarded -> double(10) = 20 -> reply 40
+# gateway: quad(10) -> 40 (expected 40) OK
+```
+
+两个服务与两个客户端共用一个 loop，无线程无锁。要点在于 handler
+内可以发起并等待 RPC：`uvrpc_request_t` 是派发函数的栈对象，不能存起来
+异步回包，所以同步等待是组合调用的可行方式。
+
 ## 异步与并发
 
 | 示例 | 说明 |

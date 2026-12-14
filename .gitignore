@@ -2,6 +2,7 @@
 build/
 build-asan/
 build-tls*/
+build-tsan/
 build-grpc/
 build-ubsan/
 build-verify/

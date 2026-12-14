@@ -24,6 +24,7 @@ gateway_demo|
 log_service_demo|
 log_simple_demo|
 loop_injection_example|Response: Hello from injected loop!
+minimal_gateway|gateway: quad(10) -> 40 (expected 40) OK
 msgid_demo|
 sameloop_rpc_demo|
 scenario_1_simple_request_response|Result: 30

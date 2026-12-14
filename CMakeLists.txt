@@ -475,6 +475,8 @@ add_subdirectory(benchmark)
     # Basic RPC examples
     create_example_target(simple_server)
     create_example_target(simple_client)
+    # Service composition: a frontend handler that calls a backend over RPC.
+    create_example_target(minimal_gateway)
     create_example_target(simple_inproc)
     create_example_target(udp_rpc_demo)
     create_example_target(sameloop_rpc_demo)
