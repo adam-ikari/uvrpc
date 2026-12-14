@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [transport, uvbus, maintenance, review-process]
 created: "2026-10-12T07:25:21"
-updated: "2026-11-26T11:05:17"
+updated: "2026-12-08T12:03:23"
 ---
 
 <!-- compiled_truth -->
@@ -144,4 +144,10 @@ updated: "2026-11-26T11:05:17"
   kind: evidence
   summary: "负控：前缀最高字节位移错一位后 boundary_values 变红；恢复后 207/207 ctest、CI 456 job 全绿"
   source: "2026-11-26 ctest + CI run 45745905381"
+  affects: [sibling-transports-must-be-diffed]
+
+- time: 2026-12-08T12:03:23
+  kind: decision
+  summary: "第七次：uv_write/uv_udp_send 同步失败时，TCP 把 UV_ENOBUFS 映射为 UVBUS_ERROR_BUFFER_FULL（RPC 层再转成 TRANSPORT_BUSY），IPC 和 UDP 一律返回 UVBUS_ERROR_IO，调用方的背压处理在后者上永远不触发。已统一映射，并用 --wrap=uv_write/uv_udp_send 的新负向测试 review_write_failure 钉住：旧代码在 IPC/UDP 两条上红，新代码绿。"
+  source: "2026-12-08 实际使用验证 / tests/acceptance/review_write_failure.c"
   affects: [sibling-transports-must-be-diffed]

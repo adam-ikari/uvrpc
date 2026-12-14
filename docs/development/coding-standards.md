@@ -398,6 +398,16 @@ static_assert(IS_POWER_OF_TWO(MAX_PENDING_REQUESTS),
 uvrpc_server_t* uvrpc_server_create(uvrpc_config_t* config);
 ```
 
+### 5. Every New Symbol Needs a Consumer
+
+Before a change lands, grep each declaration and struct field you added for a reader or caller:
+
+```bash
+grep -rn 'uvbus_tls_peer_cert' src tests examples
+```
+
+A function nobody calls, a field that is only written, or a typedef with no user is not "for later": it is dead weight that has to be maintained and reviewed. Delete it. The compiler does not report these (they are not `static`, or the write has no side effect), so the check has to be explicit -- an abstraction is only extracted when the second consumer appears.
+
 ## Doxygen Special Commands
 
 ### Grouping Related Functions

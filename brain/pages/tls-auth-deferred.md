@@ -5,15 +5,31 @@ category: decision
 status: active
 tags: [security, scope, roadmap]
 created: "2026-11-23T21:37:51"
-updated: "2026-11-24T07:46:25"
+updated: "2026-12-11T16:47:28"
 ---
 
 <!-- compiled_truth -->
-TLS、认证、加密、重放防护、服务发现等网关层能力**不属于 uvrpc**。这是库定位，不是临时延后项：uvrpc 是与 libuv 单线程 loop 契合的低层 RPC + 传输库，不是开箱即用的服务框架、网关或服务网格。安全边界由外部网关或 Sidecar 提供；不可信网络不是靠给库加 TLS 选项来解决。
+## 现状（2026-12-11，mTLS 强制，最小能力）
 
-现行线格式只有 `msgid/type/method/data`，TCP/UDP/IPC 传明文帧；当前适用边界为可信网络或进程内通信。只有项目定位本身改变时才重新评估这整组能力，不能把它们塞回生产级差距清单。本决策独立于 [[minimal-rpcframe-schema]] 与 [[uvbus-transport-abstraction]]。
+用户要求加 TLS，且**开启 TLS 就必须使用 mTLS**。TLS 是可选编译特性，一旦启用没有单向模式：
 
-生产就绪评估剩余关注点：发布版本落后、CI 门禁缺口、诊断语义弱。UDP 长跑容量治理已由空闲 peer 过期闭合。
+- 构建选项 `UVRPC_ENABLE_TLS`（默认 OFF）。OFF 时默认构建不依赖任何 TLS 库。
+- ON 时用 mbedTLS（vendored submodule，产物 `deps/mbedtls/build`），只作用于 **TCP** 传输。
+- API：`uvbus_config_set_tls()` / `uvrpc_config_set_tls()`，只收**内存 PEM**：`ca_pem`、`cert_pem`、`key_pem` 三者必填，另可给 `server_name`（客户端 SNI 与主机名校验）。不读文件；PEM 寿命需覆盖 bus 整个生命周期。
+- 双方都出示证书，双方都用 `ca_pem` 验证对端（`MBEDTLS_SSL_VERIFY_REQUIRED`）。
+- 门禁：`tests/acceptance/tls_roundtrip.c`（仅 TLS-ON 注册）：mTLS 成功、不可信服务端被拒、不可信客户端被拒。
+
+## 最小能力原则
+
+UVRPC 只提供最小的 TLS 框架：mTLS 加密与证书验证。更细的证书策略（过期/主机名/吊销的专门用例、轮换、签发）由使用者按需实现，不继续堆进本库的测试面。
+
+## 仍然不属本库
+
+认证/授权、重放防护、服务发现、密钥轮换与管理、证书签发（PKI）。这些依旧由外部网关或应用层提供。
+
+## 证据
+
+- 2026-12-11：TLS-ON 216/216，TLS-OFF 215/215，valgrind 无 definite 泄漏。
 
 
 ## Timeline
@@ -40,4 +56,40 @@ TLS、认证、加密、重放防护、服务发现等网关层能力**不属于
   kind: decision
   summary: "User reaffirmed: TLS/auth are gateway-layer work; uvrpc is not an out-of-box framework, so these are non-goals rather than deferred production gaps"
   source: user decision 2026-11-24
+  affects: [tls-auth-deferred]
+
+- time: 2026-12-11T14:22:26
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: "用户需求变更 2026-12-11：添加 TLS"
+  affects: [tls-auth-deferred]
+
+- time: 2026-12-11T14:22:26
+  kind: reversal
+  summary: "用户要求加 TLS。改为可选编译特性 UVRPC_ENABLE_TLS（默认 OFF），mbedTLS + 内存 PEM，仅 TCP，支持单向与可选 mTLS。认证/重放防护/服务发现仍不属本库。"
+  source: "用户需求变更 2026-12-11"
+  affects: [tls-auth-deferred]
+
+- time: 2026-12-11T15:01:10
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: "用户要求 2026-12-11：UVRPC_ENABLE_TLS 必须使用 mTLS"
+  affects: [tls-auth-deferred]
+
+- time: 2026-12-11T15:01:10
+  kind: reversal
+  summary: "用户要求 TLS 必须使用 mTLS：去掉单向模式与 verify_peer/require_client_cert 开关，ca/cert/key 三者必填，双向强制验证。"
+  source: "用户要求 2026-12-11"
+  affects: [tls-auth-deferred]
+
+- time: 2026-12-11T16:47:28
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: "用户要求 2026-12-11：最小能力，扩展交给使用者"
+  affects: [tls-auth-deferred]
+
+- time: 2026-12-11T16:47:28
+  kind: decision
+  summary: "范围收敛：TLS 只保留最小 mTLS 框架；过期证书、主机名等更细的证书策略与负向测试交给使用者实现，不再扩展本库测试面。"
+  source: "用户 2026-12-11"
   affects: [tls-auth-deferred]

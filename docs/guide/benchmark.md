@@ -123,6 +123,29 @@ round-trip actually cost you. Measured alongside the table below: direct
 overhead is three orders of magnitude below one round trip, so the cost of an
 in-process call is framing and queue turn, not the pointer hop.
 
+## UDP many peers (capacity reference, not a gate)
+
+```bash
+./dist/bin/udp_many_peers [clients] [--quiet]
+```
+
+Every client sends one datagram per round and waits for the echo before the
+next one, resending if it does not arrive. This exercises the server's
+per-peer address table rather than raw throughput: each client has its own
+source port, so a mis-routed echo leaves a round incomplete. Measured on an
+AMD Ryzen 7 5800H, Linux, 2026-12-14, default build:
+
+| clients | turns | server_recv | resends | incomplete | elapsed |
+|---------|-------|-------------|---------|------------|---------|
+| 64      | 10    | 256         | 0       | 0          | 3 ms    |
+| 256     | 221   | 1024        | 306     | 0          | 16 ms   |
+| 512     | 520   | 2048        | 918     | 0          | 34 ms   |
+
+`server_recv` equals clients x 4 rounds exactly, so the resends are real loss
+of the **echo** direction, absorbed by the retry. Only `incomplete == 0` is
+asserted; the resend count is a loss indicator under burst and will move with
+the host, so do not gate on it.
+
 ## Reference numbers
 
 Release build, `-O2`, system allocator, single thread, 8-byte payload, 50,000
