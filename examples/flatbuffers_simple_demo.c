@@ -5,6 +5,7 @@
 
 #include "../include/uvrpc.h"
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -64,8 +65,8 @@ int main(int argc, char** argv) {
     /* Wait for connection */
     int iterations = 0;
     while (!g_connected && g_running && iterations < 100) {
-        uv_run(&loop, UV_RUN_DEFAULT);
-        uv_stop(&loop);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(5000);
         iterations++;
     }
 
@@ -83,8 +84,8 @@ int main(int argc, char** argv) {
     /* Wait for response */
     iterations = 0;
     while (g_running && iterations < 50) {
-        uv_run(&loop, UV_RUN_DEFAULT);
-        uv_stop(&loop);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(5000);
         iterations++;
     }
 

@@ -30,19 +30,26 @@ static void on_all_promise_complete(uvrpc_promise_t* promise, void* user_data) {
         uvrpc_promise_get_result(promise, &result, &result_size);
         
         if (result && result_size > 0) {
-            int count = *(int*)result;
+            /* The combined blob is packed: an int count, then per result a
+             * size_t followed by that result's bytes. Nothing pads it, so a
+             * cast-and-dereference is a misaligned load (UBSan reports it);
+             * multi-byte fields are read with memcpy. */
+            int count = 0;
+            memcpy(&count, result, sizeof(count));
             printf("[Promise.all] Result count: %d\n", count);
             
             uint8_t* ptr = result + sizeof(int);
             for (int i = 0; i < count; i++) {
-                size_t size = *(size_t*)ptr;
-                ptr += sizeof(size_t);
+                size_t size = 0;
+                memcpy(&size, ptr, sizeof(size));
+                ptr += sizeof(size);
                 
                 if (size > 0 && size == sizeof(int)) {
-                    int value = *(int*)ptr;
+                    int value = 0;
+                    memcpy(&value, ptr, sizeof(value));
                     printf("[Promise.all] Result %d: %d\n", i, value);
-                    ptr += size;
                 }
+                ptr += size;
             }
         }
     } else if (uvrpc_promise_is_rejected(promise)) {
@@ -88,25 +95,31 @@ static void on_all_settled_promise_complete(uvrpc_promise_t* promise, void* user
         uvrpc_promise_get_result(promise, &result, &result_size);
         
         if (result && result_size > 0) {
-            int count = *(int*)result;
+            /* Same packed layout as above, with a 1-byte status before each
+             * entry -- so every following multi-byte field is unaligned. */
+            int count = 0;
+            memcpy(&count, result, sizeof(count));
             printf("[Promise.allSettled] Result count: %d\n", count);
             
             uint8_t* ptr = result + sizeof(int);
             for (int i = 0; i < count; i++) {
-                uint8_t status = *(uint8_t*)ptr;
+                uint8_t status = *ptr;
                 ptr += sizeof(uint8_t);
                 
                 if (status == 1) { /* fulfilled */
-                    size_t size = *(size_t*)ptr;
-                    ptr += sizeof(size_t);
+                    size_t size = 0;
+                    memcpy(&size, ptr, sizeof(size));
+                    ptr += sizeof(size);
                     
                     if (size > 0 && size == sizeof(int)) {
-                        int value = *(int*)ptr;
+                        int value = 0;
+                        memcpy(&value, ptr, sizeof(value));
                         printf("[Promise.allSettled] Promise %d: fulfilled with value %d\n", i, value);
-                        ptr += size;
                     }
+                    ptr += size;
                 } else if (status == 2) { /* rejected */
-                    int32_t error_code = *(int32_t*)ptr;
+                    int32_t error_code = 0;
+                    memcpy(&error_code, ptr, sizeof(error_code));
                     ptr += sizeof(int32_t);
                     
                     const char* error = (const char*)ptr;

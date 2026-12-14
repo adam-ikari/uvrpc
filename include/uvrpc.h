@@ -242,6 +242,8 @@ struct uvrpc_config {
     int max_pending_callbacks;           /**< @brief Callback routing table slots (default: UVRPC_DEFAULT_PENDING_CALLBACKS = 1<<10; must be a power of 2 in [64, UVRPC_MAX_PENDING_CALLBACKS]) */
     uint32_t msgid_offset;               /**< @brief Message ID offset for multi-instance isolation (default: 0 = auto) */
     int max_clients;                     /**< @brief Ceiling on clients that have spoken, not on sockets (0 or less falls back to 1024; it does not mean unlimited). Every transport also caps connections by itself, at a number this does not set: see uvrpc_config_set_max_clients() */
+    uvbus_tls_config_t tls;              /**< @brief TLS settings for the TCP transport (see uvrpc_config_set_tls) */
+    int tls_enabled;                     /**< @brief Non-zero once uvrpc_config_set_tls() succeeded */
 };
 
 /**
@@ -442,6 +444,19 @@ uvrpc_config_t* uvrpc_config_set_msgid_offset(uvrpc_config_t* config, uint32_t m
  */
 uvrpc_config_t* uvrpc_config_set_max_clients(uvrpc_config_t* config, int max_clients);
 
+/**
+ * @brief Enable TLS on the TCP transport
+ *
+ * PEM strings are borrowed and must outlive the server/client; see
+ * uvbus_tls_config_t. Only available when the library was built with
+ * -DUVRPC_ENABLE_TLS=ON.
+ *
+ * @param config Configuration to update
+ * @param tls TLS settings, or NULL to disable
+ * @return config on success, NULL when TLS support is not compiled in
+ */
+uvrpc_config_t* uvrpc_config_set_tls(uvrpc_config_t* config, const uvbus_tls_config_t* tls);
+
 /** @} */
 
 /**
@@ -560,14 +575,14 @@ int uvrpc_response_send_error(uvrpc_request_t* req, int32_t error_code, const ch
 /**
  * Send streaming chunk response
  * 
- * Note: Streaming is now implemented using multiple Response frames.
- * The caller should use uvrpc_response_send() for each chunk.
- * The is_last flag is handled by the application protocol in the data payload.
- * 
+ * Each chunk goes out as its own frame. A non-final chunk is ResponseMore
+ * (type=2), so the client keeps the pending callback slot; the final chunk is
+ * Response (type=1) and ends the stream.
+ *
  * @param req Request object
  * @param chunk Chunk data to send
  * @param chunk_size Size of chunk data
- * @param is_last Set to 1 if this is the last chunk, 0 otherwise (ignored, kept for compatibility)
+ * @param is_last 1 for the final chunk, 0 while more chunks will follow
  * @return UVRPC_OK on success, error code on failure
  */
 int uvrpc_response_send_stream(uvrpc_request_t* req, const uint8_t* chunk, 

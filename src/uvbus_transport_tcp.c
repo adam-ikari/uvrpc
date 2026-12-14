@@ -6,6 +6,7 @@
 #include "../include/uvbus_config.h"
 #include "../include/uvrpc_allocator.h"
 #include "uvbus_frame.h"
+#include "uvbus_tls.h"
 #include <string.h>
 #include <stdlib.h>
 #include <arpa/inet.h>
@@ -39,6 +40,11 @@ struct uvbus_tcp_client {
     uv_tcp_t tcp_handle;
     uv_connect_t connect_req;
     uv_write_t write_req;
+
+    /* TLS session when the bus was configured with it; NULL otherwise. The
+     * encrypted bytes flow through it and the plaintext is framed into
+     * read_buffer exactly as without TLS. */
+    uvbus_tls_t* tls;
     
     /* Large buffer - placed at end to improve cache locality for small fields */
     uint8_t read_buffer[262144];  /* 256KB read buffer */
@@ -108,6 +114,111 @@ static int parse_tcp_address(const char* address, char** host, int* port) {
     *port = atoi(colon + 1);
     
     return 0;
+}
+
+/* TLS is per connection and only when the bus asked for it. */
+static int tls_requested(uvbus_transport_t* transport) {
+#ifdef UVRPC_ENABLE_TLS
+    return transport && transport->parent_bus &&
+           transport->parent_bus->config.tls_enabled;
+#else
+    (void)transport;
+    return 0;
+#endif
+}
+
+/* NULL when TLS is off. When TLS was requested but setup fails, the caller
+ * must refuse the connection -- falling back to plaintext would silently
+ * downgrade the peer that asked for TLS. */
+static uvbus_tls_t* tls_create(uvbus_transport_t* transport, uv_stream_t* stream,
+                              int is_server, const char* peer_host) {
+#ifdef UVRPC_ENABLE_TLS
+    if (!tls_requested(transport)) {
+        return NULL;
+    }
+    uvbus_tls_t* tls = (uvbus_tls_t*)uvrpc_alloc(sizeof(uvbus_tls_t));
+    if (!tls) {
+        return NULL;
+    }
+    const uvbus_tls_config_t* cfg = &transport->parent_bus->config.tls;
+    const char* name = cfg->server_name ? cfg->server_name : peer_host;
+    if (uvbus_tls_init(tls, stream, cfg, is_server, name) != UVBUS_OK) {
+        uvrpc_free(tls);
+        return NULL;
+    }
+    return tls;
+#else
+    (void)transport; (void)stream; (void)is_server; (void)peer_host;
+    return NULL;
+#endif
+}
+
+static void tls_destroy(uvbus_tls_t* tls) {
+    if (!tls) return;
+    uvbus_tls_free(tls);
+    uvrpc_free(tls);
+}
+
+/* Dispatch every complete frame already buffered in client->read_buffer. Shared
+ * by the plaintext path and the TLS path, which differ only in how bytes get
+ * into the buffer. */
+static void tcp_process_frames(uvbus_transport_t* transport, uvbus_tcp_client_t* client) {
+    while (client->read_pos >= 4) {
+        /* Parse frame length (big-endian) */
+        uint32_t frame_size = (uint32_t)client->read_buffer[0] << 24 |
+                              (uint32_t)client->read_buffer[1] << 16 |
+                              (uint32_t)client->read_buffer[2] << 8 |
+                              (uint32_t)client->read_buffer[3];
+
+        /* Validate frame size - stricter limit for stability */
+        if (frame_size == 0 || frame_size > UVBUS_DEFAULT_MAX_FRAME_SIZE) {
+            /* Invalid frame size, reset buffer */
+            UVBUS_LOG_ERROR("Invalid frame size (%u), resetting buffer", frame_size);
+            client->read_pos = 0;
+            break;
+        }
+
+        size_t total_size = 4 + frame_size;
+        if (client->read_pos < total_size) {
+            /* Not enough data yet */
+            break;
+        }
+
+        /* Extract frame data (skip 4-byte length prefix) */
+        if (transport->recv_cb) {
+            /* Copy frame data to heap so callback can safely access it */
+            uint8_t* frame_copy = (uint8_t*)uvrpc_alloc(frame_size);
+            if (!frame_copy) {
+                UVBUS_LOG_ERROR("Failed to allocate %u bytes for frame", frame_size);
+                if (transport->error_cb) {
+                    transport->error_cb(UVBUS_ERROR_NO_MEMORY, "Frame allocation failed", transport->callback_ctx);
+                }
+                client->read_pos = 0;
+                break;
+            }
+            memcpy(frame_copy, client->read_buffer + 4, frame_size);
+
+            /* Determine if this is server mode or client mode */
+            if (transport->is_server) {
+                /* Server mode: pass client context and server context */
+                transport->recv_cb(frame_copy, frame_size, client, transport->recv_ctx);
+            } else {
+                /* Client mode: pass recv context */
+                transport->recv_cb(frame_copy, frame_size, transport->recv_ctx, transport->recv_ctx);
+            }
+
+            /* Always free the frame copy after callback returns
+             * This ensures cleanup even if callback forgets to free it */
+            uvrpc_free(frame_copy);
+        }
+
+        /* Remove processed frame from buffer */
+        size_t remaining = client->read_pos - total_size;
+        if (remaining > 0 && remaining < sizeof(client->read_buffer)) {
+            memmove(client->read_buffer, client->read_buffer + total_size, remaining);
+        }
+        client->read_pos = remaining;
+    }
 }
 
 /*
@@ -220,7 +331,79 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
 
     if (nread > 0) {
         UVBUS_LOG("on_client_read: received %zd bytes, read_pos=%zu", nread, client->read_pos);
-        
+
+        if (client->tls) {
+            /* Encrypted bytes go to mbedTLS; only the decrypted stream is
+             * framed. A handshake that completes here finishes the connect
+             * for a client, because on_client_connect could not. */
+            if (uvbus_tls_feed(client->tls, (const uint8_t*)buf->base,
+                               (size_t)nread) != UVBUS_OK) {
+                uvrpc_free(buf->base);
+                return;
+            }
+            uvrpc_free(buf->base);
+
+            int hs = uvbus_tls_handshake(client->tls);
+            if (hs < 0) {
+                if (transport->error_cb) {
+                    transport->error_cb(UVBUS_ERROR_IO, "TLS handshake failed",
+                                        transport->callback_ctx);
+                }
+                tcp_forget_client(transport, client);
+                if (transport->is_server) {
+                    client->parent_transport = NULL;
+                    uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
+                } else if (transport->connect_cb) {
+                    /* The client block belongs to the layer above; report the
+                     * failure and let it close, exactly as a plain connect
+                     * failure does. */
+                    transport->connect_cb(UVBUS_ERROR_IO, transport->callback_ctx);
+                }
+                return;
+            }
+            if (hs == 0) {
+                return;  /* more records needed */
+            }
+            if (!transport->is_server && !transport->is_connected) {
+                transport->is_connected = 1;
+                if (transport->parent_bus) {
+                    transport->parent_bus->is_active = 1;
+                }
+                if (transport->connect_cb) {
+                    transport->connect_cb(UVBUS_OK, transport->callback_ctx);
+                }
+            }
+
+            for (;;) {
+                uint8_t plain[16384];
+                int n = uvbus_tls_read(client->tls, plain, sizeof(plain));
+                if (n == 0) {
+                    break;  /* wants more I/O */
+                }
+                if (n < 0) {
+                    tcp_forget_client(transport, client);
+                    if (transport->is_server) {
+                        client->parent_transport = NULL;
+                        uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
+                    }
+                    return;
+                }
+                if ((size_t)n > sizeof(client->read_buffer) - client->read_pos) {
+                    UVBUS_LOG_ERROR("TLS plaintext overflow, closing connection");
+                    tcp_forget_client(transport, client);
+                    if (transport->is_server) {
+                        client->parent_transport = NULL;
+                        uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
+                    }
+                    return;
+                }
+                memcpy(client->read_buffer + client->read_pos, plain, (size_t)n);
+                client->read_pos += (size_t)n;
+                tcp_process_frames(transport, client);
+            }
+            return;
+        }
+
         /* Add data to client's read buffer with strict bounds checking */
         if (nread > 0 && client->read_pos < sizeof(client->read_buffer) &&
             (size_t)nread <= sizeof(client->read_buffer) - client->read_pos) {
@@ -239,62 +422,7 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
         }
 
         /* Process complete frames */
-        while (client->read_pos >= 4) {
-            /* Parse frame length (big-endian) */
-            uint32_t frame_size = (uint32_t)client->read_buffer[0] << 24 |
-                                  (uint32_t)client->read_buffer[1] << 16 |
-                                  (uint32_t)client->read_buffer[2] << 8 |
-                                  (uint32_t)client->read_buffer[3];
-
-            /* Validate frame size - stricter limit for stability */
-            if (frame_size == 0 || frame_size > UVBUS_DEFAULT_MAX_FRAME_SIZE) {
-                /* Invalid frame size, reset buffer */
-                UVBUS_LOG_ERROR("Invalid frame size (%u), resetting buffer", frame_size);
-                client->read_pos = 0;
-                break;
-            }
-
-            size_t total_size = 4 + frame_size;
-            if (client->read_pos < total_size) {
-                /* Not enough data yet */
-                break;
-            }
-
-            /* Extract frame data (skip 4-byte length prefix) */
-            if (transport->recv_cb) {
-                /* Copy frame data to heap so callback can safely access it */
-                uint8_t* frame_copy = (uint8_t*)uvrpc_alloc(frame_size);
-                if (!frame_copy) {
-                    UVBUS_LOG_ERROR("Failed to allocate %u bytes for frame", frame_size);
-                    if (transport->error_cb) {
-                        transport->error_cb(UVBUS_ERROR_NO_MEMORY, "Frame allocation failed", transport->callback_ctx);
-                    }
-                    client->read_pos = 0;
-                    break;
-                }
-                memcpy(frame_copy, client->read_buffer + 4, frame_size);
-
-                /* Determine if this is server mode or client mode */
-                if (transport->is_server) {
-                    /* Server mode: pass client context and server context */
-                    transport->recv_cb(frame_copy, frame_size, client, transport->recv_ctx);
-                } else {
-                    /* Client mode: pass recv context */
-                    transport->recv_cb(frame_copy, frame_size, transport->recv_ctx, transport->recv_ctx);
-                }
-
-                /* Always free the frame copy after callback returns
-                 * This ensures cleanup even if callback forgets to free it */
-                uvrpc_free(frame_copy);
-            }
-
-            /* Remove processed frame from buffer */
-            size_t remaining = client->read_pos - total_size;
-            if (remaining > 0 && remaining < sizeof(client->read_buffer)) {
-                memmove(client->read_buffer, client->read_buffer + total_size, remaining);
-            }
-            client->read_pos = remaining;
-        }
+        tcp_process_frames(transport, client);
     }
 
     uvrpc_free(buf->base);
@@ -426,6 +554,21 @@ static void on_server_connection(uv_stream_t* server, int status) {
         
         /* Set parent reference */
         client->parent_transport = transport;
+
+        /* TLS requested means TLS required: refuse rather than fall back. */
+        if (tls_requested(transport)) {
+            client->tls = tls_create(transport, (uv_stream_t*)&client->tcp_handle,
+                                     1, NULL);
+            if (!client->tls) {
+                if (transport->error_cb) {
+                    transport->error_cb(UVBUS_ERROR_INVALID_PARAM,
+                                        "TLS setup failed", transport->callback_ctx);
+                }
+                tcp_server->client_count--;
+                uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
+                return;
+            }
+        }
         
         /* Start reading */
         if (uv_read_start((uv_stream_t*)&client->tcp_handle, on_client_alloc, on_client_read) != 0) {
@@ -451,6 +594,7 @@ static void on_client_close(uv_handle_t* handle) {
         if (client->host) {
             uvrpc_free(client->host);
         }
+        tls_destroy(client->tls);
         uvrpc_free(client);
     }
 }
@@ -507,6 +651,24 @@ static void on_client_connect(uv_connect_t* req, int status) {
             UVBUS_LOG_ERROR("Failed to start reading: %s", uv_strerror(read_err));
             if (transport->connect_cb) {
                 transport->connect_cb(UVBUS_ERROR_IO, transport->callback_ctx);
+            }
+        } else if (client && client->tls) {
+            /* TLS: the connection is usable only after the handshake, which
+             * needs records from the peer. Report success now only if it
+             * finished synchronously; otherwise on_client_read finishes it. */
+            int hs = uvbus_tls_handshake(client->tls);
+            if (hs == 1) {
+                transport->is_connected = 1;
+                if (transport->parent_bus) {
+                    transport->parent_bus->is_active = 1;
+                }
+                if (transport->connect_cb) {
+                    transport->connect_cb(UVBUS_OK, transport->callback_ctx);
+                }
+            } else if (hs < 0) {
+                if (transport->connect_cb) {
+                    transport->connect_cb(UVBUS_ERROR_IO, transport->callback_ctx);
+                }
             }
         } else {
             transport->is_connected = 1;
@@ -700,6 +862,17 @@ static int tcp_connect(void* impl_ptr, const char* address) {
     uv_tcp_nodelay(&client->tcp_handle, 1);  /* Disable Nagle algorithm for low latency */
     /* Note: We use default socket buffer sizes which are auto-tuned by the OS */
     
+    /* TLS requested means TLS required; host is the default verification
+     * name so a client verifies the server it dialed. */
+    if (tls_requested(transport)) {
+        client->tls = tls_create(transport, (uv_stream_t*)&client->tcp_handle,
+                                 0, host);
+        if (!client->tls) {
+            uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
+            return UVBUS_ERROR_INVALID_PARAM;
+        }
+    }
+
     /* Set up server address */
     struct sockaddr_in addr;
     uv_ip4_addr(host, port, &addr);
@@ -820,6 +993,10 @@ static int tcp_send(void* impl_ptr, const uint8_t* data, size_t size) {
         uvbus_tcp_server_t* server = (uvbus_tcp_server_t*)transport->impl.tcp_server;
         /* Broadcast to all clients */
         for (int i = 0; i < server->client_count; i++) {
+            if (server->clients[i]->tls) {
+                (void)uvbus_tls_write(server->clients[i]->tls, frame_data, total_size);
+                continue;
+            }
             uv_write_t* req = (uv_write_t*)uvrpc_alloc(sizeof(uv_write_t));
             if (!req) {
                 continue;
@@ -848,6 +1025,11 @@ static int tcp_send(void* impl_ptr, const uint8_t* data, size_t size) {
         }
     } else {
         uvbus_tcp_client_t* client = (uvbus_tcp_client_t*)transport->impl.tcp_client;
+        if (client->tls) {
+            int tls_rc = uvbus_tls_write(client->tls, frame_data, total_size);
+            uvrpc_free(frame_data);
+            return tls_rc;
+        }
         /* Send to server */
         uv_write_t* req = (uv_write_t*)uvrpc_alloc(sizeof(uv_write_t));
         if (!req) {
@@ -876,7 +1058,10 @@ static int tcp_send(void* impl_ptr, const uint8_t* data, size_t size) {
         return UVBUS_OK;
     }
 
-    /* Note: frame_data is now owned by the write request, don't free it here */
+    /* The server branch copies frame_data into a per-client buffer and hands
+     * only the copy to libuv. The template is not owned by a write request, so
+     * it would otherwise leak once per uvbus_send() on a server bus. */
+    uvrpc_free(frame_data);
     return UVBUS_OK;
 }
 
@@ -910,6 +1095,12 @@ static int tcp_send_to(void* impl_ptr, const uint8_t* data, size_t size, void* t
 
     /* Big-endian 4-byte prefix + payload; see uvbus_frame.h. */
     uvbus_frame_write(frame_data, data, size);
+
+    if (client->tls) {
+        int tls_rc = uvbus_tls_write(client->tls, frame_data, total_size);
+        uvrpc_free(frame_data);
+        return tls_rc;
+    }
 
     uv_write_t* req = (uv_write_t*)uvrpc_alloc(sizeof(uv_write_t));
     if (!req) {
@@ -1011,6 +1202,17 @@ static int tcp_broadcast(void* impl_ptr, const uint8_t* data, size_t size) {
     for (int i = 0; i < server->client_count; i++) {
         uvbus_tcp_client_t* client = server->clients[i];
         if (!client || uv_is_closing((uv_handle_t*)&client->tcp_handle)) {
+            continue;
+        }
+
+        if (client->tls) {
+            /* TLS encrypts its own copy; this client's share of the buffer is
+             * done as soon as the write is queued. */
+            (void)uvbus_tls_write(client->tls, shared->data, shared->size);
+            if (ref_dec(&shared->ref_count) == 0) {
+                uvrpc_free(shared->data);
+                uvrpc_free(shared);
+            }
             continue;
         }
 

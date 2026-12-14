@@ -41,6 +41,11 @@ int uvrpc_decode_response(const uint8_t* data, size_t size,
 /* Get frame type */
 int uvrpc_get_frame_type(const uint8_t* data, size_t size);
 
+/* Read msgid from a frame that has first passed flatcc verification. On a
+ * malformed or truncated frame this writes 0 and returns an error instead of
+ * following a peer-chosen offset out of the buffer. */
+int uvrpc_frame_msgid_or_zero(const uint8_t* data, size_t size, uint32_t* out_msgid);
+
 /* Free decoded data */
 void uvrpc_free_decoded(char* method);
 

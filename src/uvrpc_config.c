@@ -126,3 +126,20 @@ uvrpc_config_t* uvrpc_config_set_max_clients(uvrpc_config_t* config, int max_cli
     config->max_clients = max_clients;
     return config;
 }
+
+uvrpc_config_t* uvrpc_config_set_tls(uvrpc_config_t* config, const uvbus_tls_config_t* tls) {
+    if (!config) return NULL;
+#ifdef UVRPC_ENABLE_TLS
+    if (!tls) {
+        config->tls_enabled = 0;
+        memset(&config->tls, 0, sizeof(config->tls));
+        return config;
+    }
+    config->tls = *tls;
+    config->tls_enabled = 1;
+    return config;
+#else
+    (void)tls;
+    return NULL;
+#endif
+}

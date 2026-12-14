@@ -79,24 +79,25 @@ int main(int argc, char** argv) {
     printf("\nStep 4: User runs the event loop\n");
     printf("  User controls when and how to run the loop\n");
     
-    int count = 0;
-    while (g_running && count < 5) {
-        /* User decides how to run the loop */
-        uv_run(&loop, UV_RUN_DEFAULT);
-        uv_stop(&loop);
+    /* A connected client keeps the loop referenced, so UV_RUN_DEFAULT here
+     * never returns and the call below would never be sent. Run one batch at a
+     * time; the user decides when enough work has been done. */
+    int call_sent = 0;
+    for (int count = 0; count < 200 && g_running; count++) {
+        /* NOWAIT, not ONCE: ONCE blocks until an event, and a connected client
+         * with nothing to send can leave it waiting forever. */
+        uv_run(&loop, UV_RUN_NOWAIT);
 
-        /* User can do other work here */
-        if (count == 0) {
+        if (!call_sent && count == 30) {
             printf("\nStep 5: Send RPC call\n");
             const char* msg = "Hello from injected loop!";
-            uvrpc_client_call(client, "echo",
-                             (const uint8_t*)msg, strlen(msg),
-                             response_callback, NULL);
-            printf("  ✓ RPC call sent\n");
+            int rc = uvrpc_client_call(client, "echo",
+                                       (const uint8_t*)msg, strlen(msg),
+                                       response_callback, NULL);
+            printf("  ✓ RPC call sent (rc=%d)\n", rc);
+            call_sent = 1;
         }
-
-        count++;
-        usleep(100000);  /* 100ms */
+        usleep(5000);
     }
     
     /* STEP 6: User destroys the loop after UVRPC cleanup */
@@ -117,6 +118,11 @@ int main(int argc, char** argv) {
     uvrpc_config_free(client_config);
     printf("    ✓ Config freed (loop still valid)\n");
     
+    /* uv_close() only queues the close; give the loop a turn to run it. */
+    for (int i = 0; i < 20; i++) {
+        if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break;
+    }
+
     /* User destroys the loop */
     printf("\n  User destroys the loop:\n");
     uv_loop_close(&loop);

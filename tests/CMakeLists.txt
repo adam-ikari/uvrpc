@@ -1,5 +1,16 @@
 # UVRPC Unit Tests CMakeLists.txt
 
+# valgrind cannot run an ASan-linked binary ("ASan runtime does not come
+# first in initial library list"): it segfaults before the test body starts.
+# The CI ASan job does not install valgrind, so these variants never register
+# there; skip them locally too when the build is sanitized, so a full ASan
+# ctest run means the same thing locally as it does in CI.
+if(CMAKE_C_FLAGS MATCHES "-fsanitize" OR CMAKE_EXE_LINKER_FLAGS MATCHES "-fsanitize")
+    set(UVRPC_SANITIZING TRUE)
+else()
+    set(UVRPC_SANITIZING FALSE)
+endif()
+
 # Enable testing
 enable_testing()
 
@@ -523,7 +534,7 @@ set_tests_properties(promise_lifetime PROPERTIES
 # make the entry fail forever. Leak check is full so the losing report names the
 # allocating frame.
 find_program(UVRPC_VALGRIND_EXECUTABLE valgrind)
-if(UVRPC_VALGRIND_EXECUTABLE)
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
     add_test(NAME promise_lifetime_memcheck
         COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
             --quiet
@@ -568,7 +579,7 @@ set_tests_properties(client_teardown PROPERTIES
     TIMEOUT 60
 )
 
-if(UVRPC_VALGRIND_EXECUTABLE)
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
     add_test(NAME client_teardown_memcheck
         COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
             --quiet
@@ -613,7 +624,7 @@ set_tests_properties(listen_failure PROPERTIES
     TIMEOUT 60
 )
 
-if(UVRPC_VALGRIND_EXECUTABLE)
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
     add_test(NAME listen_failure_memcheck
         COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
             --quiet
@@ -659,7 +670,7 @@ set_tests_properties(client_churn PROPERTIES
     TIMEOUT 60
 )
 
-if(UVRPC_VALGRIND_EXECUTABLE)
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
     add_test(NAME client_churn_memcheck
         COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
             --quiet
@@ -888,7 +899,7 @@ set_tests_properties(connect_refund PROPERTIES
     TIMEOUT 60
 )
 
-if(UVRPC_VALGRIND_EXECUTABLE)
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
     add_test(NAME connect_refund_memcheck
         COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
             --quiet
@@ -930,7 +941,7 @@ set_tests_properties(refusals PROPERTIES
     TIMEOUT 120
 )
 
-if(UVRPC_VALGRIND_EXECUTABLE)
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
     add_test(NAME refusals_memcheck
         COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
             --quiet
@@ -973,7 +984,7 @@ set_tests_properties(teardown_orders PROPERTIES
     TIMEOUT 180
 )
 
-if(UVRPC_VALGRIND_EXECUTABLE)
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
     add_test(NAME teardown_orders_memcheck
         COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
             --quiet
@@ -1016,7 +1027,7 @@ set_tests_properties(tcp_capacity PROPERTIES
     TIMEOUT 300
 )
 
-if(UVRPC_VALGRIND_EXECUTABLE)
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
     add_test(NAME tcp_capacity_memcheck
         COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
             --quiet
@@ -1059,7 +1070,7 @@ set_tests_properties(client_sees_close PROPERTIES
     TIMEOUT 120
 )
 
-if(UVRPC_VALGRIND_EXECUTABLE)
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
     add_test(NAME client_sees_close_memcheck
         COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
             --quiet
@@ -1244,6 +1255,235 @@ if(UVRPC_DSL_AVAILABLE)
     set_tests_properties(generated_shapes PROPERTIES TIMEOUT 120)
 else()
     message(STATUS "Skipping dsl_codegen test: python3 with jinja2 not available")
+endif()
+
+# Negative tests from the 2026-11-27 full code review. The memory-safety cases
+# are silent under the default mimalloc build; the CI ASan job builds this file
+# with the system allocator and -fsanitize=address, which is where a regression
+# on those cases fails.
+add_executable(review_wire_regressions
+    acceptance/review_wire_regressions.c
+)
+target_link_libraries(review_wire_regressions
+    uvrpc
+    pthread
+    m
+    rt
+)
+target_include_directories(review_wire_regressions
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+add_test(NAME review_wire_regressions COMMAND review_wire_regressions)
+set_tests_properties(review_wire_regressions PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 90)
+
+add_executable(review_async_regressions
+    acceptance/review_async_regressions.c
+)
+target_link_libraries(review_async_regressions
+    uvrpc
+    pthread
+    m
+    rt
+)
+target_include_directories(review_async_regressions
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/uthash/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+add_test(NAME review_async_regressions COMMAND review_async_regressions)
+set_tests_properties(review_async_regressions PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 120)
+
+# Allocation-failure paths cannot be reached from a normal run. Link-time
+# wrapping lets one chosen allocation fail per case, so the old behaviour
+# (encoder reporting success, hashing a NULL name, leaked submit accounting)
+# is observable instead of latent.
+add_executable(review_oom_regressions
+    acceptance/review_oom_regressions.c
+)
+target_link_libraries(review_oom_regressions
+    uvrpc
+    pthread
+    m
+    rt
+)
+target_include_directories(review_oom_regressions
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/flatcc/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+target_link_options(review_oom_regressions PRIVATE
+    -Wl,--wrap=uvrpc_alloc
+    -Wl,--wrap=uvrpc_strdup
+    -Wl,--wrap=flatcc_builder_finalize_buffer
+)
+add_test(NAME review_oom_regressions COMMAND review_oom_regressions)
+set_tests_properties(review_oom_regressions PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60)
+
+# The socket drivers' synchronous uv_write failure branches have no natural
+# trigger. Wrap uv_write so one chosen call fails, then assert the mapped error
+# code (client) and the freed frame/request (server, via ASan).
+add_executable(review_write_failure
+    acceptance/review_write_failure.c
+)
+target_link_libraries(review_write_failure
+    uvrpc
+    pthread
+    m
+    rt
+)
+target_include_directories(review_write_failure
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+target_link_options(review_write_failure PRIVATE
+    -Wl,--wrap=uv_write
+    -Wl,--wrap=uv_udp_send
+)
+add_test(NAME review_write_failure COMMAND review_write_failure)
+set_tests_properties(review_write_failure PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60)
+
+# The "accepted client cannot start reading" branch, failed on purpose. It was
+# the one sibling divergence found by reading source rather than by a red test
+# (6160c5c), so it gets one now.
+add_executable(review_read_start_failure
+    acceptance/review_read_start_failure.c
+)
+target_link_libraries(review_read_start_failure
+    uvrpc
+    pthread
+    m
+    rt
+)
+target_include_directories(review_read_start_failure
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/flatcc/include
+)
+target_link_options(review_read_start_failure PRIVATE
+    -Wl,--wrap=uv_read_start
+    -Wl,--wrap=uv_udp_recv_start
+)
+add_test(NAME review_read_start_failure COMMAND review_read_start_failure)
+set_tests_properties(review_read_start_failure PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60)
+
+# Example smoke gate. The demos own their loops; the ones that used
+# UV_RUN_DEFAULT while a client was connected hung forever instead of failing,
+# and plain compilation never caught that. The script runs each demo with a
+# hard timeout and checks an observable marker, so both hangs and missing
+# results fail the test.
+find_program(UVRPC_BASH_EXECUTABLE bash)
+if(UVRPC_BASH_EXECUTABLE)
+    add_test(NAME examples_smoke
+        COMMAND ${UVRPC_BASH_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/examples/smoke_test.sh
+    )
+    # The demos use hard-coded ports (15555, 8888, 7777, 5555 ...). Under
+    # `ctest -j` a parallel test binding the same port makes listen() fail with
+    # -6, which surfaced once as `uvbus_simple_test: Failed to listen` while
+    # uvbus_unit_tests was using 15555. RUN_SERIAL makes ctest wait until no
+    # other test is running instead of trying to give each demo a port: there
+    # are dozens of them, and most take the address as a literal in main().
+    set_tests_properties(examples_smoke PROPERTIES
+        LABELS "acceptance"
+        TIMEOUT 300
+        RUN_SERIAL TRUE)
+
+    add_test(NAME examples_paired_smoke
+        COMMAND ${UVRPC_BASH_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/examples/paired_smoke_test.sh
+    )
+    set_tests_properties(examples_paired_smoke PROPERTIES
+        LABELS "acceptance"
+        TIMEOUT 300
+        RUN_SERIAL TRUE)
+endif()
+
+# UDP with many peers: the server's per-peer address table must route every
+# echo back to the peer that sent it. Stop-and-wait with bounded resends keeps
+# the assertion exact even if loopback drops a datagram.
+add_executable(udp_many_peers
+    acceptance/udp_many_peers.c
+)
+target_link_libraries(udp_many_peers
+    uvrpc
+    pthread
+    m
+    rt
+)
+target_include_directories(udp_many_peers
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+add_test(NAME udp_many_peers COMMAND udp_many_peers)
+set_tests_properties(udp_many_peers PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 120)
+
+# TLS over TCP, only when the feature is compiled in.
+if(UVRPC_ENABLE_TLS)
+    add_executable(tls_roundtrip
+        acceptance/tls_roundtrip.c
+    )
+    target_link_libraries(tls_roundtrip
+        uvrpc
+        pthread
+        m
+        rt
+    )
+    target_include_directories(tls_roundtrip
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/../include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+    )
+    add_test(NAME tls_roundtrip COMMAND tls_roundtrip)
+    set_tests_properties(tls_roundtrip PROPERTIES
+        LABELS "acceptance"
+        TIMEOUT 120)
+
+    # Second leak signal beside the ASan job: valgrind works on the plain TLS
+    # build (it cannot run an ASan binary).
+    if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
+        add_test(NAME tls_roundtrip_memcheck
+            COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
+                --quiet
+                --error-exitcode=9
+                --leak-check=full
+                --show-leak-kinds=definite
+                --errors-for-leak-kinds=definite
+                $<TARGET_FILE:tls_roundtrip>
+        )
+        set_tests_properties(tls_roundtrip_memcheck PROPERTIES
+            LABELS "memcheck"
+            TIMEOUT 300)
+    endif()
 endif()
 
 # Integration tests

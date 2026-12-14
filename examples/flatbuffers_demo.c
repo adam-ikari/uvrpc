@@ -7,6 +7,7 @@
 #include "../generated/rpc_example_builder.h"
 #include "../generated/rpc_example_reader.h"
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -27,10 +28,19 @@ void on_connect(int status, void* ctx) {
 /* Response callback */
 void on_response(uvrpc_response_t* resp, void* ctx) {
     (void)ctx;
-    if (resp->status == UVRPC_OK && resp->result && resp->result_size > 0) {
-        example_AddResponse_table_t response = example_AddResponse_as_root(resp->result);
-        if (response) {
-            printf("[CLIENT] Result: %d\n", example_AddResponse_result(response));
+    if (resp->status == UVRPC_OK && resp->result && resp->result_size >= 8) {
+        /* The generated reader trusts embedded offsets. This demo expects an
+         * AddResponse buffer; a server that echoes raw bytes would otherwise
+         * send us through a peer-chosen offset and crash the client. */
+        uint32_t root = 0;
+        memcpy(&root, resp->result, sizeof(root));
+        if (root < sizeof(uint32_t) || root + sizeof(uint32_t) > resp->result_size) {
+            printf("[CLIENT] Response is not an AddResponse frame\n");
+        } else {
+            example_AddResponse_table_t response = example_AddResponse_as_root(resp->result);
+            if (response) {
+                printf("[CLIENT] Result: %d\n", example_AddResponse_result(response));
+            }
         }
     }
     g_running = 0;
@@ -65,7 +75,8 @@ int main(int argc, char** argv) {
     /* Wait for connection */
     int iterations = 0;
     while (!g_connected && g_running && iterations < 100) {
-        uv_run(&loop, UV_RUN_DEFAULT);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(5000);
         iterations++;
     }
 
@@ -97,7 +108,8 @@ int main(int argc, char** argv) {
     /* Wait for response */
     iterations = 0;
     while (g_running && iterations < 50) {
-        uv_run(&loop, UV_RUN_DEFAULT);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(5000);
         iterations++;
     }
 

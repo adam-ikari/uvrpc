@@ -70,6 +70,26 @@ void uvbus_config_set_address(uvbus_config_t* config, const char* address) {
     }
 }
 
+uvbus_config_t* uvbus_config_set_tls(uvbus_config_t* config, const uvbus_tls_config_t* tls) {
+    if (!config) {
+        return NULL;
+    }
+#ifdef UVRPC_ENABLE_TLS
+    if (!tls) {
+        config->tls_enabled = 0;
+        memset(&config->tls, 0, sizeof(config->tls));
+        return config;
+    }
+    config->tls = *tls;
+    config->tls_enabled = 1;
+    return config;
+#else
+    (void)tls;
+    UVBUS_LOG_ERROR("TLS support is not compiled in (configure with -DUVRPC_ENABLE_TLS=ON)");
+    return NULL;
+#endif
+}
+
 void uvbus_config_set_recv_callback(uvbus_config_t* config, uvbus_recv_callback_t recv_cb, void* ctx) {
     if (config) {
         config->recv_cb = recv_cb;
@@ -423,7 +443,14 @@ uvbus_error_t uvbus_client_send(uvbus_t* bus, const uint8_t* data, size_t size) 
     if (!bus->transport->is_connected) {
         return UVBUS_ERROR_NOT_CONNECTED;
     }
-    
+
+    /* This is the fourth public entry into vtable->send. The other three check
+     * the payload at the door; without this one, NULL data reaches the framing
+     * memcpy in the socket drivers. */
+    if (!uvbus_payload_is_usable(data, size)) {
+        return UVBUS_ERROR_INVALID_PARAM;
+    }
+
     if (bus->transport->vtable->send) {
         return bus->transport->vtable->send(bus->transport, data, size);
     }

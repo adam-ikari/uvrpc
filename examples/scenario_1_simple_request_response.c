@@ -15,6 +15,7 @@
 #include <uvrpc.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 /* 服务器端：简单加法运算 */
 static void add_handler(uvrpc_request_t* req, void* ctx) {
@@ -51,6 +52,15 @@ static void add_callback(uvrpc_response_t* resp, void* ctx) {
     
     context->received = 1;
     uv_stop(context->loop);
+}
+
+/* A connected client keeps the loop referenced, so UV_RUN_DEFAULT never
+ * returns in a demo that owns both ends. Pump one batch at a time instead. */
+static void pump(uv_loop_t* loop, int turns) {
+    for (int i = 0; i < turns; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        usleep(5000);
+    }
 }
 
 /* 连接回调 */
@@ -104,9 +114,7 @@ int main(int argc, char** argv) {
     client_context_t ctx = {0, &loop};
     
     /* 运行事件循环一小段时间以等待连接建立 */
-    for (int i = 0; i < 5; i++) {
-        uv_run(&loop, UV_RUN_DEFAULT);
-    }
+    pump(&loop, 100);
     
     /* 发送加法请求 */
     int32_t params[2] = {10, 20};
@@ -116,9 +124,8 @@ int main(int argc, char** argv) {
     
     /* 运行事件循环，收到响应后通过 uv_stop 退出 */
     int iterations = 0;
-    while (!ctx.received && iterations < 100) {
-        uv_run(&loop, UV_RUN_DEFAULT);
-        uv_stop(&loop);
+    while (!ctx.received && iterations < 200) {
+        pump(&loop, 1);
         iterations++;
     }
     

@@ -121,6 +121,11 @@ typedef struct {
     uvrpc_promise_t* promise;
     uvasync_scheduler_t* scheduler;
     uint64_t submit_time_ms;
+    /* A caller may install its own callback on the result promise before the
+     * permit fires (uvasync_submit_and_wait() does). Keep it and call it after
+     * the scheduler's bookkeeping instead of overwriting it. */
+    uvrpc_promise_callback_t previous_callback;
+    void* previous_data;
 } task_context_t;
 
 /* Forward declaration */
@@ -323,15 +328,21 @@ static void on_task_permit_acquired(uvrpc_promise_t* permit_promise, void* user_
     uint64_t wait_time = now - task_ctx->submit_time_ms;
     task_ctx->scheduler->stats->total_wait_time_ms += wait_time;
     
-    /* Set completion callback */
+    /* Keep any callback the caller put on the result promise; the permit
+     * callback used to overwrite it, which lost submit_and_wait()'s wakeup. */
+    task_ctx->previous_callback = task_ctx->promise->callback;
+    task_ctx->previous_data = task_ctx->promise->callback_data;
     uvrpc_promise_set_callback(task_ctx->promise, on_task_complete, task_ctx);
     
     /* Execute task */
     task_ctx->fn(task_ctx->data, task_ctx->promise);
     
-    /* Cleanup permit promise */
-    uvrpc_promise_cleanup(permit_promise);
-    UVASYNC_FREE(permit_promise);
+    /* Release the permit promise through its own close callback. Freeing it
+     * here ran while libuv was still inside this very promise's async callback,
+     * so both the callback's tail and libuv's handle walk read freed memory.
+     * destroy() releases the payload now and frees the struct only after the
+     * queued uv_close has completed. */
+    uvrpc_promise_destroy(permit_promise);
 }
 
 static void on_task_complete(uvrpc_promise_t* result_promise, void* user_data) {
@@ -363,6 +374,11 @@ static void on_task_complete(uvrpc_promise_t* result_promise, void* user_data) {
         ++task_ctx->scheduler->completed_tasks;
     }
     
+    /* Notify the caller's callback before the context goes away. */
+    if (task_ctx->previous_callback) {
+        task_ctx->previous_callback(result_promise, task_ctx->previous_data);
+    }
+
     /* Cleanup task context */
     UVASYNC_FREE(task_ctx);
 }
@@ -388,13 +404,8 @@ int uvasync_submit(
     task_ctx->promise = promise;
     task_ctx->scheduler = scheduler;
     task_ctx->submit_time_ms = get_time_ms();
-    
-    /* Add to waitgroup */
-    uvrpc_waitgroup_add(&scheduler->waitgroup, 1);
-    
-    /* Update statistics */
-    ++scheduler->submitted_tasks;
-    scheduler->stats->total_submitted++;
+    task_ctx->previous_callback = NULL;
+    task_ctx->previous_data = NULL;
     
     /* Acquire permit through semaphore */
     uvrpc_promise_t* permit_promise = (uvrpc_promise_t*)UVASYNC_MALLOC(sizeof(uvrpc_promise_t));
@@ -414,10 +425,18 @@ int uvasync_submit(
 
     ret = uvrpc_semaphore_acquire_async(&scheduler->concurrency_limit, permit_promise);
     if (ret != UVRPC_OK) {
-        uvrpc_promise_cleanup(permit_promise);
-        UVASYNC_FREE(permit_promise);
+        uvrpc_promise_destroy(permit_promise);
         UVASYNC_FREE(task_ctx);
         return ret;
+    }
+
+    /* Account the task only once it is really in the scheduler. Counting it
+     * before the allocations above left waitgroup and submitted elevated on
+     * every failure path, so wait_all() could never reach its success state. */
+    uvrpc_waitgroup_add(&scheduler->waitgroup, 1);
+    ++scheduler->submitted_tasks;
+    if (scheduler->stats) {
+        scheduler->stats->total_submitted++;
     }
 
     return UVASYNC_OK;
@@ -610,12 +629,30 @@ int uvasync_submit_and_wait(
         }
     }
 
-    /* Get result */
+    /* Copy the result out before the promise goes away. get_result() returns
+     * a pointer into the promise's payload, so handing that pointer to the
+     * caller and then destroying the promise left it dangling -- the demo
+     * dereferenced it and ASan reported a heap-use-after-free. The caller owns
+     * the copy and releases it with uvrpc_free(). */
+    *result = NULL;
+    *result_size = 0;
     if (uvrpc_promise_is_fulfilled(promise)) {
-        ret = uvrpc_promise_get_result(promise, result, result_size);
+        uint8_t* payload = NULL;
+        size_t payload_size = 0;
+        ret = uvrpc_promise_get_result(promise, &payload, &payload_size);
+        if (ret == UVASYNC_OK && payload && payload_size > 0) {
+            uint8_t* copy = (uint8_t*)UVASYNC_MALLOC(payload_size);
+            if (!copy) {
+                ret = UVASYNC_ERROR_NO_MEMORY;
+            } else {
+                memcpy(copy, payload, payload_size);
+                *result = copy;
+                *result_size = payload_size;
+            }
+        }
     } else {
         ret = uvrpc_promise_get_error_code(promise);
-        if (ret == UVRPC_OK) {
+        if (ret == UVASYNC_OK) {
             ret = UVASYNC_ERROR;
         }
     }
@@ -689,14 +726,28 @@ int uvasync_submit_batch_and_wait(
         return UVASYNC_ERROR_NO_MEMORY;
     }
     
-    /* Get results */
+    /* Copy results before destroying the promises. The pointers returned by
+     * get_result() belong to the promise payload, so returning them here would
+     * hand the caller an array of dangling pointers. */
     int error_count = 0;
     for (int i = 0; i < count; i++) {
+        (*results)[i] = NULL;
+        (*result_sizes)[i] = 0;
         if (uvrpc_promise_is_fulfilled(promises[i])) {
-            uvrpc_promise_get_result(promises[i], &(*results)[i], &(*result_sizes)[i]);
+            uint8_t* payload = NULL;
+            size_t payload_size = 0;
+            if (uvrpc_promise_get_result(promises[i], &payload, &payload_size) ==
+                    UVASYNC_OK && payload && payload_size > 0) {
+                uint8_t* copy = (uint8_t*)UVASYNC_MALLOC(payload_size);
+                if (copy) {
+                    memcpy(copy, payload, payload_size);
+                    (*results)[i] = copy;
+                    (*result_sizes)[i] = payload_size;
+                } else {
+                    error_count++;
+                }
+            }
         } else {
-            (*results)[i] = NULL;
-            (*result_sizes)[i] = 0;
             error_count++;
         }
         uvrpc_promise_destroy(promises[i]);

@@ -100,6 +100,17 @@ uvrpc_server_t* create_server(uv_loop_t* loop, const char* address) {
     fflush(stdout);
     const char* add_method = "add";
     uvrpc_server_register(server, add_method, add_handler, NULL);
+    /* primitives_demo drives its Promise.all / waitgroup sections through
+     * these two method names; without them the demo waits for responses that
+     * never arrive. Both just echo the 4-byte task id. */
+    uvrpc_server_register(server, "compute", echo_handler, NULL);
+    uvrpc_server_register(server, "processTask", echo_handler, NULL);
+    /* primitives_demo's semaphore section fans out to echo_0 .. echo_4. */
+    for (int i = 0; i < 5; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "echo_%d", i);
+        uvrpc_server_register(server, name, echo_handler, NULL);
+    }
     
     printf("[INIT] Starting server...\n");
     fflush(stdout);

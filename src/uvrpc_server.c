@@ -123,12 +123,10 @@ static void server_recv_callback(const uint8_t* data, size_t size, void* client_
                   not_accepting ? "server not accepting" : "max clients reached",
                   server->current_clients, client_ctx);
         
-        /* Extract msgid from request using FlatBuffers */
+        /* Extract msgid only from a frame flatcc has verified. The old direct
+         * RpcFrame_as_root() read a peer-chosen uoffset without a size check. */
         uint32_t msgid = 0;
-        uvrpc_RpcFrame_table_t frame = uvrpc_RpcFrame_as_root(data);
-        if (frame) {
-            msgid = uvrpc_RpcFrame_msgid(frame);
-        }
+        uvrpc_frame_msgid_or_zero(data, size, &msgid);
         
         UVRPC_LOG("Sending error response: msgid=%u", msgid);
         
@@ -326,6 +324,9 @@ uvrpc_server_t* uvrpc_server_create(uvrpc_config_t* config) {
     /* Transport type is now uvbus_transport_type_t, no mapping needed */
     uvbus_config_set_transport(bus_config, config->transport);
     uvbus_config_set_address(bus_config, server->address);
+    if (config->tls_enabled) {
+        uvbus_config_set_tls(bus_config, &config->tls);
+    }
     
     /* Set up receive callback */
     uvbus_config_set_recv_callback(bus_config, server_recv_callback, server);
@@ -616,14 +617,33 @@ int uvrpc_response_send_error(uvrpc_request_t* req, int32_t error_code, const ch
 /* Send streaming chunk - now implemented as multiple Response frames */
 int uvrpc_response_send_stream(uvrpc_request_t* req, const uint8_t* chunk,
                                 size_t chunk_size, int is_last) {
-    (void)is_last;  /* Handled by application protocol via separate Response frames */
+
     if (!req || !req->server || !req->client_ctx) {
         return UVRPC_ERROR_INVALID_PARAM;
     }
 
-    /* Streaming is now implemented using multiple Response frames.
-     * The caller should use uvrpc_response_send() for each chunk.
-     * The is_last flag is handled by the application protocol.
-     */
-    return uvrpc_response_send(req, chunk, chunk_size);
+    /* A non-final chunk is a ResponseMore (type=2) so the client keeps its
+     * callback slot; only the final chunk is a Response (type=1). Encoding
+     * every chunk as type=1 released the slot after the first chunk and made
+     * the client drop all the others. */
+    uint8_t* resp_data = NULL;
+    size_t resp_size = 0;
+    int ret = is_last
+                  ? uvrpc_encode_response(req->msgid, chunk, chunk_size,
+                                          &resp_data, &resp_size)
+                  : uvrpc_encode_response_more(req->msgid, chunk, chunk_size,
+                                               &resp_data, &resp_size);
+    if (ret != UVRPC_OK) {
+        return ret;
+    }
+
+    uvbus_error_t err = uvbus_send_to(req->server->uvbus, resp_data, resp_size,
+                                      req->client_ctx);
+    uvrpc_free_encoded(resp_data);
+    if (err != UVBUS_OK) {
+        return UVRPC_ERROR_TRANSPORT;
+    }
+
+    req->server->total_responses++;
+    return UVRPC_OK;
 }

@@ -660,6 +660,11 @@ int uvrpc_waitgroup_get_promise(uvrpc_waitgroup_t* wg, uvrpc_promise_t* promise)
  * @param loop libuv event loop
  * @return UVRPC_OK on success, error code on failure
  */
+/* The combined result is a packed byte blob, in input order:
+ *     int count;
+ *     count x { size_t result_size; uint8_t result[result_size]; }
+ * Nothing pads it, so fields after the first are not naturally aligned.
+ * Read multi-byte fields with memcpy(), never by casting the pointer. */
 int uvrpc_promise_all(
     uvrpc_promise_t** promises,
     int count,
@@ -696,6 +701,15 @@ int uvrpc_promise_race(
  * @param loop libuv event loop
  * @return UVRPC_OK on success, error code on failure
  */
+/* The combined result is a packed byte blob, in input order:
+ *     int count;
+ *     count x {
+ *         uint8_t status;          // 1 fulfilled, 2 rejected
+ *         if fulfilled: size_t result_size; uint8_t result[result_size];
+ *         if rejected:  int32_t error_code; char message[];  // NUL-terminated
+ *     }
+ * Nothing pads it, so fields after the status byte are not naturally aligned.
+ * Read multi-byte fields with memcpy(), never by casting the pointer. */
 int uvrpc_promise_all_settled(
     uvrpc_promise_t** promises,
     int count,

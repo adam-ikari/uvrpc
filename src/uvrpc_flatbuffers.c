@@ -77,11 +77,13 @@ int uvrpc_encode_request(uint32_t msgid, const char* method,
     uvrpc_RpcFrame_end_as_root(&builder);
 
     void* buf = flatcc_builder_finalize_buffer(&builder, out_size);
-    if (buf) {
-        *out_data = buf;
-    }
-
     flatcc_builder_clear(&builder);
+    if (!buf) {
+        *out_data = NULL;
+        *out_size = 0;
+        return UVRPC_ERROR_NO_MEMORY;
+    }
+    *out_data = buf;
     return UVRPC_OK;
 }
 
@@ -111,11 +113,13 @@ static int encode_response_typed(uint32_t msgid, const uint8_t* result,
     uvrpc_RpcFrame_end_as_root(&builder);
 
     void* buf = flatcc_builder_finalize_buffer(&builder, out_size);
-    if (buf) {
-        *out_data = buf;
-    }
-
     flatcc_builder_clear(&builder);
+    if (!buf) {
+        *out_data = NULL;
+        *out_size = 0;
+        return UVRPC_ERROR_NO_MEMORY;
+    }
+    *out_data = buf;
     return UVRPC_OK;
 }
 
@@ -174,11 +178,13 @@ int uvrpc_encode_response_more(uint32_t msgid, const uint8_t* result, size_t res
     uvrpc_RpcFrame_end_as_root(&builder);
 
     void* buf = flatcc_builder_finalize_buffer(&builder, out_size);
-    if (buf) {
-        *out_data = buf;
-    }
-
     flatcc_builder_clear(&builder);
+    if (!buf) {
+        *out_data = NULL;
+        *out_size = 0;
+        return UVRPC_ERROR_NO_MEMORY;
+    }
+    *out_data = buf;
     return UVRPC_OK;
 }
 
@@ -280,6 +286,21 @@ int uvrpc_get_frame_type(const uint8_t* data, size_t size) {
     if (!frame) return -1;
     
     return (int)uvrpc_RpcFrame_type(frame);
+}
+
+/* Read msgid only from a verified root. The server's refusal path used to call
+ * uvrpc_RpcFrame_as_root() directly, which trusts a 4-byte offset from a peer
+ * that has not been checked; a 1-byte frame made valgrind report an invalid
+ * read of size 2 in uvrpc_RpcFrame_msgid(). */
+int uvrpc_frame_msgid_or_zero(const uint8_t* data, size_t size, uint32_t* out_msgid) {
+    if (!out_msgid) return UVRPC_ERROR_INVALID_PARAM;
+    *out_msgid = 0;
+
+    uvrpc_RpcFrame_table_t frame = verified_root(data, size);
+    if (!frame) return UVRPC_ERROR_INVALID_PARAM;
+
+    *out_msgid = uvrpc_RpcFrame_msgid(frame);
+    return UVRPC_OK;
 }
 
 /* Free decoded data */

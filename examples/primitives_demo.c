@@ -11,7 +11,9 @@
  */
 
 #include "../include/uvrpc.h"
+#include "../include/uvrpc_allocator.h"
 #include "../include/uvrpc_primitives.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,6 +43,7 @@ typedef struct {
     int request_id;
     char method[32];
     uvrpc_promise_t* acquire_promise;
+    uvrpc_semaphore_t* sem;
 } semaphore_request_t;
 
 /* Callback when semaphore permit is acquired (via Promise) */
@@ -60,14 +63,16 @@ static void on_semaphore_acquired(uvrpc_promise_t* promise, void* user_data) {
     
     /* For demo purposes, release immediately after call */
     /* In real code, release in the RPC response callback */
-    uvrpc_semaphore_t* sem = (uvrpc_semaphore_t*)uvrpc_promise_get_error(promise);  /* Hack: pass sem through error */
+    (void)promise;
+    uvrpc_semaphore_t* sem = req->sem;
     if (sem) {
         uvrpc_semaphore_release(sem);
         requests_completed++;
     }
     
-    uvrpc_promise_cleanup(req->acquire_promise);
-    free(req->acquire_promise);
+    /* destroy() frees the struct from the close callback. cleanup()+free()
+     * handed libuv memory it was still going to walk on the next loop turn. */
+    uvrpc_promise_destroy(req->acquire_promise);
 }
 
 /* Run semaphore demo */
@@ -85,15 +90,14 @@ static void run_semaphore_demo(uv_loop_t* loop, uvrpc_client_t* client) {
     for (int i = 0; i < TOTAL_REQUESTS; i++) {
         requests[i].client = client;
         requests[i].request_id = i;
+        requests[i].sem = &sem;
         snprintf(requests[i].method, sizeof(requests[i].method), "echo_%d", i % 5);
         
         /* Create promise for acquiring permit */
-        requests[i].acquire_promise = malloc(sizeof(uvrpc_promise_t));
+        requests[i].acquire_promise = uvrpc_alloc(sizeof(uvrpc_promise_t));
         uvrpc_promise_init(requests[i].acquire_promise, loop);
         
-        /* Hack: pass semaphore pointer through error field */
-        requests[i].acquire_promise->error_code = (int32_t)(intptr_t)&sem;
-        
+
         /* Set callback for when permit is acquired */
         uvrpc_promise_then(requests[i].acquire_promise, on_semaphore_acquired, &requests[i]);
         
@@ -103,8 +107,11 @@ static void run_semaphore_demo(uv_loop_t* loop, uvrpc_client_t* client) {
     
     /* Wait for all requests to complete */
     while (requests_completed + requests_failed < TOTAL_REQUESTS) {
-        uv_run(loop, UV_RUN_DEFAULT);
-        uv_stop(loop);
+        /* NOWAIT: a connected client keeps DEFAULT from ever returning, even
+         * after the callback has settled the thing we are waiting for. */
+        uv_run(loop, UV_RUN_NOWAIT);
+        /* No uv_stop() here: it re-arms loop->stop_flag, so every following
+         * uv_run() would return before polling and no response could arrive. */
         usleep(10000); /* 10ms */
     }
     
@@ -112,6 +119,7 @@ static void run_semaphore_demo(uv_loop_t* loop, uvrpc_client_t* client) {
            requests_completed, requests_failed);
     
     uvrpc_semaphore_cleanup(&sem);
+    uv_run(loop, UV_RUN_NOWAIT);  /* queued close must run before sem goes away */
     free(requests);
 }
 
@@ -160,7 +168,8 @@ static void on_all_complete(uvrpc_promise_t* promise, void* user_data) {
         if (count > 10) printf("...");
         printf("\n");
         
-        free(result);
+        /* result points into the promise payload; the promise cleanup below
+         * owns it. Freeing it here handed the allocator memory it did not own. */
     } else {
         const char* error = uvrpc_promise_get_error(promise);
         printf("[Promise.all] Failed: %s (code: %d)\n", error, uvrpc_promise_get_error_code(promise));
@@ -177,7 +186,7 @@ static void run_promise_all_demo(uv_loop_t* loop, uvrpc_client_t* client) {
     
     /* Create promises for each call */
     for (int i = 0; i < 5; i++) {
-        promises[i] = malloc(sizeof(uvrpc_promise_t));
+        promises[i] = uvrpc_alloc(sizeof(uvrpc_promise_t));
         uvrpc_promise_init(promises[i], loop);
         
         requests[i].client = client;
@@ -203,17 +212,21 @@ static void run_promise_all_demo(uv_loop_t* loop, uvrpc_client_t* client) {
     
     /* Wait for all to complete */
     while (uvrpc_promise_is_pending(&combined)) {
-        uv_run(loop, UV_RUN_DEFAULT);
-        uv_stop(loop);
+        /* NOWAIT: a connected client keeps DEFAULT from ever returning, even
+         * after the callback has settled the thing we are waiting for. */
+        uv_run(loop, UV_RUN_NOWAIT);
+        /* No uv_stop() here: it re-arms loop->stop_flag, so every following
+         * uv_run() would return before polling and no response could arrive. */
         usleep(10000);
     }
     
     /* Cleanup */
     for (int i = 0; i < 5; i++) {
-        uvrpc_promise_cleanup(promises[i]);
-        free(promises[i]);
+        uvrpc_promise_destroy(promises[i]);
     }
     uvrpc_promise_cleanup(&combined);
+    /* The close is queued; give the loop a turn before this stack frame dies. */
+    uv_run(loop, UV_RUN_NOWAIT);
 }
 
 /* ============================================================================
@@ -228,7 +241,7 @@ typedef struct {
 /* Callback for RPC response */
 static void on_promise_response(uvrpc_response_t* resp, void* ctx) {
     promise_context_t* pctx = (promise_context_t*)ctx;
-    
+
     if (resp->error_code != 0) {
         printf("[Promise] Request %d failed: %s\n", pctx->request_id, resp->error_message);
         uvrpc_promise_reject(pctx->promise, resp->error_code, "RPC call failed");
@@ -278,12 +291,16 @@ static void run_promise_demo(uv_loop_t* loop, uvrpc_client_t* client) {
     
     /* Wait for promise to complete */
     while (uvrpc_promise_is_pending(&promise)) {
-        uv_run(loop, UV_RUN_DEFAULT);
-        uv_stop(loop);
+        /* NOWAIT: a connected client keeps DEFAULT from ever returning, even
+         * after the callback has settled the thing we are waiting for. */
+        uv_run(loop, UV_RUN_NOWAIT);
+        /* No uv_stop() here: it re-arms loop->stop_flag, so every following
+         * uv_run() would return before polling and no response could arrive. */
         usleep(10000);
     }
     
     uvrpc_promise_cleanup(&promise);
+    uv_run(loop, UV_RUN_NOWAIT);
 }
 
 /* ============================================================================
@@ -352,18 +369,35 @@ static void run_waitgroup_demo(uv_loop_t* loop, uvrpc_client_t* client) {
     
     /* Wait for all tasks to complete */
     while (uvrpc_get_count(&wg) > 0) {
-        uv_run(loop, UV_RUN_DEFAULT);
-        uv_stop(loop);
+        /* NOWAIT: a connected client keeps DEFAULT from ever returning, even
+         * after the callback has settled the thing we are waiting for. */
+        uv_run(loop, UV_RUN_NOWAIT);
+        /* No uv_stop() here: it re-arms loop->stop_flag, so every following
+         * uv_run() would return before polling and no response could arrive. */
         usleep(10000);
     }
     
     uvrpc_promise_cleanup(&wg_promise);
+    uv_run(loop, UV_RUN_NOWAIT);
     uvrpc_waitgroup_cleanup(&wg);
+    uv_run(loop, UV_RUN_NOWAIT);  /* queued close must run before wg goes away */
 }
 
 /* ============================================================================
  * Main
  * ============================================================================ */
+
+/* Connect is asynchronous: a refused connection does not make
+ * uvrpc_client_connect() fail, it fails in this callback later. Waiting for it
+ * here makes the demo exit with a clear message instead of running every demo
+ * against an unconnected client. */
+static int connect_done;
+static int connect_status;
+static void on_connect(int status, void* ctx) {
+    (void)ctx;
+    connect_status = status;
+    connect_done = 1;
+}
 
 int main(int argc, char** argv) {
     uv_loop_t loop;
@@ -378,9 +412,21 @@ int main(int argc, char** argv) {
     uvrpc_client_t* client = uvrpc_client_create(config);
     
     printf("Connecting to server at %s...\n", SERVER_ADDRESS);
-    int ret = uvrpc_client_connect(client);
+    int ret = uvrpc_client_connect_with_callback(client, on_connect, NULL);
     if (ret != UVRPC_OK) {
-        printf("Failed to connect: %s\n", uvrpc_strerror(ret));
+        printf("Failed to start connect: %s\n", uvrpc_strerror(ret));
+        uvrpc_client_free(client);
+        uvrpc_config_free(config);
+        uv_loop_close(&loop);
+        return 1;
+    }
+    for (int i = 0; i < 200 && !connect_done; i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(5000);
+    }
+    if (!connect_done || connect_status != 0) {
+        printf("No server at %s; start simple_server first.\n", SERVER_ADDRESS);
+        uvrpc_client_free(client);
         uvrpc_config_free(config);
         uv_loop_close(&loop);
         return 1;

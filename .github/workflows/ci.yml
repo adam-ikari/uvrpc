@@ -118,6 +118,93 @@ jobs:
           ASAN_OPTIONS=detect_leaks=1 ./dist/bin/uvrpc_tests --gtest_brief=1
           ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build --output-on-failure
 
+  tls-asan:
+    # TLS is optional and adds a second memory-ownership layer (mbedTLS
+    # sessions, the encrypted write queue, re-entrant callbacks). ASan is where
+    # a mistake in that layer shows up; the plain TLS build only checks
+    # behaviour. Keeping it a separate job leaves the default ASan job free of
+    # the mbedTLS build.
+    name: TLS + AddressSanitizer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential
+      - name: Build vendored dependencies (with mbedTLS)
+        run: UVRPC_WITH_TLS=1 ./scripts/setup_deps.sh
+      - name: Build with TLS and AddressSanitizer
+        run: |
+          cmake -S . -B build -DUVRPC_BUILD_TESTS=ON -DUVRPC_ENABLE_TLS=ON \
+                -DUVRPC_ALLOCATOR_DEFAULT=system \
+                -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_FLAGS="-fsanitize=address -g" \
+                -DCMAKE_CXX_FLAGS="-fsanitize=address -g" \
+                -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address -Wl,-rpath,$(pwd)/deps/gtest/build/lib"
+          make -C build -j$(nproc)
+      - name: Run all tests under TLS + ASan
+        run: |
+          ASAN_OPTIONS=detect_leaks=1 ./dist/bin/uvrpc_tests --gtest_brief=1
+          ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build --output-on-failure
+
+  tls:
+    # Plain TLS build (no sanitizer). valgrind is installed here on purpose:
+    # tls_roundtrip_memcheck only registers when valgrind is present AND the
+    # build is not sanitized, so the ASan TLS job alone can never run it.
+    name: TLS (mbedTLS, valgrind)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential valgrind
+      - name: Build vendored dependencies (with mbedTLS)
+        run: UVRPC_WITH_TLS=1 ./scripts/setup_deps.sh
+      - name: Configure & build with TLS
+        run: |
+          cmake -S . -B build -DUVRPC_BUILD_TESTS=ON -DUVRPC_ENABLE_TLS=ON \
+                -DUVRPC_ALLOCATOR_DEFAULT=system \
+                -DCMAKE_BUILD_TYPE=Debug
+          make -C build -j$(nproc)
+      - name: Run tests (includes tls_roundtrip_memcheck)
+        run: ctest --test-dir build --output-on-failure
+
+  tls-ubsan:
+    # Last sanitizer combination for TLS: undefined behaviour inside the
+    # mbedTLS bridge (buffer arithmetic, callback re-entry) is invisible to
+    # ASan. -fno-sanitize-recover=all makes any UB abort.
+    name: TLS + UndefinedBehaviorSanitizer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential
+      - name: Build vendored dependencies (with mbedTLS)
+        run: UVRPC_WITH_TLS=1 ./scripts/setup_deps.sh
+      - name: Build with TLS and UndefinedBehaviorSanitizer
+        run: |
+          cmake -S . -B build -DUVRPC_BUILD_TESTS=ON -DUVRPC_ENABLE_TLS=ON \
+                -DUVRPC_ALLOCATOR_DEFAULT=system \
+                -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_FLAGS="-fsanitize=undefined -fno-sanitize-recover=all -g" \
+                -DCMAKE_CXX_FLAGS="-fsanitize=undefined -fno-sanitize-recover=all -g" \
+                -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=undefined -Wl,-rpath,$(pwd)/deps/gtest/build/lib"
+          make -C build -j$(nproc)
+      - name: Run all tests under TLS + UBSan
+        run: |
+          UBSAN_OPTIONS=print_stacktrace=1 ./dist/bin/uvrpc_tests --gtest_brief=1
+          UBSAN_OPTIONS=print_stacktrace=1 ctest --test-dir build --output-on-failure
+
   fuzz:
     # The frame decoder is the attack surface of a network library. The
     # acceptance suite has a hand-written malformed-frame scenario, but a

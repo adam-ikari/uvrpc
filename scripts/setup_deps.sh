@@ -5,6 +5,7 @@
 #   deps/libuv/build     -> libuv_a.a (static)
 #   deps/flatcc          -> bin/flatcc, lib/libflatcc*.a, include/flatcc/ (install prefix)
 #   deps/mimalloc/build  -> static mimalloc library
+#   deps/mbedtls/build   -> static mbedtls/mbedx509/mbedcrypto libraries
 #   deps/gtest/build/lib -> libgtest.a, libgtest_main.a
 #
 # Usage: ./scripts/setup_deps.sh [clean]
@@ -78,6 +79,23 @@ else
         -DMI_BUILD_TESTS=OFF -DMI_BUILD_OBJECT=OFF \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON
     cmake --build deps/mimalloc/build -j"$NPROC"
+fi
+
+# --------------------------------------------------------------- mbedtls -----
+# Only needed for -DUVRPC_ENABLE_TLS=ON, so it is opt-in: most jobs do not want
+# to pay for it. The `framework` nested submodule is required by mbedTLS's
+# CMakeLists even for a library-only build.
+if [ "${UVRPC_WITH_TLS:-0}" != "1" ]; then
+    echo "mbedtls skipped (set UVRPC_WITH_TLS=1 to build it for -DUVRPC_ENABLE_TLS=ON)"
+elif [ -f deps/mbedtls/build/library/libmbedtls.a ]; then
+    echo "mbedtls already built"
+else
+    echo -e "${YELLOW}Building mbedTLS (static)...${NC}"
+    cmake -S deps/mbedtls -B deps/mbedtls/build \
+        -DCMAKE_BUILD_TYPE=Release -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
+        -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DMBEDTLS_FATAL_WARNINGS=OFF
+    cmake --build deps/mbedtls/build -j"$NPROC"
 fi
 
 # ---------------------------------------------------------------- gtest ------

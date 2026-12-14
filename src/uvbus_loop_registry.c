@@ -20,12 +20,8 @@ uvbus_loop_registry_t* uvbus_loop_registry_new(void) {
 }
 
 void uvbus_loop_registry_free(uvbus_loop_registry_t* reg) {
-    if (!uvbus_loop_registry_is_valid(reg)) {
-        return;
-    }
-    uvrpc_free(reg->inproc_endpoints);
-    reg->inproc_endpoints = NULL;
-    reg->sameloop_servers = NULL;
-    reg->magic = 0;
-    uvrpc_free(reg);
+    /* The caller owns exactly one reference; transports retain their own. Go
+     * through the same release path so an early free only drops this reference
+     * instead of pulling the object out from under a live transport. */
+    uvbus_loop_registry_release(reg);
 }

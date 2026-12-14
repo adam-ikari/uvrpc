@@ -91,6 +91,15 @@ static void on_connect(int status, void* ctx) {
     }
 }
 
+/* A connected client keeps the loop referenced, so UV_RUN_DEFAULT never
+ * returns in a demo that owns both ends. Pump one batch at a time instead. */
+static void pump(uv_loop_t* loop, int turns) {
+    for (int i = 0; i < turns; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        usleep(5000);
+    }
+}
+
 int main(int argc, char** argv) {
     const char* address = argc > 1 ? argv[1] : "tcp://127.0.0.1:5557";
     
@@ -122,9 +131,7 @@ int main(int argc, char** argv) {
     client_context_t ctx = {0, 0, &loop};
     
     /* 运行事件循环一小段时间以等待连接建立 */
-    for (int i = 0; i < 5; i++) {
-        uv_run(&loop, UV_RUN_DEFAULT);
-    }
+    pump(&loop, 100);
     
     /* 发送文件传输请求 */
     const char* params = "file:large_file.dat";
@@ -135,9 +142,8 @@ int main(int argc, char** argv) {
     
     /* 运行事件循环，收到流结束标记后通过 uv_stop 退出 */
     int iterations = 0;
-    while (ctx.chunks_received < 10 && iterations < 200) {
-        uv_run(&loop, UV_RUN_DEFAULT);
-        uv_stop(&loop);
+    while (ctx.chunks_received < 10 && iterations < 400) {
+        pump(&loop, 1);
         iterations++;
     }
     

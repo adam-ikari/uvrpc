@@ -34,6 +34,9 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE ${CMAKE_ARCHIVE_OUTPUT_DIRECTORY})
 option(UVRPC_STATIC_LINKING "Use static linking" ON)
 option(UVRPC_BUILD_TESTS "Build tests" OFF)
 option(UVRPC_BUILD_EXAMPLES "Build examples" ON)
+# TLS is optional: OFF keeps the default build free of the mbedTLS dependency.
+# ON compiles it into the TCP transport and requires deps/mbedtls (setup_deps.sh).
+option(UVRPC_ENABLE_TLS "TLS for the TCP transport (requires mbedTLS)" OFF)
 # Warnings in the library are errors. ON by default: a gate that has to be
 # remembered is the grep-the-compiler-output gate this replaced, which CI ran
 # on an always-empty log. Scope is the two library targets, where -Wall -Wextra
@@ -105,6 +108,7 @@ set(UVRPC_SOURCES
     src/uvasync.c
     src/uvbus.c
     src/uvbus_transport_tcp.c
+    src/uvbus_tls.c
     src/uvbus_transport_udp.c
     src/uvbus_transport_ipc.c
     src/uvbus_transport_inproc.c
@@ -167,6 +171,12 @@ target_include_directories(uvrpc PUBLIC ${LIBUV_INCLUDE_DIR})
 target_link_libraries(uvrpc PUBLIC ${FLATCC_LIBRARIES} ${FLATCC_RT_LIBRARY})
 target_include_directories(uvrpc PUBLIC ${FLATCC_INCLUDE_DIR})
 
+if(UVRPC_ENABLE_TLS)
+    target_link_libraries(uvrpc PUBLIC ${MBEDTLS_LIBRARIES})
+    target_include_directories(uvrpc PUBLIC ${MBEDTLS_INCLUDE_DIR})
+    target_compile_definitions(uvrpc PUBLIC UVRPC_ENABLE_TLS=1)
+endif()
+
 # Add dependencies for shared library (same as static)
 if(UVRPC_ALLOCATOR_DEFAULT STREQUAL "mimalloc")
     target_link_libraries(uvrpc_shared PUBLIC ${MIMALLOC_LIBRARIES})
@@ -178,6 +188,12 @@ target_include_directories(uvrpc_shared PUBLIC ${LIBUV_INCLUDE_DIR})
 
 target_link_libraries(uvrpc_shared PUBLIC ${FLATCC_LIBRARIES} ${FLATCC_RT_LIBRARY})
 target_include_directories(uvrpc_shared PUBLIC ${FLATCC_INCLUDE_DIR})
+
+if(UVRPC_ENABLE_TLS)
+    target_link_libraries(uvrpc_shared PUBLIC ${MBEDTLS_LIBRARIES})
+    target_include_directories(uvrpc_shared PUBLIC ${MBEDTLS_INCLUDE_DIR})
+    target_compile_definitions(uvrpc_shared PUBLIC UVRPC_ENABLE_TLS=1)
+endif()
 
 # FlatBuffers schema
 set(SCHEMA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/schema)
@@ -401,6 +417,11 @@ file(APPEND ${UVRPC_MERGE_SCRIPT} "ADDLIB ${CMAKE_CURRENT_BINARY_DIR}/libuvrpc_p
 file(APPEND ${UVRPC_MERGE_SCRIPT} "ADDLIB ${LIBUV_LIBRARIES}\n")
 file(APPEND ${UVRPC_MERGE_SCRIPT} "ADDLIB ${FLATCC_LIBRARIES}\n")
 file(APPEND ${UVRPC_MERGE_SCRIPT} "ADDLIB ${FLATCC_RT_LIBRARY}\n")
+if(UVRPC_ENABLE_TLS)
+    foreach(_mbedlib ${MBEDTLS_LIBRARIES})
+        file(APPEND ${UVRPC_MERGE_SCRIPT} "ADDLIB ${_mbedlib}\n")
+    endforeach()
+endif()
 if(UVRPC_ALLOCATOR_DEFAULT STREQUAL "mimalloc")
     file(APPEND ${UVRPC_MERGE_SCRIPT} "ADDLIB ${MIMALLOC_LIBRARIES}\n")
 endif()

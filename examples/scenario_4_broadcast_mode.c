@@ -69,6 +69,15 @@ fflush(stdout);
     }
 }
 
+/* A connected client keeps the loop referenced, so UV_RUN_DEFAULT never
+ * returns in a demo that owns both ends. Pump one batch at a time instead. */
+static void pump(uv_loop_t* loop, int turns) {
+    for (int i = 0; i < turns; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        usleep(5000);
+    }
+}
+
 int main(int argc, char** argv) {
     const char* address = argc > 1 ? argv[1] : "tcp://127.0.0.1:5559";
     
@@ -128,9 +137,8 @@ int main(int argc, char** argv) {
     
     /* 运行事件循环，收到所有广播后通过 uv_stop 退出 */
     int iterations = 0;
-    while ((sub1_ctx.messages_received < 3 || sub2_ctx.messages_received < 3) && iterations < 100) {
-        uv_run(&loop, UV_RUN_DEFAULT);
-        uv_stop(&loop);
+    while ((sub1_ctx.messages_received < 3 || sub2_ctx.messages_received < 3) && iterations < 200) {
+        pump(&loop, 1);
         iterations++;
     }
     

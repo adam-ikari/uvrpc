@@ -17,6 +17,45 @@
 
 set(UVRPC_DEPS_ROOT ${CMAKE_CURRENT_LIST_DIR}/../deps)
 
+# --------------------------------------------------------------- mbedtls -----
+# TLS for the TCP transport, only when -DUVRPC_ENABLE_TLS=ON. Three archives:
+# libmbedtls, libmbedx509, libmbedcrypto (link order matters).
+set(MBEDTLS_LIBRARIES)
+set(MBEDTLS_INCLUDE_DIR)
+if(UVRPC_ENABLE_TLS)
+    set(MBEDTLS_INSTALL_DIR "${UVRPC_DEPS_ROOT}/mbedtls/build"
+        CACHE PATH "mbedTLS build dir produced by scripts/setup_deps.sh")
+
+    find_path(MBEDTLS_INCLUDE_DIR
+        NAMES mbedtls/ssl.h
+        PATHS ${UVRPC_DEPS_ROOT}/mbedtls/include
+              ${MBEDTLS_INSTALL_DIR}/include
+              /usr/include /usr/local/include)
+
+    foreach(_mbedlib mbedtls mbedx509 mbedcrypto)
+        string(TOUPPER ${_mbedlib} _mbedvar)
+        find_library(MBEDTLS_${_mbedvar}_LIBRARY
+            NAMES ${_mbedlib}
+            PATHS ${MBEDTLS_INSTALL_DIR}/library
+                  ${MBEDTLS_INSTALL_DIR}/lib
+                  /usr/lib /usr/local/lib /usr/lib/x86_64-linux-gnu
+            NO_DEFAULT_PATH)
+    endforeach()
+
+    if(NOT MBEDTLS_INCLUDE_DIR OR NOT MBEDTLS_MBEDTLS_LIBRARY
+       OR NOT MBEDTLS_MBEDX509_LIBRARY OR NOT MBEDTLS_MBEDCRYPTO_LIBRARY)
+        message(FATAL_ERROR
+            "UVRPC_ENABLE_TLS=ON but mbedTLS was not found (include: "
+            "'${MBEDTLS_INCLUDE_DIR}'). Run ./scripts/setup_deps.sh, or "
+            "configure with -DUVRPC_ENABLE_TLS=OFF.")
+    endif()
+    set(MBEDTLS_LIBRARIES
+        ${MBEDTLS_MBEDTLS_LIBRARY}
+        ${MBEDTLS_MBEDX509_LIBRARY}
+        ${MBEDTLS_MBEDCRYPTO_LIBRARY})
+    message(STATUS "mbedtls: ${MBEDTLS_LIBRARIES}")
+endif()
+
 # ---------------------------------------------------------------- libuv ------
 find_library(UVRPC_SYSTEM_LIBUV
     NAMES uv_a uv

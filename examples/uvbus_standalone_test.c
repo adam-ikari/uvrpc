@@ -78,11 +78,24 @@ void server_thread(void* arg) {
         return;
     }
     
+    if (uvbus_listen(server) != UVBUS_OK) {
+        printf("[SERVER] Failed to listen\n");
+        uvbus_free(server);
+        uvbus_config_free(config);
+        return;
+    }
+    /* The recv callback casts its context to uvbus_t*. The config was created
+     * before the bus existed, so point both copies at the bus now. */
+    server->config.recv_ctx = server;
+    server->transport->recv_ctx = server;
+
     printf("[SERVER] Created and listening on tcp://127.0.0.1:7777\n");
     
-    /* Run event loop */
+    /* NOWAIT with a short sleep: UV_RUN_DEFAULT blocks inside epoll and the
+     * thread would not observe the shutdown flag on join. */
     while (g_server_running) {
-        uv_run(loop, UV_RUN_DEFAULT);
+        uv_run(loop, UV_RUN_NOWAIT);
+        uv_sleep(5);
     }
     
     /* Cleanup */
@@ -140,7 +153,7 @@ int main() {
     /* Wait for connection */
     int iterations = 0;
     while (!g_client_connected && iterations < 50) {
-        uv_run(&client_loop, UV_RUN_DEFAULT);
+        uv_run(&client_loop, UV_RUN_NOWAIT);
         iterations++;
         uv_sleep(10);
     }
@@ -164,7 +177,7 @@ int main() {
     /* Wait for echo response */
     iterations = 0;
     while (!g_client_received && iterations < 50) {
-        uv_run(&client_loop, UV_RUN_DEFAULT);
+        uv_run(&client_loop, UV_RUN_NOWAIT);
         iterations++;
         uv_sleep(10);
     }

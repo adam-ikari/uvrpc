@@ -481,6 +481,78 @@ TEST_F(Promises, AllSettledCompletesEvenWhenOneRejects) {
     EXPECT_EQ(rejected, 1);
     EXPECT_EQ(reason, "too slow");
 
+    /* Exact packed layout, no padding: every field starts right after the
+     * previous one, so a padding or reordering change fails here. */
+    const size_t message_len = strlen("too slow") + 1;
+    EXPECT_EQ(size,
+              sizeof(int) + 1 + sizeof(size_t) + 2 + 1 + sizeof(int32_t) + message_len);
+
+    EXPECT_EQ(result[sizeof(int)], 1) << "first entry is the fulfilled one";
+    size_t first_size = 0;
+    memcpy(&first_size, result + sizeof(int) + 1, sizeof(first_size));
+    EXPECT_EQ(first_size, 2u);
+    EXPECT_EQ(memcmp(result + sizeof(int) + 1 + sizeof(size_t), "ok", 2), 0);
+
+    const uint8_t* second_status =
+        result + sizeof(int) + 1 + sizeof(size_t) + 2;
+    EXPECT_EQ(*second_status, 2) << "second entry is the rejected one";
+    int32_t second_code = 0;
+    memcpy(&second_code, second_status + 1, sizeof(second_code));
+    EXPECT_EQ(second_code, UVRPC_ERROR_TIMEOUT);
+    EXPECT_STREQ(reinterpret_cast<const char*>(second_status + 1 + sizeof(int32_t)),
+                 "too slow");
+
+    FinishCombined();
+    uvrpc_promise_destroy(a);
+    uvrpc_promise_destroy(b);
+}
+
+/* The combined result is a packed blob that callers walk by offset. This pins
+ * the exact layout -- input order, no padding -- so a future change to the
+ * writer cannot silently break every reader (the fields are unaligned by
+ * construction, and consumers must memcpy them). */
+TEST_F(Promises, AllLayoutIsPackedInInputOrder) {
+    auto* a = uvrpc_promise_create(&loop);
+    auto* b = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+
+    InitCombined();
+
+    /* b first in the array even though a was created first: the blob must
+     * follow the array, not libuv's handle order. */
+    uvrpc_promise_t* promises[] = {b, a};
+    ASSERT_EQ(uvrpc_promise_all(promises, 2, &combined, &loop), UVRPC_OK);
+
+    uvrpc_promise_resolve(a, (const uint8_t*)"aa", 2);
+    uvrpc_promise_resolve(b, (const uint8_t*)"bbb", 3);
+    EXPECT_EQ(uvrpc_promise_wait(&combined), UVRPC_OK);
+
+    uint8_t* result = nullptr;
+    size_t size = 0;
+    ASSERT_EQ(uvrpc_promise_get_result(&combined, &result, &size), UVRPC_OK);
+
+    const size_t expected = sizeof(int) + (sizeof(size_t) + 3) +
+                            (sizeof(size_t) + 2);
+    EXPECT_EQ(size, expected) << "no padding is allowed";
+
+    int count = 0;
+    memcpy(&count, result, sizeof(count));
+    EXPECT_EQ(count, 2);
+
+    size_t first = 0;
+    memcpy(&first, result + sizeof(int), sizeof(first));
+    EXPECT_EQ(first, 3u);
+    EXPECT_EQ(memcmp(result + sizeof(int) + sizeof(size_t), "bbb", 3), 0);
+
+    /* Deliberately unaligned: the second size_t starts right after "bbb".
+     * A padding change would move it and fail here. */
+    const uint8_t* second = result + sizeof(int) + sizeof(size_t) + 3;
+    size_t second_size = 0;
+    memcpy(&second_size, second, sizeof(second_size));
+    EXPECT_EQ(second_size, 2u);
+    EXPECT_EQ(memcmp(second + sizeof(size_t), "aa", 2), 0);
+
     FinishCombined();
     uvrpc_promise_destroy(a);
     uvrpc_promise_destroy(b);

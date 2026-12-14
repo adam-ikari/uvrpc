@@ -803,10 +803,15 @@ static int udp_send(void* impl_ptr, const uint8_t* data, size_t size) {
         uv_buf_t buf = uv_buf_init((char*)frame_data, total_size);
         req->data = frame_data;
         
-        if (uv_udp_send(req, &client->udp_handle, &buf, 1,
-                        (const struct sockaddr*)&client->server_addr, on_send) != 0) {
+        int send_result = uv_udp_send(req, &client->udp_handle, &buf, 1,
+                                      (const struct sockaddr*)&client->server_addr, on_send);
+        if (send_result != 0) {
             uvrpc_free(frame_data);
             uvrpc_free(req);
+            /* Same mapping as tcp_send(): UV_ENOBUFS is backpressure. */
+            if (send_result == UV_ENOBUFS) {
+                return UVBUS_ERROR_BUFFER_FULL;
+            }
             return UVBUS_ERROR_IO;
         }
     }
@@ -873,6 +878,9 @@ static int udp_send_to(void* impl_ptr, const uint8_t* data, size_t size, void* t
         UVBUS_LOG_ERROR("Send failed: %s", uv_strerror(send_result));
         uvrpc_free(frame_data);
         uvrpc_free(req);
+        if (send_result == UV_ENOBUFS) {
+            return UVBUS_ERROR_BUFFER_FULL;
+        }
         return UVBUS_ERROR_IO;
     }
 

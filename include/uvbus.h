@@ -136,6 +136,23 @@ typedef struct uvbus_transport_vtable {
     void (*free)(void* impl);
 } uvbus_transport_vtable_t;
 
+/* TLS settings for the TCP transport (only when built with UVRPC_ENABLE_TLS).
+ *
+ * Mutual TLS only: both peers present a certificate and both verify the other
+ * against ca_pem. All three PEM fields are required; there is no one-way mode
+ * and no "verify off" switch.
+ *
+ * Everything is PEM in memory -- the library never reads certificate files.
+ * The strings are borrowed, not copied: they must stay valid until the bus is
+ * freed, because the handshake happens later (listen/connect/accept), not at
+ * creation time. */
+typedef struct uvbus_tls_config {
+    const char* ca_pem;        /**< Trust anchors used to verify the peer (required) */
+    const char* cert_pem;      /**< Our certificate chain (required) */
+    const char* key_pem;       /**< Our private key (required) */
+    const char* server_name;   /**< Client: SNI + hostname check; NULL = address host */
+} uvbus_tls_config_t;
+
 /* Configuration */
 struct uvbus_config {
     uv_loop_t* loop;
@@ -151,6 +168,10 @@ struct uvbus_config {
     uvbus_error_callback_t error_cb;
     void* recv_ctx;       /**< Context for recv_cb */
     void* callback_ctx;   /**< Context for connect_cb, close_cb, error_cb */
+    /* TLS for the TCP transport. Ignored when the build has no TLS support
+     * or the transport is not TCP. */
+    uvbus_tls_config_t tls;
+    int tls_enabled;
 };
 
 /* Transport implementation base structure */
@@ -305,6 +326,16 @@ void uvbus_config_set_transport(uvbus_config_t* config, uvbus_transport_type_t t
  * Set address
  */
 void uvbus_config_set_address(uvbus_config_t* config, const char* address);
+
+/**
+ * Enable TLS on the TCP transport for this configuration.
+ *
+ * @param config Configuration to update
+ * @param tls TLS settings; PEM strings must outlive the bus. NULL disables TLS.
+ * @return config on success, NULL when the build has no TLS support
+ *         (UVRPC_ENABLE_TLS=OFF) or an argument is missing.
+ */
+uvbus_config_t* uvbus_config_set_tls(uvbus_config_t* config, const uvbus_tls_config_t* tls);
 
 /**
  * Set receive callback

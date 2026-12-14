@@ -9,8 +9,8 @@
 #include <uv.h>
 #include <pthread.h>
 #include "../../include/uvrpc.h"
+#include "../free_port.h"
 
-#define TEST_PORT 15555
 #define TEST_HOST "127.0.0.1"
 #define TIMEOUT_MS 10000
 
@@ -83,6 +83,7 @@ typedef struct {
     uv_loop_t* loop;
     uvrpc_server_t* server;
     int should_stop;
+    int port;               /* from the OS, not a hard-coded shared port */
     uv_async_t stop_async;  /* wakes the server loop so uv_stop takes effect */
 } server_thread_data_t;
 
@@ -106,7 +107,7 @@ static void* server_thread_func(void* arg) {
 
     /* Create server configuration */
     char server_addr[128];
-    snprintf(server_addr, sizeof(server_addr), "tcp://%s:%d", TEST_HOST, TEST_PORT);
+    snprintf(server_addr, sizeof(server_addr), "tcp://%s:%d", TEST_HOST, data->port);
     
     uvrpc_config_t* server_config = uvrpc_config_new();
     server_config = uvrpc_config_set_loop(server_config, data->loop);
@@ -174,6 +175,11 @@ int main(int argc, char** argv) {
     /* Initialize server thread data */
     server_data.loop = &server_loop;
     server_data.should_stop = 0;
+    server_data.port = acceptance_free_port();
+    if (server_data.port <= 0) {
+        printf("could not obtain a free port from the OS\n");
+        return 1;
+    }
     
     /* Create server thread */
     int rv = pthread_create(&server_thread, NULL, server_thread_func, &server_data);
@@ -193,7 +199,7 @@ int main(int argc, char** argv) {
     
     /* Create client configuration */
     char client_addr[128];
-    snprintf(client_addr, sizeof(client_addr), "tcp://%s:%d", TEST_HOST, TEST_PORT);
+    snprintf(client_addr, sizeof(client_addr), "tcp://%s:%d", TEST_HOST, server_data.port);
     
     uvrpc_config_t* client_config = uvrpc_config_new();
     client_config = uvrpc_config_set_loop(client_config, &client_loop);

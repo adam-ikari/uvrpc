@@ -1,0 +1,14 @@
+# Default mutation set for tests/run_mutation_control.sh.
+# Each entry: name|source-file|anchor text (must occur once)|replacement|gtest filter
+#
+# A mutation that survives means the named test cannot catch that defect, so
+# add an entry whenever a test claims to pin a layout or ordering contract.
+
+# promise_all's combined blob must have no padding.
+all-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t);|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t) + 1;|Promises.AllCombinesEveryResult
+
+# promise_all must place results by input position, not callback arrival.
+all-input-order|uvrpc_primitives.c|promise_all_slot_t* slot = (promise_all_slot_t*)user_data;|promise_all_slot_t* slot = (promise_all_slot_t*)user_data; slot->index = 0;|Promises.AllLayoutIsPackedInInputOrder
+
+# promise_all_settled's combined blob must have no padding either.
+allsettled-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx->total_count * sizeof(uint8_t);|size_t total_size = sizeof(int) + ctx->total_count * sizeof(uint8_t) + 1;|Promises.AllSettledCompletesEvenWhenOneRejects

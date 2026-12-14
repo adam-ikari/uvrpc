@@ -37,8 +37,12 @@ void uvrpc_idmap_ctx_free(uvrpc_idmap_ctx_t* ctx) {
 uint32_t uvrpc_idmap_to_gateway(uvrpc_idmap_ctx_t* ctx, uint32_t msgid_raw, void* client_handle) {
     if (!ctx) return 0;
 
-    /* Generate new gateway msgid */
+    /* Generate new gateway msgid. Zero is the failure sentinel for this API,
+     * so the wrapping call must not hand it out as a valid id. */
     uint32_t msgid_gateway = ctx->next_gateway_id++;
+    if (msgid_gateway == 0) {
+        msgid_gateway = ctx->next_gateway_id++;
+    }
 
     /* Create mapping entry */
     uvrpc_idmap_entry_t* entry = uvrpc_calloc(1, sizeof(uvrpc_idmap_entry_t));

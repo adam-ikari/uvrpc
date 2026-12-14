@@ -16,6 +16,7 @@
 #include "benchmark_reader.h"
 
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
@@ -37,13 +38,25 @@ static void on_response(uvrpc_response_t* resp, void* ctx) {
     (void)ctx;
     g_response_count++;
 
-    if (resp->status == UVRPC_OK) {
+    /* Guard the generated reader's root offset: a server returning raw bytes
+     * is not an AddResponse buffer and must not be dereferenced. */
+    uint32_t root = 0;
+    if (resp->status == UVRPC_OK && resp->result && resp->result_size >= 8) {
+        memcpy(&root, resp->result, sizeof(root));
+    }
+    int usable = resp->status == UVRPC_OK && resp->result &&
+                 root >= sizeof(uint32_t) &&
+                 (size_t)root + sizeof(uint32_t) <= resp->result_size;
+    if (usable) {
         benchmark_AddResponse_table_t result = benchmark_AddResponse_as_root(resp->result);
         printf("Response #%d for %s (success): result=%lld\n",
                g_response_count, "Add", (long long)benchmark_AddResponse_result(result));
-    } else {
+    } else if (resp->status != UVRPC_OK) {
         printf("Response #%d for %s (failed: %d)\n",
                g_response_count, "Add", (int)resp->status);
+    } else {
+        printf("Response #%d for %s (unexpected payload)\n",
+               g_response_count, "Add");
     }
     uvrpc_response_free(resp);
 }
@@ -93,7 +106,8 @@ int main(int argc, char** argv) {
     printf("Waiting for connection...\n");
     int loop_count = 0;
     while (!g_connected && loop_count < 100) {
-        uv_run(&loop, UV_RUN_DEFAULT);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(5000);
         loop_count++;
     }
 
@@ -119,14 +133,16 @@ int main(int argc, char** argv) {
             printf("Failed to send request #%d (error: %d) - will retry...\n", i + 1, ret);
         }
 
-        uv_run(&loop, UV_RUN_DEFAULT);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(5000);
     }
 
     printf("\nWaiting for responses...\n");
 
     loop_count = 0;
     while (g_response_count < num_requests && loop_count < 1000) {
-        uv_run(&loop, UV_RUN_DEFAULT);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(5000);
         loop_count++;
     }
 

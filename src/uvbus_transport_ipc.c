@@ -64,7 +64,10 @@ struct uvbus_ipc_client {
     uv_connect_t connect_req;
     
     /* Large buffer - placed at end to improve cache locality for small fields */
-    uint8_t read_buffer[65536];  /* 64KB read buffer */
+    /* A legal frame is up to 64 KB plus its 4-byte prefix, and libuv hands us
+     * one 64 KB chunk at a time. A 64 KB buffer could not hold an incomplete
+     * frame and the next chunk: the overflow branch dropped both silently. */
+    uint8_t read_buffer[262144];
 };
 
 /* IPC server structure - optimized for cache locality */
@@ -696,14 +699,28 @@ static int ipc_send(void* impl_ptr, const uint8_t* data, size_t size) {
         uv_buf_t buf = uv_buf_init((char*)frame_data, total_size);
         req->data = frame_data;
 
-        if (uv_write(req, (uv_stream_t*)&client->pipe_handle, &buf, 1, on_write) != 0) {
+        int write_result = uv_write(req, (uv_stream_t*)&client->pipe_handle,
+                                    &buf, 1, on_write);
+        if (write_result != 0) {
             uvrpc_free(frame_data);
             uvrpc_free(req);
+            /* Same mapping as tcp_send(): UV_ENOBUFS is backpressure, which the
+             * RPC layer turns into UVRPC_ERROR_TRANSPORT_BUSY. Returning plain
+             * IO here made callers that handle busy never see it on IPC. */
+            if (write_result == UV_ENOBUFS) {
+                return UVBUS_ERROR_BUFFER_FULL;
+            }
             return UVBUS_ERROR_IO;
         }
+
+        /* frame_data is owned by the write request from here on. Return before
+         * the server branch's template cleanup at the end of the function. */
+        return UVBUS_OK;
     }
 
-    /* Note: frame_data is now owned by the write request, don't free it here */
+    /* The server branch copies frame_data into a per-client buffer and hands
+     * only the copy to libuv. The template is not owned by a write request. */
+    uvrpc_free(frame_data);
     return UVBUS_OK;
 }
 
@@ -758,6 +775,9 @@ static int ipc_send_to(void* impl_ptr, const uint8_t* data, size_t size, void* t
         UVBUS_LOG_ERROR("ipc_send_to: uv_write failed with error %d (%s)", write_result, uv_strerror(write_result));
         uvrpc_free(frame_data);
         uvrpc_free(req);
+        if (write_result == UV_ENOBUFS) {
+            return UVBUS_ERROR_BUFFER_FULL;
+        }
         return UVBUS_ERROR_IO;
     }
 

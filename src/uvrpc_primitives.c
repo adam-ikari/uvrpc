@@ -384,6 +384,11 @@ static void semaphore_async_callback(uv_async_t* handle) {
 
         uvrpc_free(waiter);
     }
+
+    /* Release the reference taken by uvrpc_semaphore_release(). Without this
+     * the handle stayed referenced after waking its last waiter, so a later
+     * uv_run(UV_RUN_DEFAULT) never returned even with no work left. */
+    uv_unref((uv_handle_t*)handle);
 }
 
 /* Initialize semaphore */
@@ -651,8 +656,15 @@ int uvrpc_waitgroup_get_promise(uvrpc_waitgroup_t* wg, uvrpc_promise_t* promise)
  * Promise Combinators (JavaScript-style)
  * ============================================================================ */
 
+/* One slot per participant: the callback needs both the shared context and the
+ * input position of the promise that just settled. */
+typedef struct promise_all_slot {
+    struct promise_all_context* ctx;
+    int index;
+} promise_all_slot_t;
+
 /* Context for Promise.all() */
-typedef struct {
+typedef struct promise_all_context {
     uvrpc_promise_t* combined;
     int total_count;
     int completed_count;
@@ -663,6 +675,9 @@ typedef struct {
     int remaining;
     uint8_t** results;
     size_t* result_sizes;
+    /* One slot per input promise. Each callback receives &slots[i], so a
+     * result lands at its input position instead of at callback arrival order. */
+    promise_all_slot_t* slots;
     uv_loop_t* loop;
 } promise_all_context_t;
 
@@ -692,8 +707,13 @@ static void promise_race_noop(uvrpc_promise_t* promise, void* user_data) {
     (void)user_data;
 }
 
+typedef struct promise_all_settled_slot {
+    struct promise_all_settled_context* ctx;
+    int index;
+} promise_all_settled_slot_t;
+
 /* Context for Promise.allSettled() */
-typedef struct {
+typedef struct promise_all_settled_context {
     uvrpc_promise_t* combined;
     int total_count;
     int completed_count;
@@ -702,6 +722,7 @@ typedef struct {
     char** errors;
     int32_t* error_codes;
     uint8_t* statuses; /* 0=pending, 1=fulfilled, 2=rejected */
+    promise_all_settled_slot_t* slots;
     uv_loop_t* loop;
 } promise_all_settled_context_t;
 
@@ -714,12 +735,15 @@ static void promise_all_context_free(promise_all_context_t* ctx) {
     }
     if (ctx->results) UVRPC_FREE(ctx->results);
     if (ctx->result_sizes) UVRPC_FREE(ctx->result_sizes);
+    if (ctx->slots) UVRPC_FREE(ctx->slots);
     UVRPC_FREE(ctx);
 }
 
 /* Callback for Promise.all() individual promise */
 static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
-    promise_all_context_t* ctx = (promise_all_context_t*)user_data;
+    promise_all_slot_t* slot = (promise_all_slot_t*)user_data;
+    promise_all_context_t* ctx = slot->ctx;
+    int index = slot->index;
 
     /* Once one promise has rejected the combined one is already rejected, but
      * this context still has to outlive the promises that have not reported
@@ -752,11 +776,13 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
     size_t result_size = 0;
     int ret = uvrpc_promise_get_result(promise, &result, &result_size);
     if (ret == UVRPC_OK) {
-        /* Copy result */
-        ctx->results[ctx->completed_count] = UVRPC_MALLOC(result_size);
-        if (ctx->results[ctx->completed_count]) {
-            memcpy(ctx->results[ctx->completed_count], result, result_size);
-            ctx->result_sizes[ctx->completed_count] = result_size;
+        /* Copy into the slot belonging to this input promise, not into the
+         * next free slot: libuv dispatches callbacks in handle order, which is
+         * creation order, not the caller's array order. */
+        ctx->results[index] = UVRPC_MALLOC(result_size);
+        if (ctx->results[index]) {
+            memcpy(ctx->results[index], result, result_size);
+            ctx->result_sizes[index] = result_size;
         }
     }
     
@@ -821,23 +847,31 @@ int uvrpc_promise_all(uvrpc_promise_t** promises, int count, uvrpc_promise_t* co
     ctx->loop = loop;
     ctx->results = NULL;
     ctx->result_sizes = NULL;
-    
+    ctx->slots = NULL;
+
     /* Allocate result arrays */
     ctx->results = (uint8_t**)UVRPC_MALLOC(count * sizeof(uint8_t*));
     ctx->result_sizes = (size_t*)UVRPC_MALLOC(count * sizeof(size_t));
-    if (!ctx->results || !ctx->result_sizes) {
+    ctx->slots = (promise_all_slot_t*)UVRPC_MALLOC(count * sizeof(promise_all_slot_t));
+    if (!ctx->results || !ctx->result_sizes || !ctx->slots) {
         if (ctx->results) UVRPC_FREE(ctx->results);
         if (ctx->result_sizes) UVRPC_FREE(ctx->result_sizes);
+        if (ctx->slots) UVRPC_FREE(ctx->slots);
         UVRPC_FREE(ctx);
         return UVRPC_ERROR_NO_MEMORY;
     }
     
     memset(ctx->results, 0, count * sizeof(uint8_t*));
     memset(ctx->result_sizes, 0, count * sizeof(size_t));
+    for (int i = 0; i < count; i++) {
+        ctx->slots[i].ctx = ctx;
+        ctx->slots[i].index = i;
+    }
     
     /* Set callbacks for all promises */
     for (int i = 0; i < count; i++) {
-        uvrpc_promise_set_callback(promises[i], on_promise_all_callback, ctx);
+        uvrpc_promise_set_callback(promises[i], on_promise_all_callback,
+                                   &ctx->slots[i]);
     }
     
     return UVRPC_OK;
@@ -955,40 +989,42 @@ int uvrpc_promise_race(uvrpc_promise_t** promises, int count, uvrpc_promise_t* c
 
 /* Callback for Promise.allSettled() individual promise */
 static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user_data) {
-    promise_all_settled_context_t* ctx = (promise_all_settled_context_t*)user_data;
+    promise_all_settled_slot_t* slot = (promise_all_settled_slot_t*)user_data;
+    promise_all_settled_context_t* ctx = slot->ctx;
+    int index = slot->index;
     
     /* Get result or error */
     if (uvrpc_promise_is_fulfilled(promise)) {
-        ctx->statuses[ctx->completed_count] = 1; /* fulfilled */
+        ctx->statuses[index] = 1; /* fulfilled */
         
         uint8_t* result = NULL;
         size_t result_size = 0;
         int ret = uvrpc_promise_get_result(promise, &result, &result_size);
         if (ret == UVRPC_OK) {
-            ctx->results[ctx->completed_count] = UVRPC_MALLOC(result_size);
-            if (ctx->results[ctx->completed_count]) {
-                memcpy(ctx->results[ctx->completed_count], result, result_size);
-                ctx->result_sizes[ctx->completed_count] = result_size;
+            ctx->results[index] = UVRPC_MALLOC(result_size);
+            if (ctx->results[index]) {
+                memcpy(ctx->results[index], result, result_size);
+                ctx->result_sizes[index] = result_size;
             }
-            ctx->errors[ctx->completed_count] = NULL;
-            ctx->error_codes[ctx->completed_count] = 0;
+            ctx->errors[index] = NULL;
+            ctx->error_codes[index] = 0;
         }
     } else if (uvrpc_promise_is_rejected(promise)) {
-        ctx->statuses[ctx->completed_count] = 2; /* rejected */
+        ctx->statuses[index] = 2; /* rejected */
         
         const char* error = uvrpc_promise_get_error(promise);
         int32_t error_code = uvrpc_promise_get_error_code(promise);
         
         if (error) {
             size_t error_len = strlen(error) + 1;
-            ctx->errors[ctx->completed_count] = (char*)UVRPC_MALLOC(error_len);
-            if (ctx->errors[ctx->completed_count]) {
-                strcpy(ctx->errors[ctx->completed_count], error);
+            ctx->errors[index] = (char*)UVRPC_MALLOC(error_len);
+            if (ctx->errors[index]) {
+                strcpy(ctx->errors[index], error);
             }
         }
-        ctx->error_codes[ctx->completed_count] = error_code;
+        ctx->error_codes[index] = error_code;
     } else {
-        ctx->statuses[ctx->completed_count] = 0; /* pending */
+        ctx->statuses[index] = 0; /* pending */
     }
     
     /* Increment completed count */
@@ -1062,6 +1098,7 @@ static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user
         UVRPC_FREE(ctx->errors);
         UVRPC_FREE(ctx->error_codes);
         UVRPC_FREE(ctx->statuses);
+        if (ctx->slots) UVRPC_FREE(ctx->slots);
         UVRPC_FREE(ctx);
     }
 }
@@ -1082,6 +1119,7 @@ int uvrpc_promise_all_settled(uvrpc_promise_t** promises, int count, uvrpc_promi
     ctx->total_count = count;
     ctx->completed_count = 0;
     ctx->loop = loop;
+    ctx->slots = NULL;
     
     /* Allocate arrays */
     ctx->results = (uint8_t**)UVRPC_MALLOC(count * sizeof(uint8_t*));
@@ -1089,13 +1127,17 @@ int uvrpc_promise_all_settled(uvrpc_promise_t** promises, int count, uvrpc_promi
     ctx->errors = (char**)UVRPC_MALLOC(count * sizeof(char*));
     ctx->error_codes = (int32_t*)UVRPC_MALLOC(count * sizeof(int32_t));
     ctx->statuses = (uint8_t*)UVRPC_MALLOC(count * sizeof(uint8_t));
+    ctx->slots = (promise_all_settled_slot_t*)UVRPC_MALLOC(
+        count * sizeof(promise_all_settled_slot_t));
     
-    if (!ctx->results || !ctx->result_sizes || !ctx->errors || !ctx->error_codes || !ctx->statuses) {
+    if (!ctx->results || !ctx->result_sizes || !ctx->errors || !ctx->error_codes ||
+        !ctx->statuses || !ctx->slots) {
         if (ctx->results) UVRPC_FREE(ctx->results);
         if (ctx->result_sizes) UVRPC_FREE(ctx->result_sizes);
         if (ctx->errors) UVRPC_FREE(ctx->errors);
         if (ctx->error_codes) UVRPC_FREE(ctx->error_codes);
         if (ctx->statuses) UVRPC_FREE(ctx->statuses);
+        if (ctx->slots) UVRPC_FREE(ctx->slots);
         UVRPC_FREE(ctx);
         return UVRPC_ERROR_NO_MEMORY;
     }
@@ -1105,10 +1147,15 @@ int uvrpc_promise_all_settled(uvrpc_promise_t** promises, int count, uvrpc_promi
     memset(ctx->errors, 0, count * sizeof(char*));
     memset(ctx->error_codes, 0, count * sizeof(int32_t));
     memset(ctx->statuses, 0, count * sizeof(uint8_t));
+    for (int i = 0; i < count; i++) {
+        ctx->slots[i].ctx = ctx;
+        ctx->slots[i].index = i;
+    }
     
     /* Set callbacks for all promises */
     for (int i = 0; i < count; i++) {
-        uvrpc_promise_set_callback(promises[i], on_promise_all_settled_callback, ctx);
+        uvrpc_promise_set_callback(promises[i], on_promise_all_settled_callback,
+                                   &ctx->slots[i]);
     }
     
     return UVRPC_OK;

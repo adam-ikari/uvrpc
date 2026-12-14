@@ -16,6 +16,7 @@
 #include "uvbus_internal.h"
 #include "uvrpc_flatbuffers.h"
 #include "uvrpc_msgid.h"
+#include "uvrpc_client_internal.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,13 +27,15 @@
 /* Forward declarations */
 static int uvrpc_client_call_no_retry_internal(uvrpc_client_t* client, const char* method,
                                                 const uint8_t* params, size_t params_size,
-                                                uvrpc_callback_t callback, void* ctx);
+                                                uvrpc_callback_t callback, void* ctx,
+                                                void (*release)(void* ctx));
 
 /* Pending callback - one slot per request awaiting its final response */
 typedef struct pending_callback {
     uint32_t msgid;          /* Message ID for validation */
     uvrpc_callback_t callback;
     void* ctx;
+    void (*release)(void* ctx);  /* owns resources attached to ctx; called once */
     uint64_t deadline_ms;    /* Monotonic ms after which this slot is reclaimed
                               * and the callback is invoked with
                               * UVRPC_ERROR_TIMEOUT; 0 = no deadline */
@@ -88,6 +91,9 @@ struct uvrpc_client {
 /* Cleanup pending callback */
 static void cleanup_pending_callback(pending_callback_t* pending) {
     if (!pending) return;
+    if (pending->release) {
+        pending->release(pending->ctx);
+    }
     uvrpc_free(pending);
 }
 
@@ -312,7 +318,6 @@ static void client_recv_callback(const uint8_t* data, size_t size, void* client_
 
     if (!client || !client->uvbus) {
         UVRPC_LOG("Invalid client or uvbus");
-        uvrpc_free((void*)data);
         return;
     }
 
@@ -323,7 +328,6 @@ static void client_recv_callback(const uint8_t* data, size_t size, void* client_
     
     if (frame_type < 0) {
         UVRPC_LOG("Invalid frame type");
-        uvrpc_free((void*)data);
         return;
     }
 
@@ -333,7 +337,6 @@ static void client_recv_callback(const uint8_t* data, size_t size, void* client_
         frame_type != UVRPC_FRAME_TYPE_RESPONSE_MORE &&
         frame_type != UVRPC_FRAME_TYPE_RESPONSE_ERROR) {
         UVRPC_LOG("Not a response frame (type=%d), ignoring", frame_type);
-        uvrpc_free((void*)data);
         return;
     }
 
@@ -343,7 +346,6 @@ static void client_recv_callback(const uint8_t* data, size_t size, void* client_
     size_t result_size = 0;
 
     if (uvrpc_decode_response(data, size, &msgid, &result, &result_size) != UVRPC_OK) {
-        uvrpc_free((void*)data);
         return;
     }
 
@@ -501,6 +503,9 @@ uvrpc_client_t* uvrpc_client_create(uvrpc_config_t* config) {
     /* Transport type is now uvbus_transport_type_t, no mapping needed */
     uvbus_config_set_transport(bus_config, config->transport);
     uvbus_config_set_address(bus_config, client->address);
+    if (config->tls_enabled) {
+        uvbus_config_set_tls(bus_config, &config->tls);
+    }
     uvbus_config_set_recv_callback(bus_config, client_recv_callback, client);
     uvbus_config_set_connect_callback(bus_config, client_connect_callback, client);
     
@@ -664,10 +669,12 @@ static void client_destroy(uvrpc_client_t* client) {
 
     client->is_connected = 0;
 
-    /* Free all pending callbacks from ring buffer array */
+    /* Free all pending callbacks from ring buffer array. Go through cleanup
+     * so a callback's owner can release resources attached to its ctx even
+     * when the response never arrived. */
     for (int i = 0; i < client->max_pending_callbacks; i++) {
         if (client->pending_callbacks[i]) {
-            uvrpc_free(client->pending_callbacks[i]);
+            cleanup_pending_callback(client->pending_callbacks[i]);
             client->pending_callbacks[i] = NULL;
         }
     }
@@ -717,7 +724,8 @@ int uvrpc_client_get_max_retries(uvrpc_client_t* client) {
 /* Call remote method without retry (internal) */
 static int uvrpc_client_call_no_retry_internal(uvrpc_client_t* client, const char* method,
                                                 const uint8_t* params, size_t params_size,
-                                                uvrpc_callback_t callback, void* ctx) {
+                                                uvrpc_callback_t callback, void* ctx,
+                                                void (*release)(void* ctx)) {
     if (!client || !method) return UVRPC_ERROR_INVALID_PARAM;
     
     UVRPC_LOG("Calling method '%s', is_connected=%d", method, client->is_connected);
@@ -774,6 +782,7 @@ static int uvrpc_client_call_no_retry_internal(uvrpc_client_t* client, const cha
                                  : 0;
         pending->callback = callback;
         pending->ctx = ctx;
+        pending->release = release;
 
         /* Direct indexing with bitmask - O(1) */
         idx = msgid & (client->max_pending_callbacks - 1);
@@ -828,7 +837,7 @@ int uvrpc_client_call(uvrpc_client_t* client, const char* method,
     
     /* If retry is disabled, call directly */
     if (client->max_retries <= 0) {
-        return uvrpc_client_call_no_retry_internal(client, method, params, params_size, callback, ctx);
+        return uvrpc_client_call_no_retry_internal(client, method, params, params_size, callback, ctx, NULL);
     }
     
     /* Retry logic - just retry without running event loop */
@@ -837,7 +846,7 @@ int uvrpc_client_call(uvrpc_client_t* client, const char* method,
     int retries = 0;
     
     do {
-        ret = uvrpc_client_call_no_retry_internal(client, method, params, params_size, callback, ctx);
+        ret = uvrpc_client_call_no_retry_internal(client, method, params, params_size, callback, ctx, NULL);
         
         if (ret == UVRPC_OK) {
             break;  /* Success - exit retry loop */
@@ -850,11 +859,20 @@ int uvrpc_client_call(uvrpc_client_t* client, const char* method,
     return ret;
 }
 
+/* Internal: call with a release hook owned by the pending slot. */
+int uvrpc_client_call_with_release(uvrpc_client_t* client, const char* method,
+                                   const uint8_t* params, size_t params_size,
+                                   uvrpc_callback_t callback, void* ctx,
+                                   void (*release)(void* ctx)) {
+    return uvrpc_client_call_no_retry_internal(client, method, params, params_size,
+                                               callback, ctx, release);
+}
+
 /* Call remote method without retry (public API) */
 int uvrpc_client_call_no_retry(uvrpc_client_t* client, const char* method,
                                 const uint8_t* params, size_t params_size,
                                 uvrpc_callback_t callback, void* ctx) {
-    return uvrpc_client_call_no_retry_internal(client, method, params, params_size, callback, ctx);
+    return uvrpc_client_call_no_retry_internal(client, method, params, params_size, callback, ctx, NULL);
 }
 
 /* Call RPC method with oneway mode (zero overhead: no callback, no response) */

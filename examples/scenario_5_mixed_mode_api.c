@@ -108,6 +108,15 @@ fflush(stdout);
     }
 }
 
+/* A connected client keeps the loop referenced, so UV_RUN_DEFAULT never
+ * returns in a demo that owns both ends. Pump one batch at a time instead. */
+static void pump(uv_loop_t* loop, int turns) {
+    for (int i = 0; i < turns; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        usleep(5000);
+    }
+}
+
 int main(int argc, char** argv) {
     const char* address = argc > 1 ? argv[1] : "tcp://127.0.0.1:5560";
     
@@ -151,38 +160,33 @@ fflush(stdout);
     const char* user_id = "user123";
     uvrpc_client_call(client, "GET:/user", (uint8_t*)user_id, strlen(user_id) + 1,
                      test_callback, &ctx);
-    uv_run(&loop, UV_RUN_DEFAULT);
-    sleep(1);
+    pump(&loop, 20);
     
     /* 测试 2: 日志记录（单向） */
     printf("\n[TEST 2] Log submission (Oneway)\n");
     const char* log_msg = "User performed action at timestamp 1234567890";
     uvrpc_client_call(client, "POST:/log", (uint8_t*)log_msg, strlen(log_msg) + 1,
                      test_callback, &ctx);
-    uv_run(&loop, UV_RUN_DEFAULT);
-    sleep(1);
+    pump(&loop, 20);
     
     /* 测试 3: 文件下载（流式） */
     printf("\n[TEST 3] File download (Streaming)\n");
     const char* file_path = "/path/to/large_file.zip";
     uvrpc_client_call(client, "GET:/download", (uint8_t*)file_path, strlen(file_path) + 1,
                      test_callback, &ctx);
-    uv_run(&loop, UV_RUN_DEFAULT);
-    sleep(1);
+    pump(&loop, 20);
     
     /* 测试 4: 系统通知（广播） */
     printf("\n[TEST 4] System notification (Broadcast)\n");
     const char* notification = "System maintenance scheduled at 02:00 UTC";
     uvrpc_client_call(client, "POST:/notify", (uint8_t*)notification, strlen(notification) + 1,
                      test_callback, &ctx);
-    uv_run(&loop, UV_RUN_DEFAULT);
-    sleep(1);
+    pump(&loop, 20);
     
     /* 运行事件循环，所有测试完成后通过 uv_stop 退出 */
     int iterations = 0;
-    while (ctx.test_count < 4 && iterations < 100) {
-        uv_run(&loop, UV_RUN_DEFAULT);
-        uv_stop(&loop);
+    while (ctx.test_count < 4 && iterations < 200) {
+        pump(&loop, 1);
         iterations++;
     }
     

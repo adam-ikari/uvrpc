@@ -1,13 +1,17 @@
 /**
  * UVBus SAMELOOP Transport Implementation
  * 
- * Zero-overhead async transport for same-event-loop communication.
- * Uses libuv async callbacks to prevent stack overflow while maintaining
- * direct callback semantics.
- * 
+ * Low-overhead transport for endpoints on the same uv_loop_t instance.
+ *
+ * Dispatch is inline: sameloop_send_inline() calls the peer's recv callback
+ * directly, so there is no uv_async_t in this file. The original design note
+ * said uv_async cut the send->recv->send recursion; that was never implemented,
+ * and a handler that answers synchronously still grows the stack. Keep reply
+ * chains shallow, or use INPROC when that matters.
+ *
  * Design Principles:
  * - No locks (single event loop)
- * - Direct callbacks via uv_async
+ * - Direct inline callbacks (no libuv handle in the hot path)
  * - Zero-copy (pointer passing)
  * - Minimal overhead
  */
@@ -256,6 +260,12 @@ static void sameloop_disconnect(void* impl_ptr) {
                                                     client_transport->conn_close_ctx);
                 }
                 client->server = NULL;
+                /* The hot client->server path uses these cached pointers, not
+                 * client->server. Clear them too: leaving them aimed at the
+                 * server entry we are about to free made a later send call into
+                 * freed state even though the back-pointer was NULL. */
+                client->server_recv_cb = NULL;
+                client->server_callback_ctx = NULL;
             }
             server->clients[i] = NULL;
         }
@@ -341,8 +351,12 @@ __attribute__((hot, always_inline)) static inline int sameloop_send_inline(void*
             __builtin_prefetch(client);
             __builtin_prefetch(&client->server_recv_cb);
 
-            /* Direct callback - minimize indirection */
-            client->server_recv_cb(data, size, client, client->server_callback_ctx);
+            /* Direct callback - minimize indirection. A server is allowed to
+             * have no recv callback; calling a NULL fn pointer here was a
+             * reachable segfault on the cheapest possible configuration. */
+            if (client->server_recv_cb) {
+                client->server_recv_cb(data, size, client, client->server_callback_ctx);
+            }
 
             return UVBUS_OK;
         }

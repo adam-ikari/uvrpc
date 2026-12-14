@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Mutation negative control.
+#
+# A test that passes proves nothing until a broken version makes it fail. This
+# script applies one deliberate mutation at a time to a library source, relinks
+# the test binary against the mutated archive, and asserts the named test goes
+# RED. A mutation that survives means the test cannot catch that defect.
+#
+# It edits dist/lib/libuvrpc.a and dist/bin in place, so it backs both up and
+# restores them on exit (trap), including after Ctrl-C. Run it only when no
+# other build or test is running.
+#
+# Usage: tests/run_mutation_control.sh [build-dir] [mutation-file]
+#
+# The mutation file is one entry per line, `#` comments allowed:
+#   name|source-file|anchor text|replacement|gtest filter
+# Without it the built-in table below is used.
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BUILD=${1:-$ROOT/build-verify}
+MUTATION_FILE=${2:-}
+# Prefer the checked-in list so new entries are data, not script edits.
+if [ -z "$MUTATION_FILE" ] && [ -f "$ROOT/tests/mutations/default.txt" ]; then
+    MUTATION_FILE=$ROOT/tests/mutations/default.txt
+fi
+LIB=$ROOT/dist/lib/libuvrpc.a
+BIN=$ROOT/dist/bin
+TEST_BIN=$BIN/uvrpc_integration_tests
+TMP=$(mktemp -d /tmp/uvrpc-mutation.XXXXXX)
+FLAGS_FILE=$BUILD/CMakeFiles/uvrpc.dir/flags.make
+
+if [ ! -f "$FLAGS_FILE" ] || [ ! -f "$LIB" ]; then
+    echo "build the library in $BUILD first" >&2
+    exit 2
+fi
+
+cp "$LIB" "$TMP/lib_backup.a"
+
+restore() {
+    cp "$TMP/lib_backup.a" "$LIB"
+    rm -f "$TEST_BIN"
+    cmake --build "$BUILD" --target uvrpc_integration_tests -j4 >/dev/null 2>&1 || true
+    rm -rf "$TMP"
+}
+trap restore EXIT
+
+DEFINES=$(sed -n 's/^C_DEFINES = //p' "$FLAGS_FILE")
+INCLUDES=$(sed -n 's/^C_INCLUDES = //p' "$FLAGS_FILE")
+CFLAGS=$(sed -n 's/^C_FLAGS = //p' "$FLAGS_FILE")
+
+failures=0
+survived=0
+
+# name | source file | exact anchor text | replacement | gtest filter
+MUTATIONS="
+all-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t);|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t) + 1;|Promises.AllCombinesEveryResult
+all-input-order|uvrpc_primitives.c|promise_all_slot_t* slot = (promise_all_slot_t*)user_data;|promise_all_slot_t* slot = (promise_all_slot_t*)user_data; slot->index = 0;|Promises.AllLayoutIsPackedInInputOrder
+allsettled-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx->total_count * sizeof(uint8_t);|size_t total_size = sizeof(int) + ctx->total_count * sizeof(uint8_t) + 1;|Promises.AllSettledCompletesEvenWhenOneRejects
+"
+
+if [ -n "$MUTATION_FILE" ]; then
+    if [ ! -f "$MUTATION_FILE" ]; then
+        echo "no mutation file at $MUTATION_FILE" >&2
+        exit 2
+    fi
+    MUTATIONS=$(grep -vE '^[[:space:]]*(#|$)' "$MUTATION_FILE")
+fi
+
+while IFS='|' read -r name file anchor replacement filter; do
+    [ -z "$name" ] && continue
+
+    cp "$ROOT/src/$file" "$TMP/$file"
+    if ! python3 - "$TMP/$file" "$anchor" "$replacement" <<'PY'
+import sys
+path, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
+text = open(path).read()
+if text.count(old) != 1:
+    sys.exit(f"anchor occurs {text.count(old)} times, expected exactly 1")
+open(path, "w").write(text.replace(old, new))
+PY
+    then
+        echo "SKIP $name: anchor problem"
+        failures=$((failures + 1))
+        continue
+    fi
+
+    cc -c $DEFINES $INCLUDES $CFLAGS "$TMP/$file" -o "$TMP/$file.o" 2>"$TMP/cc.log" || {
+        echo "SKIP $name: mutation did not compile"
+        sed -n '1,5p' "$TMP/cc.log"
+        failures=$((failures + 1))
+        continue
+    }
+
+    # CMake names archive members after the source, e.g. uvrpc_primitives.c.o.
+    ar d "$LIB" "$file.o"
+    ar r "$LIB" "$TMP/$file.o"
+
+    rm -f "$TEST_BIN"
+    cmake --build "$BUILD" --target uvrpc_integration_tests -j4 >/dev/null 2>&1
+
+    "$TEST_BIN" --gtest_filter="$filter" >"$TMP/out.log" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "FAIL $name: mutation survived -- $filter does not detect it"
+        survived=$((survived + 1))
+    else
+        echo "ok   $name: $filter went red"
+    fi
+
+    cp "$TMP/lib_backup.a" "$LIB"
+done <<< "$MUTATIONS"
+
+echo "mutation control: $survived survived, $failures skipped/problem"
+[ $survived -eq 0 ] && [ $failures -eq 0 ]

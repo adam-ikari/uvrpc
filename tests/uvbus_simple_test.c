@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <uv.h>
 #include "../include/uvbus.h"
+#include "free_port.h"
 
 static int server_recv_count = 0;
 static int client_recv_count = 0;
@@ -27,11 +28,23 @@ int main(void) {
     uv_loop_t loop;
     uv_loop_init(&loop);
 
+    /* OS-assigned port: a fixed literal collides with a parallel test run or
+     * a stale listener, and listen() then fails with -6 for reasons that have
+     * nothing to do with what this test checks. */
+    int port = acceptance_free_port();
+    if (port <= 0) {
+        printf("ERROR: could not obtain a free port\n");
+        uv_loop_close(&loop);
+        return 1;
+    }
+    char address[64];
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+
     /* Create server */
     uvbus_config_t* server_config = uvbus_config_new();
     uvbus_config_set_loop(server_config, &loop);
     uvbus_config_set_transport(server_config, UVBUS_TRANSPORT_TCP);
-    uvbus_config_set_address(server_config, "tcp://127.0.0.1:15557");
+    uvbus_config_set_address(server_config, address);
     uvbus_config_set_recv_callback(server_config, server_recv, NULL);
 
     uvbus_t* server = uvbus_server_new(server_config);
@@ -52,7 +65,7 @@ int main(void) {
     uvbus_config_t* client_config = uvbus_config_new();
     uvbus_config_set_loop(client_config, &loop);
     uvbus_config_set_transport(client_config, UVBUS_TRANSPORT_TCP);
-    uvbus_config_set_address(client_config, "tcp://127.0.0.1:15557");
+    uvbus_config_set_address(client_config, address);
     uvbus_config_set_recv_callback(client_config, client_recv, NULL);
 
     uvbus_t* client = uvbus_client_new(client_config);
@@ -90,10 +103,14 @@ int main(void) {
         printf("Data sent\n");
     }
 
-    /* Wait for response */
-    for (int i = 0; i < 100; i++) {
+    /* Wait until the server has actually received the message, not for a
+     * fixed time: the old fixed wait printed "Server received: 0" and then
+     * returned 0 anyway, so the test passed whether or not anything arrived. */
+    int iterations = 0;
+    while (server_recv_count == 0 && iterations < 100) {
         uv_run(&loop, UV_RUN_NOWAIT);
         usleep(10000);
+        iterations++;
     }
 
     printf("\nResults:\n");
@@ -119,5 +136,7 @@ int main(void) {
     uv_loop_close(&loop);
 
     printf("Test complete\n");
-    return 0;
+    /* The client sends but the server does not echo, so client_recv_count is
+     * expected to stay 0; delivery to the server is the thing being tested. */
+    return server_recv_count > 0 ? 0 : 1;
 }
