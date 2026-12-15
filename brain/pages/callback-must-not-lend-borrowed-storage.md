@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [libuv, transport, udp, lifetime, api-design, identity]
 created: "2026-10-12T06:46:53"
-updated: "2026-11-23T22:42:36"
+updated: "2026-12-16T03:52:37"
 ---
 
 <!-- compiled_truth -->
@@ -128,4 +128,10 @@ UDP 的 `client_addrs` 不再只增不减。`uvbus_transport_udp.c` 用 `client_
   kind: evidence
   summary: "UDP idle expiry implemented with stable slots and conn_close_cb identity removal; udp_peer_expiry pins count 1 -> 0 -> 1 under max_clients=1"
   source: "2026-11-23 tests/acceptance/udp_peer_expiry.c, 206/206 ctest"
+  affects: [callback-must-not-lend-borrowed-storage]
+
+- time: 2026-12-16T03:52:37
+  kind: evidence
+  summary: "2026-12-16: uvasync_scheduler_get_concurrency_limit 曾返回剩余 permit（busy 时变小），set_concurrency 是空实现；现改为保存配置值并校验，A13 覆盖，变异后变红。build-verify 220/220"
+  source: "2026-12-16 Quadra 任务 / uvasync"
   affects: [callback-must-not-lend-borrowed-storage]
