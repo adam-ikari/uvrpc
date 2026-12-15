@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [concurrency, backpressure, client]
 created: "2026-09-28T17:15:24"
-updated: "2026-12-16T01:53:15"
+updated: "2026-12-16T02:27:39"
 ---
 
 <!-- compiled_truth -->
@@ -114,4 +114,10 @@ updated: "2026-12-16T01:53:15"
   kind: evidence
   summary: "2026-12-16: 公开入口 uvrpc_client_call_no_retry 此前零测试覆盖，现由 refusals 在五条传输上钉住「一次调用一帧一响应」，并验证 max_retries=3 时成功调用不重试。build-verify 220/220"
   source: "2026-12-16 Quadra 任务 / refusals"
+  affects: [pending-buffer-as-concurrency-control]
+
+- time: 2026-12-16T02:27:39
+  kind: evidence
+  summary: "2026-12-16: 流式响应两个谓词现已钉住（中间片 more=1/end=0，末片反之），变异为恒 0 时变红；改成 ==1 的变异在 Release 下因编译器合并比较而不可见。build-verify 220/220"
+  source: "2026-12-16 Quadra 任务 / review_wire_regressions"
   affects: [pending-buffer-as-concurrency-control]
