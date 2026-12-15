@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [diagnostics, api, error]
 created: "2026-11-25T15:51:39"
-updated: "2026-12-16T07:18:07"
+updated: "2026-12-16T07:55:17"
 ---
 
 <!-- compiled_truth -->
@@ -86,4 +86,10 @@ updated: "2026-12-16T07:18:07"
   kind: evidence
   summary: "2026-12-16: uvrpc_request_free 是 no-op（request 为服务端栈值，无自有分配）。文档已写明。220/220"
   source: "2026-12-16 Quadra 任务 / request docs"
+  affects: [error-code-specificity]
+
+- time: 2026-12-16T07:55:17
+  kind: evidence
+  summary: "2026-12-16: uvrpc_server_register 重复（含大小写变体）返回 ALREADY_EXISTS，头文件已注明。220/220"
+  source: "2026-12-16 Quadra 任务 / register docs"
   affects: [error-code-specificity]
