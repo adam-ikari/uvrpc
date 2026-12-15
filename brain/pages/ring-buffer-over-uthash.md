@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [performance, data-structure, client]
 created: "2026-09-28T17:08:39"
-updated: "2026-11-24T15:15:46"
+updated: "2026-12-16T00:04:20"
 ---
 
 <!-- compiled_truth -->
@@ -69,3 +69,9 @@ updated: "2026-11-24T15:15:46"
   summary: "默认 ring 1<<16→1<<10：交错 A/B 延迟 25.57 vs 26.21 us（噪声内），峰值 RSS 3,184→2,676 KiB"
   source: "2026-11-24 include/uvrpc.h + 5 对交错 A/B"
   affects: [deadline-sweep-index, pending-ring-size-balance]
+
+- time: 2026-12-16T00:04:20
+  kind: evidence
+  summary: "2026-12-15: msgid 32 位回绕（UINT32_MAX → 1，跳过 0）与 set_start 此前无测试，已补；删回绕跳过代码后测试变红。build-verify 219/219、ASan MsgIDTest 10/10"
+  source: "2026-12-15 Quadra 任务 / test_msgid"
+  affects: [ring-buffer-over-uthash]
