@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [diagnostics, api, error]
 created: "2026-11-25T15:51:39"
-updated: "2026-12-16T04:35:15"
+updated: "2026-12-16T04:50:10"
 ---
 
 <!-- compiled_truth -->
@@ -55,5 +55,11 @@ updated: "2026-12-16T04:35:15"
 - time: 2026-12-16T04:35:15
   kind: evidence
   summary: "2026-12-16: uvrpc_request_send_response 忽略 status 参数（发普通结果帧），failure_modes [4/4] 现已钉住该现状：非 OK status 下调用方看到 status=0/error_code=0/frame_type=1。build-verify 220/220"
+  source: "2026-12-16 Quadra 任务 / failure_modes"
+  affects: [error-code-specificity]
+
+- time: 2026-12-16T04:50:10
+  kind: evidence
+  summary: "2026-12-16: send_response 的 status 参数不再被丢弃：非 OK 时发 RESPONSE_ERROR 帧（type=3），调用方拿到 error_code=status、result_size=0。failure_modes [4/4] 断言真实传播。build-verify 220/220"
   source: "2026-12-16 Quadra 任务 / failure_modes"
   affects: [error-code-specificity]
