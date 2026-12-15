@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [concurrency, backpressure, client]
 created: "2026-09-28T17:15:24"
-updated: "2026-12-16T01:11:01"
+updated: "2026-12-16T01:53:15"
 ---
 
 <!-- compiled_truth -->
@@ -108,4 +108,10 @@ updated: "2026-12-16T01:11:01"
   kind: evidence
   summary: "2026-12-16: 批次中途注册失败（环只剩 1 槽、配额调高）现已由 backpressure 覆盖，必须返回 UVRPC_ERROR_CALLBACK_LIMIT 而非 OK；变异（return→continue）后测试变红。build-verify 220/220。提交 920bc81"
   source: "2026-12-16 Quadra 任务 / backpressure"
+  affects: [pending-buffer-as-concurrency-control]
+
+- time: 2026-12-16T01:53:15
+  kind: evidence
+  summary: "2026-12-16: 公开入口 uvrpc_client_call_no_retry 此前零测试覆盖，现由 refusals 在五条传输上钉住「一次调用一帧一响应」，并验证 max_retries=3 时成功调用不重试。build-verify 220/220"
+  source: "2026-12-16 Quadra 任务 / refusals"
   affects: [pending-buffer-as-concurrency-control]
