@@ -36,6 +36,13 @@ static int failures;
 static unsigned char seen[REQ_COUNT][PAYLOAD_LEN];
 static int seen_count;
 static int got_count;
+/* Set once the first transport has run: later transports must answer exactly
+ * the same bytes, not merely complete. */
+static int strict_replies;
+static uint8_t reply[REQ_COUNT][PAYLOAD_LEN];
+static int reply_len[REQ_COUNT];
+static int reply_count;
+static int reply_mismatches;
 
 static void check(int ok, const char* what) {
     if (!ok) {
@@ -68,6 +75,20 @@ static void echo_handler(uvrpc_request_t* req, void* ctx) {
 
 static void on_response(uvrpc_response_t* resp, void* ctx) {
     (void)ctx;
+    if (resp->status == UVRPC_OK && resp->result && reply_count < REQ_COUNT) {
+        int len = (int)(resp->result_size < PAYLOAD_LEN ? resp->result_size
+                                                        : PAYLOAD_LEN);
+        if (strict_replies) {
+            if (len != reply_len[reply_count] ||
+                memcmp(resp->result, reply[reply_count], (size_t)len) != 0) {
+                reply_mismatches++;
+            }
+        } else {
+            memcpy(reply[reply_count], resp->result, (size_t)len);
+            reply_len[reply_count] = len;
+        }
+        reply_count++;
+    }
     got_count++;
     uvrpc_response_free(resp);
 }
@@ -100,6 +121,8 @@ static int run_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
                     const char** failure_reason) {
     seen_count = 0;
     got_count = 0;
+    reply_count = 0;
+    reply_mismatches = 0;
 
     uvrpc_config_t* scfg = uvrpc_config_set_loop_registry(
         uvrpc_config_new(), registry);
@@ -237,6 +260,8 @@ int main(void) {
         if (!have_reference) {
             memcpy(reference, seen, sizeof(reference));
             have_reference = 1;
+            /* From here on the client side is compared too. */
+            strict_replies = 1;
             printf("  %-9s is the reference\n", cases[i].name);
             continue;
         }
@@ -255,6 +280,11 @@ int main(void) {
             printf("\n      %-9s: ", cases[i].name);
             for (int r = 0; r < REQ_COUNT; r++) printf("%02x", seen[r][0]);
             printf("\n");
+            failures++;
+        } else if (reply_mismatches != 0 || reply_count != REQ_COUNT) {
+            printf("FAIL: %s: %d of %d replies differ from the reference "
+                   "transport (or are missing)\n",
+                   cases[i].name, reply_mismatches, REQ_COUNT);
             failures++;
         } else {
             printf("  %-9s matches the reference\n", cases[i].name);
