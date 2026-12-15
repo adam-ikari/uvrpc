@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [libuv, transport, udp, lifetime, api-design, identity]
 created: "2026-10-12T06:46:53"
-updated: "2026-12-16T05:35:08"
+updated: "2026-12-16T07:00:51"
 ---
 
 <!-- compiled_truth -->
@@ -158,4 +158,10 @@ UDP 的 `client_addrs` 不再只增不减。`uvbus_transport_udp.c` 用 `client_
   kind: evidence
   summary: "2026-12-16: stats 块可选（create 在分配失败时仍返回 scheduler），但两个任务回调无条件解引用，OOM 后必崩。现 if (stats) 包裹。A16 无修复时 exit 139。220/220"
   source: "2026-12-16 Quadra 任务 / uvasync stats NULL"
+  affects: [callback-must-not-lend-borrowed-storage]
+
+- time: 2026-12-16T07:00:51
+  kind: evidence
+  summary: "2026-12-16: total_cancelled 无写入点（无取消 API）。头文件注明恒为 0，get_stats 显式置 0。220/220"
+  source: "2026-12-16 Quadra 任务 / stats"
   affects: [callback-must-not-lend-borrowed-storage]
