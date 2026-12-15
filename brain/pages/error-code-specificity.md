@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [diagnostics, api, error]
 created: "2026-11-25T15:51:39"
-updated: "2026-12-16T04:50:10"
+updated: "2026-12-16T05:49:53"
 ---
 
 <!-- compiled_truth -->
@@ -62,4 +62,10 @@ updated: "2026-12-16T04:50:10"
   kind: evidence
   summary: "2026-12-16: send_response 的 status 参数不再被丢弃：非 OK 时发 RESPONSE_ERROR 帧（type=3），调用方拿到 error_code=status、result_size=0。failure_modes [4/4] 断言真实传播。build-verify 220/220"
   source: "2026-12-16 Quadra 任务 / failure_modes"
+  affects: [error-code-specificity]
+
+- time: 2026-12-16T05:49:53
+  kind: evidence
+  summary: "2026-12-16: kv-example 中/英仍在描述修复前行为（send_response 发成功帧）。已改为：非 OK status 走错误帧路径，但显式 send_error 才能带消息。220/220"
+  source: "2026-12-16 Quadra 任务 / docs"
   affects: [error-code-specificity]
