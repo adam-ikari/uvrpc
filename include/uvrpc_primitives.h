@@ -689,6 +689,15 @@ int uvrpc_promise_all(
  * @param combined Promise to hold first result
  * @param loop libuv event loop
  * @return UVRPC_OK on success, error code on failure
+ *
+ * @warning The race is decided by the first completion, but the participants
+ *          array is copied: after this returns the caller may free its own
+ *          array. Every participant and @p combined must still be alive when
+ *          the race is decided -- a participant destroyed before that leaves
+ *          the context with a dangling pointer (the losing ones are detached
+ *          once the race is decided, so they may be destroyed afterwards).
+ *          A loser that never completes keeps no memory alive: the context is
+ *          released at decision time, not when every participant settles.
  */
 int uvrpc_promise_race(
     uvrpc_promise_t** promises,
