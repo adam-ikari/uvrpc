@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [diagnostics, api, error]
 created: "2026-11-25T15:51:39"
-updated: "2026-12-16T05:49:53"
+updated: "2026-12-16T06:49:03"
 ---
 
 <!-- compiled_truth -->
@@ -68,4 +68,10 @@ updated: "2026-12-16T05:49:53"
   kind: evidence
   summary: "2026-12-16: kv-example 中/英仍在描述修复前行为（send_response 发成功帧）。已改为：非 OK status 走错误帧路径，但显式 send_error 才能带消息。220/220"
   source: "2026-12-16 Quadra 任务 / docs"
+  affects: [error-code-specificity]
+
+- time: 2026-12-16T06:49:03
+  kind: evidence
+  summary: "2026-12-16: 错误帧消息未 NUL 终止，无消息时客户端读到残留字节。现始终终止。failure_modes 断言空串。221/221"
+  source: "2026-12-16 Quadra 任务 / error frame"
   affects: [error-code-specificity]
