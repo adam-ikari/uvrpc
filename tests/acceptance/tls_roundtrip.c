@@ -68,6 +68,11 @@ static const char WRONG_CA_KEY[] = "-----BEGIN PRIVATE KEY-----\n"
 "4k8SYv8nNZTZbTEHhwh6ECOR1Dzuo11PZCjVOW0D7fOJqKyDwt2CmVJm\n"
 "-----END PRIVATE KEY-----\n";
 
+/* Not a certificate: exercises the init-failure path, which must release the
+ * mbedTLS contexts it already created. */
+static const char BAD_PEM[] =
+    "-----BEGIN CERTIFICATE-----\nnot a certificate\n-----END CERTIFICATE-----\n";
+
 static int failures;
 
 static void check(int ok, const char* what) {
@@ -164,7 +169,7 @@ static void run_case(const char* what, const uvbus_tls_config_t* server_tls,
 
     connect_done = 0;
     connect_status = -1;
-    uvrpc_client_connect_with_callback(client, on_connect, NULL);
+    int connect_rc = uvrpc_client_connect_with_callback(client, on_connect, NULL);
     for (int i = 0; i < 300 && !connect_done; i++) {
         uv_run(&loop, UV_RUN_NOWAIT);
         usleep(2000);
@@ -177,7 +182,10 @@ static void run_case(const char* what, const uvbus_tls_config_t* server_tls,
     if (expect_connect == 1) {
         check(connected, "connection established");
     } else if (expect_connect == 0) {
-        check(connect_done && !connected, "connection refused");
+        /* Refused either synchronously (bad local TLS config) or through the
+         * connect callback (peer rejected the handshake). */
+        check(connect_rc != UVRPC_OK || (connect_done && !connected),
+              "connection refused");
     }
 
     if (connected) {
@@ -257,6 +265,60 @@ static void run_case(const char* what, const uvbus_tls_config_t* server_tls,
     uv_loop_close(&loop);
 }
 
+/* The server going away must reach the client as a closed connection, not as
+ * a call that is accepted and left to time out (see the brain page
+ * a-client-must-be-told-its-connection-died). Over TLS the close arrives as a
+ * close_notify or a raw EOF; both must end up in the same report. */
+static void test_server_close_reported(const uvbus_tls_config_t* server_tls,
+                                       const uvbus_tls_config_t* client_tls) {
+    printf("[server close is reported]\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    int port = acceptance_free_port();
+    char address[64];
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+
+    uvrpc_config_t* scfg = uvrpc_config_new();
+    uvrpc_config_set_loop(scfg, &loop);
+    uvrpc_config_set_address(scfg, address);
+    uvrpc_config_set_tls(scfg, server_tls);
+    uvrpc_server_t* server = uvrpc_server_create(scfg);
+    uvrpc_config_free(scfg);
+    uvrpc_server_register(server, "echo", echo_handler, NULL);
+    uvrpc_server_start(server);
+
+    uvrpc_config_t* ccfg = uvrpc_config_new();
+    uvrpc_config_set_loop(ccfg, &loop);
+    uvrpc_config_set_address(ccfg, address);
+    uvrpc_config_set_tls(ccfg, client_tls);
+    uvrpc_client_t* client = uvrpc_client_create(ccfg);
+    uvrpc_config_free(ccfg);
+
+    connect_done = 0;
+    connect_status = -1;
+    uvrpc_client_connect_with_callback(client, on_connect, NULL);
+    for (int i = 0; i < 300 && !connect_done; i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(2000);
+    }
+    check(connect_done && connect_status == 0, "mTLS connection established");
+
+    /* Drop the whole server while the client stays connected. */
+    uvrpc_server_stop(server);
+    uvrpc_server_free(server);
+    pump(&loop, 80);
+
+    int32_t n = 1;
+    int rc = uvrpc_client_call(client, "echo", (const uint8_t*)&n, sizeof(n),
+                              on_response, NULL);
+    check(rc == UVRPC_ERROR_NOT_CONNECTED,
+          "a call after the server closed reports NOT_CONNECTED");
+
+    uvrpc_client_free(client);
+    pump(&loop, 40);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     /* Mutual TLS: each side trusts the other's self-signed certificate. */
     uvbus_tls_config_t server = {0};
@@ -279,9 +341,22 @@ int main(void) {
     client_untrusted.cert_pem = WRONG_CA;
     client_untrusted.key_pem = WRONG_CA_KEY;
 
+    /* A local TLS setup failure must be refused and must not leak what init
+     * already created (ASan checks the leak). */
+    uvbus_tls_config_t client_bad_pem = client;
+    client_bad_pem.cert_pem = BAD_PEM;
+
+    /* Same on the server side: the failure happens when the connection is
+     * accepted, so the client must end up refused rather than served. */
+    uvbus_tls_config_t server_bad_pem = server;
+    server_bad_pem.cert_pem = BAD_PEM;
+
     run_case("mutual TLS", &server, &client, 1, 1, NULL);
+    run_case("bad client PEM is refused", &server, &client_bad_pem, 0, 0, NULL);
+    run_case("bad server PEM is refused", &server_bad_pem, &client, -1, 0, NULL);
     run_case("untrusted server is refused", &server, &client_wrong_ca, 0, 0, &client);
     run_case("untrusted client is refused", &server, &client_untrusted, -1, 0, &client);
+    test_server_close_reported(&server, &client);
 
     if (failures == 0) {
         printf("tls roundtrip: OK\n");

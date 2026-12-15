@@ -408,6 +408,25 @@ grep -rn 'uvbus_tls_peer_cert' src tests examples
 
 A function nobody calls, a field that is only written, or a typedef with no user is not "for later": it is dead weight that has to be maintained and reviewed. Delete it. The compiler does not report these (they are not `static`, or the write has no side effect), so the check has to be explicit -- an abstraction is only extracted when the second consumer appears.
 
+### 6. Every Early Return Releases What It Acquired
+
+Walk each `return` in a function that initializes or allocates, and ask what is already held at that point. A partial failure is the easiest leak to miss, because the success path is the only one the tests normally exercise:
+
+```c
+/* Bad: the contexts created above leak when the key fails to parse */
+if (mbedtls_pk_parse_key(...) != 0) {
+    return UVBUS_ERROR_INVALID_PARAM;
+}
+
+/* Good: one cleanup path, used by every failure and by the normal exit */
+if (mbedtls_pk_parse_key(...) != 0) {
+    uvbus_tls_free(tls);   /* releases everything initialized so far */
+    return UVBUS_ERROR_INVALID_PARAM;
+}
+```
+
+Two habits make it checkable: zero the structure **before** validating inputs, so it is always safe to hand to its cleanup function; and make the cleanup idempotent, so the error path and the normal path run the same code. Add a negative test with a deliberately invalid input -- a bad PEM, a null field -- and run it under ASan, which reports the leak.
+
 ## Doxygen Special Commands
 
 ### Grouping Related Functions

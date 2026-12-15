@@ -43,6 +43,32 @@ memory for bulk data. In-process transports are already zero-copy pointer-passin
 optimal for small payloads.
 :::
 
+## What UVRPC is — and what it is not
+
+**It is** a small C RPC + transport library for one libuv loop:
+
+- request/response, oneway and streaming calls; FlatBuffers or raw payloads
+- five transports behind one API (TCP, UDP, IPC, INPROC, SAMELOOP)
+- loop injection: many independent instances, in one process or many
+- optional mutual TLS over TCP (`-DUVRPC_ENABLE_TLS=ON`, see [TLS](/guide/tls))
+- no threads, no locks, no mutable file-scope globals
+
+**It is not** a service framework:
+
+- **No service discovery, load balancing or cross-service retries.** Put a
+  gateway or sidecar in front if you need them.
+- **No automatic scale-out.** One instance is one loop on one thread. Scale by
+  starting more instances (processes, or one loop per thread) and routing
+  between them yourself.
+- **No authorization, replay protection or certificate management.** Even with
+  TLS, a peer is only authenticated by the certificate it presents.
+- **UDP is unreliable and tested on loopback only.** It is loss-tolerant by
+  design, not reliable, and there is no congestion control.
+- **Not a bulk-data pipe.** Frames are capped (64 KB by default on TCP/IPC,
+  64 KB on UDP). Use shared memory or a streaming store for large data.
+- **TLS is opt-in and TCP-only**, and it is mutual TLS only: no one-way mode.
+- **Linux is what CI verifies** (Ubuntu). The API is 0.1.x and may change.
+
 ## Quick Start
 
 ```bash

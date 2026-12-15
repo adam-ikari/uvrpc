@@ -78,7 +78,14 @@ static int tls_parse_cert(mbedtls_x509_crt* crt, const char* pem) {
 int uvbus_tls_init(uvbus_tls_t* tls, uv_stream_t* stream,
                    const uvbus_tls_config_t* cfg, int is_server,
                    const char* server_name) {
-    if (!tls || !stream || !cfg) return UVBUS_ERROR_INVALID_PARAM;
+    if (!tls) return UVBUS_ERROR_INVALID_PARAM;
+
+    /* Zero first: every failure below leaves the struct safe to hand to
+     * uvbus_tls_free(), which the caller does to release what was already
+     * initialized. */
+    memset(tls, 0, sizeof(*tls));
+
+    if (!stream || !cfg) return UVBUS_ERROR_INVALID_PARAM;
 
     /* Mutual TLS: both directions must be able to present and verify. */
     if (!cfg->ca_pem || !cfg->cert_pem || !cfg->key_pem) {
@@ -86,7 +93,6 @@ int uvbus_tls_init(uvbus_tls_t* tls, uv_stream_t* stream,
         return UVBUS_ERROR_INVALID_PARAM;
     }
 
-    memset(tls, 0, sizeof(*tls));
     tls->stream = stream;
 
     mbedtls_ssl_init(&tls->ssl);
@@ -194,6 +200,13 @@ int uvbus_tls_feed(uvbus_tls_t* tls, const uint8_t* data, size_t len) {
     if (!tls || (!data && len)) return UVBUS_ERROR_INVALID_PARAM;
     if (len == 0) return UVBUS_OK;
 
+    /* Bound the buffered ciphertext. mbedTLS consumes it as the handshake or
+     * the read progresses; if it never does, a peer must not be able to grow
+     * this without limit. */
+    if (tls->raw_len + len > 4u * 1024u * 1024u) {
+        return UVBUS_ERROR_NO_MEMORY;
+    }
+
     if (tls->raw_len + len > tls->raw_cap) {
         size_t cap = tls->raw_cap ? tls->raw_cap : 16384;
         while (cap < tls->raw_len + len) cap *= 2;
@@ -243,15 +256,22 @@ int uvbus_tls_write(uvbus_tls_t* tls, const uint8_t* data, size_t len) {
     if (!tls || !tls->handshake_done || tls->failed) return UVBUS_ERROR_NOT_CONNECTED;
 
     size_t off = 0;
+    int stalled = 0;
     while (off < len) {
         int ret = mbedtls_ssl_write(&tls->ssl, data + off, len - off);
         if (ret > 0) {
             off += (size_t)ret;
+            stalled = 0;
             continue;
         }
         if (ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            /* The send BIO always buffers what it can, so retrying makes
-             * progress; a truly stuck socket surfaces through uv_write. */
+            /* The send BIO buffers whatever it can, so one retry usually
+             * makes progress. If it cannot (allocation keeps failing) give up
+             * instead of spinning forever. */
+            if (++stalled > 2) {
+                UVBUS_LOG_ERROR("TLS write stalled");
+                return UVBUS_ERROR_NO_MEMORY;
+            }
             continue;
         }
         /* WANT_READ mid-write would need a peer record we cannot wait for

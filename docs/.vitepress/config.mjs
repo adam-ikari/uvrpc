@@ -66,7 +66,8 @@ export default defineConfig({
                 { text: 'API Guide', link: '/guide/api-guide' },
                 { text: 'Benchmark', link: '/guide/benchmark' },
                 { text: 'Design Philosophy', link: '/guide/design-philosophy' },
-                { text: 'Single Thread Model', link: '/guide/single-thread-model' }
+                { text: 'Single Thread Model', link: '/guide/single-thread-model' },
+                { text: 'TLS', link: '/guide/tls' }
               ]
             },
             {
@@ -129,7 +130,8 @@ export default defineConfig({
                 { text: 'API 指南', link: '/zh/guide/api-guide' },
                 { text: '性能测试', link: '/zh/guide/benchmark' },
                 { text: '设计哲学', link: '/zh/guide/design-philosophy' },
-                { text: '单线程模型', link: '/zh/guide/single-thread-model' }
+                { text: '单线程模型', link: '/zh/guide/single-thread-model' },
+                { text: 'TLS', link: '/zh/guide/tls' }
               ]
             },
             {

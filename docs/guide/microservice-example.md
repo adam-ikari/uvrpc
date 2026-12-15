@@ -112,13 +112,31 @@ uvrpc_shopauditservice_History_response_free(&history);
 
 - **Service discovery / load balancing.** Addresses are explicit in the client.
   Put a resolver or sidecar in front if instances move.
-- **TLS / auth.** Frames are plaintext. Run over a trusted network or behind a
-  gateway that terminates TLS. See the project's Non-goals.
+- **TLS / auth.** TLS over TCP is available as an optional build feature
+  (mutual TLS, in-memory PEM; see [TLS](/guide/tls)). Authorization, replay
+  protection and service discovery are still out of scope: run over a trusted
+  network or behind a gateway for those.
 - **Cross-service retry or circuit breaking.** `uvrpc_client_set_max_retries()`
   retries synchronous send failures; an unanswered call is a timeout, not a
   trigger for a cross-service policy. Build that in the orchestrator.
-- **Multi-threaded scale-out.** Scale by running more single-threaded processes,
-  not by adding threads to one loop.
+- **Automatic scale-out.** There is no configuration that spreads a service
+  over cores or processes. An instance is one loop on one thread; the
+  application scales by starting more instances -- more processes, or one loop
+  per thread -- and routing between them itself. See
+  [Single Thread Model](/guide/single-thread-model#扩展模型-没有-自动-scale).
+
+## The smallest version
+
+`examples/minimal_gateway.c` is the same idea in one file and one process: a
+frontend handler calls a backend over RPC and answers its own client, so both
+services and both clients share one loop. It prints the forwarding as it
+happens:
+
+```
+client: quad(10) call rc=0
+frontend: quad(10) forwarded -> double(10) = 20 -> reply 40
+gateway: quad(10) -> 40 (expected 40) OK
+```
 
 ## Verification
 

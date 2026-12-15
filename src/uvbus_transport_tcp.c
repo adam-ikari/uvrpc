@@ -45,6 +45,9 @@ struct uvbus_tcp_client {
      * encrypted bytes flow through it and the plaintext is framed into
      * read_buffer exactly as without TLS. */
     uvbus_tls_t* tls;
+    /* Set once the TLS connect outcome has been reported, so a handshake
+     * failure and a following EOF cannot both invoke connect_cb. */
+    int connect_reported;
     
     /* Large buffer - placed at end to improve cache locality for small fields */
     uint8_t read_buffer[262144];  /* 256KB read buffer */
@@ -143,6 +146,8 @@ static uvbus_tls_t* tls_create(uvbus_transport_t* transport, uv_stream_t* stream
     const uvbus_tls_config_t* cfg = &transport->parent_bus->config.tls;
     const char* name = cfg->server_name ? cfg->server_name : peer_host;
     if (uvbus_tls_init(tls, stream, cfg, is_server, name) != UVBUS_OK) {
+        /* init may have already created mbedTLS contexts; release them. */
+        uvbus_tls_free(tls);
         uvrpc_free(tls);
         return NULL;
     }
@@ -157,6 +162,22 @@ static void tls_destroy(uvbus_tls_t* tls) {
     if (!tls) return;
     uvbus_tls_free(tls);
     uvrpc_free(tls);
+}
+
+/* A TLS client whose connection dies before the handshake finishes would
+ * otherwise never see its connect callback. The RPC layer holds a reference
+ * for that callback and only the callback returns it (see
+ * callback-hold-refunded-on-synchronous-refusal), so the client would leak.
+ * Report the failure exactly once. May free the client and transport through
+ * the callback, so the caller must not touch either afterwards. */
+static void tls_report_connect_failed(uvbus_transport_t* transport,
+                                      uvbus_tcp_client_t* client) {
+    if (!transport || !client || transport->is_server || !client->tls) return;
+    if (transport->is_connected || client->connect_reported) return;
+    client->connect_reported = 1;
+    if (transport->connect_cb) {
+        transport->connect_cb(UVBUS_ERROR_IO, transport->callback_ctx);
+    }
 }
 
 /* Dispatch every complete frame already buffered in client->read_buffer. Shared
@@ -312,6 +333,14 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
          * accepted, written and left to time out. */
         tcp_forget_client(transport, client);
 
+        /* A TLS client that never finished its handshake still owes the RPC
+         * layer a connect outcome. This call may release the client and the
+         * transport, so nothing below may run for it. */
+        if (!transport->is_server) {
+            tls_report_connect_failed(transport, client);
+            return;
+        }
+
         /* What stays server-only is the teardown. on_client_read also serves
          * the client's own connection to a server, and there the block belongs
          * to uvrpc_client, which will close it and free it itself -- closing
@@ -353,11 +382,11 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
                 if (transport->is_server) {
                     client->parent_transport = NULL;
                     uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
-                } else if (transport->connect_cb) {
+                } else {
                     /* The client block belongs to the layer above; report the
                      * failure and let it close, exactly as a plain connect
-                     * failure does. */
-                    transport->connect_cb(UVBUS_ERROR_IO, transport->callback_ctx);
+                     * failure does. This may free everything. */
+                    tls_report_connect_failed(transport, client);
                 }
                 return;
             }
@@ -666,9 +695,7 @@ static void on_client_connect(uv_connect_t* req, int status) {
                     transport->connect_cb(UVBUS_OK, transport->callback_ctx);
                 }
             } else if (hs < 0) {
-                if (transport->connect_cb) {
-                    transport->connect_cb(UVBUS_ERROR_IO, transport->callback_ctx);
-                }
+                tls_report_connect_failed(transport, client);
             }
         } else {
             transport->is_connected = 1;
