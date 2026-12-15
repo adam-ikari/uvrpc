@@ -259,7 +259,7 @@ struct uvrpc_request {
     uint8_t* params;          /**< @brief Request parameters (valid only during handler callback) */
     size_t params_size;       /**< @brief Size of parameters buffer */
     void* client_ctx;         /**< @brief Client context for sending response (from UVBus) */
-    void* user_data;          /**< @brief User-defined data */
+    void* user_data;          /**< @brief User-defined data; the library never sets it (it is NULL when a handler or callback receives the object), so it is only for your own code to fill in */
 };
 
 /**
@@ -276,7 +276,7 @@ struct uvrpc_response {
     uint8_t* result;          /**< @brief Response result data (valid only during callback) */
     size_t result_size;       /**< @brief Size of result buffer */
     int frame_type;           /**< @brief One of UVRPC_FRAME_TYPE_*, telling you whether `result` is a result */
-    void* user_data;          /**< @brief User-defined data */
+    void* user_data;          /**< @brief User-defined data; the library never sets it (it is NULL when a handler or callback receives the object), so it is only for your own code to fill in */
 };
 
 /**
