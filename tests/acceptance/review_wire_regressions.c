@@ -304,9 +304,16 @@ static void test_ipc_large_frame(void) {
 /* 7. uvrpc_response_send_stream() used to encode every chunk as type=1, so
  * the client released the callback slot after the first chunk. */
 static int stream_chunks;
+static int stream_more_seen;
+static int stream_end_seen;
 static void stream_response_cb(uvrpc_response_t* resp, void* ctx) {
     (void)ctx;
     if (resp && resp->result_size > 0) stream_chunks++;
+    /* The two predicates are the clients only way to tell a chunk from the
+     * last one; if they collapse, a caller either stops early or waits for a
+     * response that will never come. */
+    if (uvrpc_response_is_stream_more(resp)) stream_more_seen++;
+    if (uvrpc_response_is_stream_end(resp)) stream_end_seen++;
 }
 
 static void stream_handler(uvrpc_request_t* req, void* ctx) {
@@ -346,10 +353,14 @@ static void test_stream_chunks(void) {
     pump(&loop, 30);
 
     stream_chunks = 0;
+    stream_more_seen = 0;
+    stream_end_seen = 0;
     check(uvrpc_client_call(client, "stream", NULL, 0,
                             stream_response_cb, NULL) == UVRPC_OK, "stream call");
     for (int i = 0; i < 200 && stream_chunks < 2; i++) uv_run(&loop, UV_RUN_NOWAIT);
     check(stream_chunks == 2, "both stream chunks delivered");
+    check(stream_more_seen == 1, "the intermediate chunk is reported as more");
+    check(stream_end_seen == 1, "the final chunk is reported as the end");
 
     uvrpc_client_free(client);
     uvrpc_server_stop(server);
