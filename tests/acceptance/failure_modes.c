@@ -157,7 +157,7 @@ static void tear_down(uv_loop_t* loop, uv_timer_t* timer, pair* p) {
 /* A method the server does not have must come back as a failure the caller can
  * read, not as a success carrying the failure's own bytes. */
 static void case_unknown_method(uv_loop_t* loop, uv_timer_t* timer) {
-    printf("\n[1/3] a method that does not exist\n");
+    printf("\n[1/4] a method that does not exist\n");
     pair p;
     bring_up(loop, &p, acceptance_free_port(), 64);
 
@@ -190,10 +190,44 @@ static void case_unknown_method(uv_loop_t* loop, uv_timer_t* timer) {
     tear_down(loop, timer, &p);
 }
 
+/* A handler that answers with a non-OK status: uvrpc_request_send_response()
+ * currently ignores the status argument and sends a plain result frame. Pin
+ * what the caller actually sees so a later change cannot silently alter it --
+ * either way the contract has to be written down and tested. */
+static void status_handler(uvrpc_request_t* req, void* ctx) {
+    (void)ctx;
+    uvrpc_request_send_response(req, UVRPC_ERROR_NOT_FOUND,
+                                (const uint8_t*)"gone", 4);
+    uvrpc_request_free(req);
+}
+
+static void case_non_ok_status(uv_loop_t* loop, uv_timer_t* timer) {
+    printf("\n[4/4] a handler answering with a non-OK status\n");
+    pair p;
+    bring_up(loop, &p, acceptance_free_port(), 64);
+    uvrpc_server_register(p.server, "status", status_handler, NULL);
+
+    reset();
+    uvrpc_client_call(p.client, "status", NULL, 0, on_response, NULL);
+    drain(loop, timer);
+
+    check(called == 1, "the callback ran exactly once");
+    printf("      status=%d error_code=%d frame_type=%d result_size=%zu\n",
+           last_status, last_error_code, last_frame_type, last_result_size);
+    /* The status is not carried in the frame today, so the caller sees a
+     * normal result. If that ever changes, this line is what must change with
+     * it -- deliberately, not by accident. */
+    check(last_status == UVRPC_OK && last_frame_type == UVRPC_FRAME_TYPE_RESPONSE,
+          "non-OK status is currently not propagated (documented limitation)");
+    check(last_result_size == 4, "the result bytes still arrive");
+
+    tear_down(loop, timer, &p);
+}
+
 /* Same failure, reached without a method name at all. The server used to risk
  * running strcmp() on the NULL key here; it now answers through the same path. */
 static void case_empty_method(uv_loop_t* loop, uv_timer_t* timer) {
-    printf("\n[2/3] an empty method name\n");
+    printf("\n[2/4] an empty method name\n");
     pair p;
     bring_up(loop, &p, acceptance_free_port(), 64);
 
@@ -214,7 +248,7 @@ static void case_empty_method(uv_loop_t* loop, uv_timer_t* timer) {
  * client would look healthy until the quota ran out, and then refuse every call
  * with no error pointing at any of them. */
 static void case_failure_releases_the_slot(uv_loop_t* loop, uv_timer_t* timer) {
-    printf("\n[3/3] a failure returns its callback slot\n");
+    printf("\n[3/4] a failure returns its callback slot\n");
     pair p;
     bring_up(loop, &p, acceptance_free_port(), 4);
 
@@ -333,6 +367,7 @@ int main(void) {
     case_unknown_method(&loop, &timer);
     case_empty_method(&loop, &timer);
     case_failure_releases_the_slot(&loop, &timer);
+    case_non_ok_status(&loop, &timer);
 
     uv_close((uv_handle_t*)&timer, NULL);
     uv_close((uv_handle_t*)&watchdog, NULL);
