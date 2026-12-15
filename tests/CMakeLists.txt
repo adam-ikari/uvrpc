@@ -766,6 +766,24 @@ set_tests_properties(udp_payload_alignment PROPERTIES
 # A UDP server must drop peers that went quiet, and hand the same stable
 # client_ctx slot to a later peer. Without expiry, one idle client pins the
 # RPC-layer count forever and max_clients rejects every later client.
+add_executable(udp_frame_guards
+    acceptance/udp_frame_guards.c
+)
+
+target_link_libraries(udp_frame_guards
+    uvrpc
+    pthread
+    m
+    rt
+)
+
+target_include_directories(udp_frame_guards
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+
 add_executable(udp_peer_expiry
     acceptance/udp_peer_expiry.c
 )
@@ -785,6 +803,12 @@ target_include_directories(udp_peer_expiry
 
 add_test(NAME udp_peer_expiry COMMAND udp_peer_expiry)
 set_tests_properties(udp_peer_expiry PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60
+)
+
+add_test(NAME udp_frame_guards COMMAND udp_frame_guards)
+set_tests_properties(udp_frame_guards PROPERTIES
     LABELS "acceptance"
     TIMEOUT 60
 )
