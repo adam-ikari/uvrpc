@@ -136,3 +136,18 @@ TEST_F(MsgIDTest, ThreadSafetySimulated) {
         last_id = id;
     }
 }
+/* 32 位回绕：next_seq 到 UINT32_MAX 时下一个 ID 是 UINT32_MAX，
+ * 之后必须跳到 1（0 保留为「无 ID」），不能回绕成 0。 */
+TEST_F(MsgIDTest, WrapsToNonZeroAfterUint32Max) {
+    uvrpc_msgid_ctx_set_start(ctx, UINT32_MAX);
+
+    EXPECT_EQ(uvrpc_msgid_next(ctx), UINT32_MAX);
+    EXPECT_EQ(uvrpc_msgid_next(ctx), 1u);
+    EXPECT_EQ(uvrpc_msgid_next(ctx), 2u);
+}
+
+TEST_F(MsgIDTest, SetStartIsHonored) {
+    uvrpc_msgid_ctx_set_start(ctx, 1000);
+    EXPECT_EQ(uvrpc_msgid_next(ctx), 1000u);
+    EXPECT_EQ(uvrpc_msgid_next(ctx), 1001u);
+}
