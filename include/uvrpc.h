@@ -504,7 +504,9 @@ void uvrpc_server_free(uvrpc_server_t* server);
  * @param method Method name
  * @param handler Handler function
  * @param ctx User context passed to handler
- * @return UVRPC_OK on success, error code on failure
+ * @return UVRPC_OK on success, UVRPC_ERROR_ALREADY_EXISTS if a handler is
+ *         already registered for this method (names are case-insensitive, so
+ *         "echo" and "Echo" are the same method), other error code on failure
  */
 int uvrpc_server_register(uvrpc_server_t* server, const char* method, uvrpc_handler_t handler, void* ctx);
 
