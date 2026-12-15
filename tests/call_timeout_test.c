@@ -29,7 +29,9 @@
 #define PUMP_TIMEOUT_MS 400
 #define PUMP_DISABLED_MS 300
 
-#define RECORD_MAX 8
+/* Large enough for the batch scenario: 40 expired slots plus the call that
+ * sweeps them. */
+#define RECORD_MAX 64
 
 static int failures;
 
@@ -162,7 +164,43 @@ int main(void) {
     check(cb_count == 1, "the echo answered once");
     check(cb_status[0] == UVRPC_OK, "the echo is not reported as a timeout");
 
-    /* --- 4. timeout 0 disables the deadline, preserving old behaviour --- */
+    /* --- 4. More expired slots than one sweep pass collects ---
+     * The sweep reclaims at most UVRPC_SWEEP_BATCH (32) per pass and restarts
+     * if it filled the batch. With 40 expired slots, a sweep that stopped
+     * after the first batch would leave 8 behind and report only 32. */
+    check(uvrpc_client_set_timeout(client, TIMEOUT_MS) == UVRPC_OK,
+          "timeout re-enabled");
+    reset_cb();
+    int sent = 0;
+    for (int i = 0; i < 40; i++) {
+        if (uvrpc_client_call(client, "silent", payload, sizeof(payload),
+                              on_response, NULL) == UVRPC_OK) {
+            sent++;
+        }
+    }
+    check(sent == 40, "40 silent calls accepted");
+    check(uvrpc_client_get_pending_count(client) == 40,
+          "40 slots are held while the calls are unanswered");
+
+    pump(&loop, &timer, PUMP_TIMEOUT_MS);
+    check(cb_count == 0, "nothing reported while the client stays idle");
+
+    /* The next call sweeps: all 40 expired slots must be reported, in two
+     * passes, before this call's own result. */
+    check(uvrpc_client_call(client, "echo", payload, sizeof(payload),
+                            on_response, NULL) == UVRPC_OK,
+          "the sweeping call is accepted");
+    pump(&loop, &timer, PUMP_TIMEOUT_MS);
+    check(cb_count == 41, "40 timeouts and the echo were reported");
+    int timeouts = 0;
+    for (int i = 0; i < cb_count && i < RECORD_MAX; i++) {
+        if (cb_status[i] == UVRPC_ERROR_TIMEOUT) timeouts++;
+    }
+    check(timeouts == 40, "every expired slot was reported, not just one batch");
+    check(cb_status[cb_count - 1] == UVRPC_OK, "the echo answered last");
+    check(uvrpc_client_get_pending_count(client) == 0, "all slots returned");
+
+    /* --- 5. timeout 0 disables the deadline, preserving old behaviour --- */
     check(uvrpc_client_set_timeout(client, 0) == UVRPC_OK,
           "timeout 0 accepted");
     reset_cb();

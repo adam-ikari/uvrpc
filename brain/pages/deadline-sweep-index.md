@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [client, timeout, performance]
 created: "2026-11-24T14:45:35"
-updated: "2026-11-24T14:45:35"
+updated: "2026-12-15T15:20:22"
 ---
 
 <!-- compiled_truth -->
@@ -58,4 +58,10 @@ updated: "2026-11-24T14:45:35"
   kind: evidence
   summary: "负控：sweep 直接 return 时 call_timeout_test 4 项失败；修复后 ctest 206/206 通过"
   source: 2026-11-24 build-grpc ctest
+  affects: [deadline-sweep-index]
+
+- time: 2026-12-15T15:20:22
+  kind: decision
+  summary: "批量清扫路径（一次 sweep 收集满 UVRPC_SWEEP_BATCH=32 后重启扫描）现已由 tests/call_timeout_test.c 场景 4 覆盖：40 个过期槽位必须全部回调为 TIMEOUT。变异负控（批次满后提前返回）让该场景 3 条断言变红。"
+  source: "2026-12-15 Quadra 任务 / call_timeout_test"
   affects: [deadline-sweep-index]
