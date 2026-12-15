@@ -75,9 +75,9 @@ before that returns `UVRPC_ERROR_NOT_CONNECTED`. The client pumps the loop with
 
 **A handler refusal must be sent as an error frame.** Inside the stub, a handler
 returns a non-`UVRPC_OK` error and the stub calls
-`uvrpc_response_send_error()`. Reporting it through
-`uvrpc_request_send_response()` would produce a *success* frame carrying an empty
-payload.
+`uvrpc_response_send_error()`. `uvrpc_request_send_response()` with a non-`UVRPC_OK`
+status takes the same path (it sends the error frame), but the explicit call lets you
+carry a message.
 
 **Responses handed back by `_sync()` own their strings.** The response buffer is
 freed before `_sync()` returns, so every string field is a copy. Release them

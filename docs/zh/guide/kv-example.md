@@ -63,8 +63,8 @@ kv_client: 0 failure(s)
 把循环泵到回调触发，并带超时。
 
 **处理器拒绝必须以错误帧上报。** stub 在处理器返回非 `UVRPC_OK` 后调用
-`uvrpc_response_send_error()`；若改用 `uvrpc_request_send_response()`，发出的是
-**成功**帧，payload 为空。
+`uvrpc_response_send_error()`。`uvrpc_request_send_response()` 传入非 `UVRPC_OK`
+的 status 时走同一条路径（发出错误帧），但显式调用才能附带错误消息。
 
 **`_sync()` 交出的字符串字段是副本。** 响应缓冲在 `_sync()` 返回前就释放了，所以每个
 字符串字段都是复制品，用生成的函数释放：
