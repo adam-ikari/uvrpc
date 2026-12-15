@@ -581,6 +581,12 @@ const uvasync_stats_t* uvasync_scheduler_get_stats(uvasync_scheduler_t* schedule
 void uvasync_scheduler_reset_stats(uvasync_scheduler_t* scheduler) {
     if (scheduler && scheduler->stats) {
         memset(scheduler->stats, 0, sizeof(uvasync_stats_t));
+        /* get_stats() copies the scheduler counters into the snapshot, so a
+         * reset that cleared only the snapshot was undone by the next read:
+         * totals kept counting from where they were. */
+        scheduler->submitted_tasks = 0;
+        scheduler->completed_tasks = 0;
+        scheduler->failed_tasks = 0;
     }
 }
 

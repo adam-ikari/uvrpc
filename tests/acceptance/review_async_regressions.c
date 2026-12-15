@@ -299,6 +299,35 @@ static void test_concurrency_limit_readback(void) {
     close_loop(&loop);
 }
 
+/* A15: reset_stats() cleared only the snapshot. get_stats() copies the
+ * scheduler counters into it on every read, so the next read restored the
+ * old totals and a reset never took. */
+static void test_reset_stats(void) {
+    printf("[A15] reset_stats actually resets\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvasync_context_t* ctx = uvasync_context_create(&loop);
+    uvasync_scheduler_t* sched = uvasync_scheduler_create(ctx, 2);
+    check(sched != NULL, "scheduler created");
+    if (!sched) { uvasync_context_destroy(ctx); uv_loop_close(&loop); return; }
+    int ran = 0;
+    uvrpc_promise_t* p = uvrpc_promise_create(&loop);
+    check(uvasync_submit(sched, slow_task, &ran, p) == UVASYNC_OK, "submit");
+    check(uvasync_scheduler_wait_all(sched, 5000) == UVASYNC_OK, "wait_all");
+    const uvasync_stats_t* st = uvasync_scheduler_get_stats(sched);
+    check(st != NULL && st->total_submitted == 1, "one task counted");
+    uvasync_scheduler_reset_stats(sched);
+    st = uvasync_scheduler_get_stats(sched);
+    check(st != NULL && st->total_submitted == 0,
+          "the reset survives the next read");
+    pump(&loop, 10);
+    uvasync_scheduler_destroy(sched);
+    pump(&loop, 30);
+    uvasync_context_destroy(ctx);
+    pump(&loop, 10);
+    close_loop(&loop);
+}
+
 /* A14: wait_all() returned failure for a task that had already finished.
  * UV_RUN_ONCE returns 0 on the turn that runs the last completion callbacks,
  * and the loop broke on that before re-checking the counters. */
@@ -500,6 +529,7 @@ int main(void) {
     test_batch_result_lifetime();
     test_concurrency_limit_readback();
     test_wait_all_after_last_turn();
+    test_reset_stats();
     test_semaphore_no_permanent_ref();
     test_all_sync_refusal();
     test_promise_all_order();
