@@ -134,15 +134,21 @@ int uvrpc_encode_response(uint32_t msgid, const uint8_t* result, size_t result_s
  * from a result that happens to start with a small integer. */
 int uvrpc_encode_error(uint32_t msgid, int32_t error_code, const char* message,
                        uint8_t** out_data, size_t* out_size) {
-    size_t message_len = message ? strlen(message) : 0;
+    /* The message is NUL-terminated on the wire: the client treats the whole
+     * payload after the code as the text (strlen there would run into the
+     * next frame), and a handler that sends no message must still decode to
+     * an empty string, not garbage from the buffer. */
+    size_t message_len = message ? strlen(message) + 1 : 1;
     size_t payload_size = sizeof(int32_t) + message_len;
 
     uint8_t* payload = uvrpc_alloc(payload_size);
     if (!payload) return UVRPC_ERROR_NO_MEMORY;
 
     memcpy(payload, &error_code, sizeof(int32_t));
-    if (message_len > 0) {
+    if (message) {
         memcpy(payload + sizeof(int32_t), message, message_len);
+    } else {
+        payload[sizeof(int32_t)] = 0;
     }
 
     int ret = encode_response_typed(msgid, payload, payload_size,

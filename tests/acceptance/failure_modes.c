@@ -223,6 +223,10 @@ static void case_non_ok_status(uv_loop_t* loop, uv_timer_t* timer) {
           "the frame says it is an error, not a result");
     check(last_result_size == 0,
           "the result bytes are not handed over as an answer");
+    /* The message is NUL-terminated on the wire. Without that, this strlen()
+     * runs past the payload into the rest of the frame. */
+    check(last_message[0] == 0,
+          "no message is an empty string, not garbage after the code");
 
     tear_down(loop, timer, &p);
 }
