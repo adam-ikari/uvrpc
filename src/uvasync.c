@@ -228,6 +228,9 @@ uvasync_scheduler_t* uvasync_scheduler_create(
         UVASYNC_FREE(scheduler);
         return NULL;
     }
+    /* The semaphore only tracks free permits from here on, so remember what
+     * was asked for. 0 means unlimited, same as the semaphore value. */
+    scheduler->concurrency_limit_value = max_concurrency > 0 ? max_concurrency : 0;
     
     /* Initialize waitgroup for tracking completion */
     ret = uvrpc_waitgroup_init(&scheduler->waitgroup, ctx->loop);
@@ -472,12 +475,11 @@ int uvasync_scheduler_set_concurrency(
     if (!scheduler) {
         return UVASYNC_ERROR_INVALID_PARAM;
     }
+    if (max_concurrency < 0) {
+        return UVASYNC_ERROR_SCHEDULER_CONCURRENCY_INVALID;
+    }
 
-    /* Note: This is a simplified implementation.
-     * In a full implementation, we would adjust the semaphore's permit count;
-     * for now the concurrency limit is fixed at creation time. */
-    (void)max_concurrency;
-
+    scheduler->concurrency_limit_value = max_concurrency;
     return UVASYNC_OK;
 }
 
@@ -485,8 +487,11 @@ int uvasync_scheduler_get_concurrency_limit(uvasync_scheduler_t* scheduler) {
     if (!scheduler) {
         return 0;
     }
-    
-    return uvrpc_semaphore_get_available(&scheduler->concurrency_limit);
+
+    /* The configured limit, not the free permits: the semaphore hands one
+     * out per running task, so reading it made the limit look like it shrank
+     * exactly while the scheduler was busy. */
+    return scheduler->concurrency_limit_value;
 }
 
 int uvasync_scheduler_get_active_count(uvasync_scheduler_t* scheduler) {

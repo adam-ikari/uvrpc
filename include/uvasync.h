@@ -286,6 +286,13 @@ struct uvasync_scheduler {
      * to fire is what frees it. See uvasync_scheduler_destroy().
      */
     int pending_closes;
+    /**
+     * @brief Configured concurrency limit (permits handed out at creation)
+     *
+     * Kept because the semaphore only knows how many permits are free right
+     * now; the limit is what callers ask for and what set_concurrency changes.
+     */
+    int concurrency_limit_value;
 };
 
 /**

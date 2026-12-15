@@ -241,6 +241,64 @@ static void test_submit_and_wait(void) {
     close_loop(&loop);
 }
 
+/* A13: uvasync_scheduler_get_concurrency_limit() reports the semaphores
+ * *available* permits, not the configured limit. While tasks are in flight
+ * (or queued) that number is lower than the limit, so a caller sizing work
+ * from it sees the scheduler shrink exactly when it is busy. */
+static void slow_task(void* data, uvrpc_promise_t* promise) {
+    int* ran = (int*)data;
+    (*ran)++;
+    uvrpc_promise_resolve(promise, NULL, 0);
+}
+
+static void test_concurrency_limit_readback(void) {
+    printf("[A13] concurrency limit readback\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvasync_context_t* ctx = uvasync_context_create(&loop);
+    uvasync_scheduler_t* sched = uvasync_scheduler_create(ctx, 2);
+    check(sched != NULL, "scheduler created");
+    if (!sched) { uvasync_context_destroy(ctx); uv_loop_close(&loop); return; }
+
+    check(uvasync_scheduler_get_concurrency_limit(sched) == 2,
+          "idle scheduler reports its limit");
+
+    int ran = 0;
+    for (int i = 0; i < 2; i++) {
+        uvrpc_promise_t* p = uvrpc_promise_create(&loop);
+        check(uvasync_submit(sched, slow_task, &ran, p) == UVASYNC_OK, "submit");
+    }
+    /* The configured limit is a property of the scheduler, so it must not
+     * depend on how many permits happen to be free right now: each of the two
+     * running tasks holds one, and the getter used to report only what was
+     * left (0). */
+    check(uvasync_scheduler_get_concurrency_limit(sched) == 2,
+          "busy scheduler still reports its limit, not free permits");
+    pump(&loop, 30);
+    check(uvasync_scheduler_get_concurrency_limit(sched) == 2,
+          "the limit is unchanged once the tasks have run");
+
+    /* set_concurrency is the documented way to change it at runtime, and the
+     * getter has to agree with it. */
+    check(uvasync_scheduler_set_concurrency(sched, 5) == UVASYNC_OK,
+          "set_concurrency accepted");
+    check(uvasync_scheduler_get_concurrency_limit(sched) == 5,
+          "the getter reports the new limit");
+    check(uvasync_scheduler_set_concurrency(sched, -1) ==
+              UVASYNC_ERROR_SCHEDULER_CONCURRENCY_INVALID,
+          "a negative limit is refused");
+    check(uvasync_scheduler_get_concurrency_limit(sched) == 5,
+          "a refused change leaves the limit alone");
+    pump(&loop, 30);
+    check(ran == 2, "both tasks ran");
+
+    uvasync_scheduler_destroy(sched);
+    pump(&loop, 30);
+    uvasync_context_destroy(ctx);
+    pump(&loop, 10);
+    close_loop(&loop);
+}
+
 /* A12: submit_batch_and_wait() had the same dangling-result bug as the single
  * call wrapper: pointers into promises that were destroyed before returning. */
 static void test_batch_result_lifetime(void) {
@@ -415,6 +473,7 @@ int main(void) {
     test_late_response_after_ctx_free();
     test_submit_and_wait();
     test_batch_result_lifetime();
+    test_concurrency_limit_readback();
     test_semaphore_no_permanent_ref();
     test_all_sync_refusal();
     test_promise_all_order();
