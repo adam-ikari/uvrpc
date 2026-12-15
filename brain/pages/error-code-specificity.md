@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [diagnostics, api, error]
 created: "2026-11-25T15:51:39"
-updated: "2026-11-25T15:51:39"
+updated: "2026-12-16T04:35:15"
 ---
 
 <!-- compiled_truth -->
@@ -50,4 +50,10 @@ updated: "2026-11-25T15:51:39"
   kind: evidence
   summary: "负控：重复注册改回裸 UVRPC_ERROR 时 failure_modes 报 FAIL；修复后 207/207"
   source: "2026-11-25 build-verify ctest + negative control"
+  affects: [error-code-specificity]
+
+- time: 2026-12-16T04:35:15
+  kind: evidence
+  summary: "2026-12-16: uvrpc_request_send_response 忽略 status 参数（发普通结果帧），failure_modes [4/4] 现已钉住该现状：非 OK status 下调用方看到 status=0/error_code=0/frame_type=1。build-verify 220/220"
+  source: "2026-12-16 Quadra 任务 / failure_modes"
   affects: [error-code-specificity]
