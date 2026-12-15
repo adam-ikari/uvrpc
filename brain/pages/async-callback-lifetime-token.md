@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [libuv, lifetime, async, callback, refcount]
 created: "2026-11-30T11:53:01"
-updated: "2026-12-16T07:35:25"
+updated: "2026-12-16T07:41:37"
 ---
 
 <!-- compiled_truth -->
@@ -58,4 +58,10 @@ CI 的 ASan job（system allocator + `-fsanitize=address`）才是门禁。mimal
   kind: evidence
   summary: "2026-12-16: request/response 的 user_data 库从不写入，恒为 NULL；文档已写明。220/220"
   source: "2026-12-16 Quadra 任务 / user_data docs"
+  affects: [async-callback-lifetime-token]
+
+- time: 2026-12-16T07:41:37
+  kind: evidence
+  summary: "2026-12-16: promise_race 生命周期契约写入头文件（决定时释放上下文；数组被复制；参与者/combined 须活到决定时刻）。220/220"
+  source: "2026-12-16 Quadra 任务 / race docs"
   affects: [async-callback-lifetime-token]
