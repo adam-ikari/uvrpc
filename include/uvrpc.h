@@ -814,7 +814,13 @@ void uvrpc_request_send_response_more(uvrpc_request_t* req, const uint8_t* resul
 
 /**
  * @brief Free a request object
- * 
+ *
+ * The request handed to a handler is a stack value owned by the server: it
+ * holds no allocation of its own (method and params point into the decoded
+ * frame, which the server frees after the handler returns), so this is a
+ * no-op today and calling it is neither required nor harmful. Kept for
+ * callers that pair it with the request they were given.
+ *
  * @param req Request object
  */
 void uvrpc_request_free(uvrpc_request_t* req);
