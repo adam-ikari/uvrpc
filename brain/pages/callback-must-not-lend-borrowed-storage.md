@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [libuv, transport, udp, lifetime, api-design, identity]
 created: "2026-10-12T06:46:53"
-updated: "2026-12-16T04:57:38"
+updated: "2026-12-16T05:17:42"
 ---
 
 <!-- compiled_truth -->
@@ -146,4 +146,10 @@ UDP 的 `client_addrs` 不再只增不减。`uvbus_transport_udp.c` 用 `client_
   kind: evidence
   summary: "2026-12-16: uvasync_scheduler_reset_stats 曾只清快照，下一次 get_stats 恢复旧值；现同时清零真实计数器。A15 覆盖，无修复时变红。build-verify 220/220"
   source: "2026-12-16 Quadra 任务 / uvasync"
+  affects: [callback-must-not-lend-borrowed-storage]
+
+- time: 2026-12-16T05:17:42
+  kind: evidence
+  summary: "2026-12-16: uvasync_submit 同时自增 submitted_tasks 与 stats->total_submitted，get_stats 又覆盖，导致每任务计 2 次。现只维护计数器，读取时刷新。A15 断言 ==1。220/220"
+  source: "2026-12-16 Quadra 任务 / uvasync stats"
   affects: [callback-must-not-lend-borrowed-storage]
