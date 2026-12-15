@@ -302,7 +302,7 @@ struct uvasync_stats {
     uint64_t total_submitted;      /**< @brief Total tasks submitted */
     uint64_t total_completed;      /**< @brief Total tasks completed */
     uint64_t total_failed;         /**< @brief Total tasks failed */
-    uint64_t total_cancelled;      /**< @brief Total tasks cancelled */
+    uint64_t total_cancelled;      /**< @brief Always 0: uvasync has no cancellation (kept for ABI layout) */
     uint64_t peak_concurrency;     /**< @brief Peak concurrent tasks */
     double avg_task_duration_ms;   /**< @brief Average task duration (ms) */
     uint64_t total_wait_time_ms;   /**< @brief Total wait time in queue (ms) */

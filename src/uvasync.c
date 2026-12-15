@@ -580,6 +580,9 @@ const uvasync_stats_t* uvasync_scheduler_get_stats(uvasync_scheduler_t* schedule
     scheduler->stats->total_submitted = scheduler->submitted_tasks;
     scheduler->stats->total_completed = scheduler->completed_tasks;
     scheduler->stats->total_failed = scheduler->failed_tasks;
+    /* No cancellation path exists, so total_cancelled is never incremented.
+     * Say so instead of leaving readers to guess whether 0 means "none". */
+    scheduler->stats->total_cancelled = 0;
     
     return scheduler->stats;
 }
