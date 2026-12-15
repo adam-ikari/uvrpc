@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [serialization, event-loop, lineage]
 created: "2026-09-28T17:08:01"
-updated: "2026-09-29T08:10:47"
+updated: "2026-12-16T00:26:34"
 ---
 
 <!-- compiled_truth -->
@@ -93,4 +93,10 @@ nanomsg ──► uvzmq / ZeroMQ + msgpack ──► NNG + libuv 混合 ──�
   kind: evidence
   summary: "log_service 两个示例正式纳入构建：DSL 生成上移到根 CMake 的 generate_dsl 目标（产出 generated/log_service），dsl_codegen 测试与两个示例共用同一份产物。log_simple_demo 存在与 log_service_demo 完全相同的三处腐化（flatcc 根指针当结构体、oneway 多余空响应、连接回调旧签名）。顺带修 concurrent_demo 的格式串（4 个参数对 5 个转换符，CI 警告门禁下次会拦）"
   source: "干净 configure 后两个示例均构建并 exit 0；全量 106/106；generated/ 与 glibc 之外零警告 (2026-09-29)"
+  affects: [uvrpc-tech-stack-lineage]
+
+- time: 2026-12-16T00:26:34
+  kind: evidence
+  summary: "span_invariance 现同时比对响应字节（此前只比服务端收到的请求）：以首个传输为参考，其余传输的 5 个响应状态与字节必须一致。负控：伪造参考值一个字节 → 其余 4 个传输全红。build-verify 219/219。提交 7145f62"
+  source: "2026-12-16 Quadra 任务 / span_invariance"
   affects: [uvrpc-tech-stack-lineage]
