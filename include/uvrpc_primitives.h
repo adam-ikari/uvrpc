@@ -757,6 +757,10 @@ int uvrpc_promise_all_settled(
  * @param result_size Output pointer to result size
  * @param loop libuv event loop
  * @return UVRPC_OK on success, error code on failure
+ *
+ * @note On failure @p result and @p result_size are left untouched: only a
+ *       successful call writes them, so initialize them to NULL/0 before
+ *       calling if you read them afterwards.
  */
 int uvrpc_promise_all_sync(
     uvrpc_promise_t** promises,
@@ -777,6 +781,10 @@ int uvrpc_promise_all_sync(
  * @param result_size Output pointer to result size
  * @param loop libuv event loop
  * @return UVRPC_OK on success, error code on failure
+ *
+ * @note On failure @p result and @p result_size are left untouched: only a
+ *       successful call writes them, so initialize them to NULL/0 before
+ *       calling if you read them afterwards.
  */
 int uvrpc_promise_race_sync(
     uvrpc_promise_t** promises,
