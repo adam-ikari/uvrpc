@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [concurrency, backpressure, client]
 created: "2026-09-28T17:15:24"
-updated: "2026-10-09T12:31:13"
+updated: "2026-12-16T01:11:01"
 ---
 
 <!-- compiled_truth -->
@@ -103,3 +103,9 @@ updated: "2026-10-09T12:31:13"
   summary: "重试的失败码现在是服务端给的 error_code（不是库造的 UVRPC_ERROR）：uvrpc_async_retry / retry_with_backoff 用 UVRPC_OK 只在 call 完成且 error_code 为 0 时返回，否则回传最后一次失败的 status 或 error_code。调用方得以区分被拒绝与服务端回答了一个错误"
   source: "src/uvrpc_async.c, 2026-10-09"
   affects: [blocking-await-runs-the-loop-inline]
+
+- time: 2026-12-16T01:11:01
+  kind: evidence
+  summary: "2026-12-16: 批次中途注册失败（环只剩 1 槽、配额调高）现已由 backpressure 覆盖，必须返回 UVRPC_ERROR_CALLBACK_LIMIT 而非 OK；变异（return→continue）后测试变红。build-verify 220/220。提交 920bc81"
+  source: "2026-12-16 Quadra 任务 / backpressure"
+  affects: [pending-buffer-as-concurrency-control]
