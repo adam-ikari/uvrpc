@@ -552,10 +552,11 @@ void {Service}_client_free({Service}_client_t* client) {{
 
 ### 超时控制
 
-超时**只存在于 `_sync` 与 `_all` / `_any` 这些等待型包装上**，作为显式的
-`timeout_ms` 入参（`0` 表示不超时）。异步回调式没有超时：RPC 层不掌握你的等待意图，
-需要就自己起 `uv_timer`。`uvrpc_config_t` 上曾有 `timeout_ms` 字段，因无人读取已删除
-—— 把它加回来之前请先确认你真的需要它生效。
+`_sync` 与 `_all` / `_any` 这些等待型包装接受显式的 `timeout_ms` 入参（`0` 表示不超时）：
+它们驱动 loop 直到响应到达或 timeout 到期。异步回调式则由 `uvrpc_config_set_timeout()`
+/ `uvrpc_client_set_timeout()` 给每个请求一个截止时间（默认 30 秒，`0` 关闭）：
+过期请求以 `UVRPC_ERROR_TIMEOUT` 回调并归还槽位，通知不迟于该客户端的下一次调用。
+详见 API 参考的 `uvrpc_config_set_timeout()` 一节。
 
 ### 重试机制
 

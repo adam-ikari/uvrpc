@@ -140,12 +140,10 @@ uvrpc_config_t* uvrpc_config_set_msgid_offset(uvrpc_config_t* config, uint32_t o
   default; there is no unlimited mode.
 
 ::: warning Removed knobs
-`uvrpc_config_set_performance_mode`, `uvrpc_config_set_pool_size`,
-`uvrpc_config_set_timeout` and `uvrpc_config_set_pump_interval` were deleted: they
-were stored and never read. There is no batching mode, no connection pool, and no
-per-request timeout in the RPC path (`uvrpc_async_*` helpers take an explicit
-timeout argument, which is enforced). Ask for a real timeout on the issue tracker
-rather than passing a value that does nothing.
+`uvrpc_config_set_performance_mode`, `uvrpc_config_set_pool_size` and
+`uvrpc_config_set_pump_interval` were deleted: they were stored and never read.
+There is no batching mode and no connection pool (`uvrpc_config_set_timeout`
+stayed and is enforced: see the timeout section above).
 :::
 
 ## Server
