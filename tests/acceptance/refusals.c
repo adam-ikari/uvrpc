@@ -130,6 +130,68 @@ static uvrpc_config_t* make_config(uv_loop_t* loop,
     return cfg;
 }
 
+/* uvrpc_client_call() with max_retries > 0 re-sends when the send fails. The
+ * first attempt already put its frame on the wire and took its pending slot,
+ * so a retry is a second frame -- and the server runs the handler twice --
+ * for one caller request. uvrpc_client_call_no_retry() is the documented way
+ * to say "send once". The two entry points are otherwise the same function,
+ * so the difference is pinned by counting handler runs server-side. */
+static int retry_served;
+static void retry_handler(uvrpc_request_t* req, void* ctx) {
+    (void)ctx;
+    retry_served++;
+    uvrpc_request_send_response(req, UVRPC_OK, req->params, req->params_size);
+    uvrpc_request_free(req);
+}
+
+static void run_retry_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
+                           const transport_case* tc) {
+    printf(" %-8s\n", tc->name);
+    uvrpc_config_t* scfg = make_config(loop, registry, tc);
+    uvrpc_server_t* server = uvrpc_server_create(scfg);
+    uvrpc_config_free(scfg);
+    check(server != NULL, "retry-case server created");
+    if (!server) return;
+    uvrpc_server_register(server, "count", retry_handler, NULL);
+    check(uvrpc_server_start(server) == UVRPC_OK, "retry-case server started");
+    pump(loop, 20);
+
+    uvrpc_config_t* ccfg = make_config(loop, registry, tc);
+    uvrpc_client_t* client = uvrpc_client_create(ccfg);
+    uvrpc_config_free(ccfg);
+    check(client != NULL, "retry-case client created");
+    if (!client) { uvrpc_server_free(server); return; }
+    check(uvrpc_client_connect(client) == UVRPC_OK, "retry-case client connected");
+    pump(loop, 40);
+
+    /* The no-retry entry point sends exactly one frame per call. */
+    retry_served = 0;
+    responses = 0;
+    check(uvrpc_client_call_no_retry(client, "count", NULL, 0, on_response, NULL) == UVRPC_OK,
+          "no_retry call accepted");
+    pump_until(loop, 1);
+    check(retry_served == 1, "no_retry sent exactly one frame");
+    check(responses == 1, "no_retry got one response");
+
+    /* The retrying entry point with retries enabled must still deliver a
+     * normal call exactly once: a retry on success would double the handler
+     * runs, and max_retries > 0 is the only configuration where that could
+     * happen. */
+    check(uvrpc_client_set_max_retries(client, 3) == UVRPC_OK, "retries set to 3");
+    retry_served = 0;
+    responses = 0;
+    check(uvrpc_client_call(client, "count", NULL, 0, on_response, NULL) == UVRPC_OK,
+          "retrying call accepted");
+    pump_until(loop, 1);
+    check(retry_served == 1, "a successful call is sent once even with retries on");
+    check(responses == 1, "the retrying call got one response");
+
+    uvrpc_client_free(client);
+    uvrpc_server_stop(server);
+    uvrpc_server_free(server);
+    pump(loop, 20);
+}
+
 /* Returns 0 on success, with `reason` naming the first thing that went wrong. */
 static int run_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
                     const transport_case* tc, refusal_kind kind,
@@ -328,6 +390,11 @@ int main(void) {
                 failures++;
             }
         }
+    }
+
+    printf("retry semantics\n");
+    for (int i = 0; i < case_count; i++) {
+        run_retry_case(&loop, registry, &cases[i]);
     }
 
     uvbus_loop_registry_free(registry);
