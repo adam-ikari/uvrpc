@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [libuv, lifetime, async, callback, refcount]
 created: "2026-11-30T11:53:01"
-updated: "2026-11-30T11:53:01"
+updated: "2026-12-16T07:35:25"
 ---
 
 <!-- compiled_truth -->
@@ -52,4 +52,10 @@ CI 的 ASan job（system allocator + `-fsanitize=address`）才是门禁。mimal
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: "2026-11-30 ASan 实际使用验证"
+  affects: [async-callback-lifetime-token]
+
+- time: 2026-12-16T07:35:25
+  kind: evidence
+  summary: "2026-12-16: request/response 的 user_data 库从不写入，恒为 NULL；文档已写明。220/220"
+  source: "2026-12-16 Quadra 任务 / user_data docs"
   affects: [async-callback-lifetime-token]
