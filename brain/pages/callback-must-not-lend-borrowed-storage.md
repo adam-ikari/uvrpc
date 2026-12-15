@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [libuv, transport, udp, lifetime, api-design, identity]
 created: "2026-10-12T06:46:53"
-updated: "2026-12-16T03:52:37"
+updated: "2026-12-16T04:06:39"
 ---
 
 <!-- compiled_truth -->
@@ -133,5 +133,11 @@ UDP 的 `client_addrs` 不再只增不减。`uvbus_transport_udp.c` 用 `client_
 - time: 2026-12-16T03:52:37
   kind: evidence
   summary: "2026-12-16: uvasync_scheduler_get_concurrency_limit 曾返回剩余 permit（busy 时变小），set_concurrency 是空实现；现改为保存配置值并校验，A13 覆盖，变异后变红。build-verify 220/220"
+  source: "2026-12-16 Quadra 任务 / uvasync"
+  affects: [callback-must-not-lend-borrowed-storage]
+
+- time: 2026-12-16T04:06:39
+  kind: evidence
+  summary: "2026-12-16: wait_all 曾因 UV_RUN_ONCE 在最后一轮返回 0 而误报失败（uvasync_minimal_test 输出 Wait result: -1）；改为轮后重查计数。A14 覆盖，无修复时变红。build-verify 220/220"
   source: "2026-12-16 Quadra 任务 / uvasync"
   affects: [callback-must-not-lend-borrowed-storage]
