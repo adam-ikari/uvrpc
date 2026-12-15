@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [diagnostics, api, error]
 created: "2026-11-25T15:51:39"
-updated: "2026-12-16T06:49:03"
+updated: "2026-12-16T07:05:23"
 ---
 
 <!-- compiled_truth -->
@@ -74,4 +74,10 @@ updated: "2026-12-16T06:49:03"
   kind: evidence
   summary: "2026-12-16: 错误帧消息未 NUL 终止，无消息时客户端读到残留字节。现始终终止。failure_modes 断言空串。221/221"
   source: "2026-12-16 Quadra 任务 / error frame"
+  affects: [error-code-specificity]
+
+- time: 2026-12-16T07:05:23
+  kind: evidence
+  summary: "2026-12-16: uvrpc_promise_all 的回调持有各 promise 指针，文档未写生命周期要求。已补 warning。220/220"
+  source: "2026-12-16 Quadra 任务 / promise docs"
   affects: [error-code-specificity]
