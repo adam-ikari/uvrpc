@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [diagnostics, api, error]
 created: "2026-11-25T15:51:39"
-updated: "2026-12-16T07:05:23"
+updated: "2026-12-16T07:18:07"
 ---
 
 <!-- compiled_truth -->
@@ -80,4 +80,10 @@ updated: "2026-12-16T07:05:23"
   kind: evidence
   summary: "2026-12-16: uvrpc_promise_all 的回调持有各 promise 指针，文档未写生命周期要求。已补 warning。220/220"
   source: "2026-12-16 Quadra 任务 / promise docs"
+  affects: [error-code-specificity]
+
+- time: 2026-12-16T07:18:07
+  kind: evidence
+  summary: "2026-12-16: uvrpc_request_free 是 no-op（request 为服务端栈值，无自有分配）。文档已写明。220/220"
+  source: "2026-12-16 Quadra 任务 / request docs"
   affects: [error-code-specificity]
