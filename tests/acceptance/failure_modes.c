@@ -214,12 +214,15 @@ static void case_non_ok_status(uv_loop_t* loop, uv_timer_t* timer) {
     check(called == 1, "the callback ran exactly once");
     printf("      status=%d error_code=%d frame_type=%d result_size=%zu\n",
            last_status, last_error_code, last_frame_type, last_result_size);
-    /* The status is not carried in the frame today, so the caller sees a
-     * normal result. If that ever changes, this line is what must change with
-     * it -- deliberately, not by accident. */
-    check(last_status == UVRPC_OK && last_frame_type == UVRPC_FRAME_TYPE_RESPONSE,
-          "non-OK status is currently not propagated (documented limitation)");
-    check(last_result_size == 4, "the result bytes still arrive");
+    /* A non-OK status must reach the caller as a failure: it used to be
+     * dropped, so the caller saw UVRPC_OK and the "gone" bytes as its answer. */
+    check(last_status != UVRPC_OK, "a non-OK status is not reported as success");
+    check(last_error_code == last_status,
+          "the status arrives as the error code");
+    check(last_frame_type == UVRPC_FRAME_TYPE_RESPONSE_ERROR,
+          "the frame says it is an error, not a result");
+    check(last_result_size == 0,
+          "the result bytes are not handed over as an answer");
 
     tear_down(loop, timer, &p);
 }

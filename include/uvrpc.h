@@ -791,7 +791,9 @@ int uvrpc_client_get_pending_count(uvrpc_client_t* client);
  * @brief Send a response to a request (deprecated, use uvrpc_response_send)
  * 
  * @param req Request object
- * @param status Response status
+ * @param status Response status. UVRPC_OK sends \p result as a normal
+ *        answer; any other value is sent as an error frame carrying that
+ *        status (and \p result is ignored).
  * @param result Response data
  * @param result_size Size of response data
  */

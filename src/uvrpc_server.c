@@ -474,7 +474,15 @@ int uvrpc_server_get_client_count(uvrpc_server_t* server) {
 /* Send response */
 void uvrpc_request_send_response(uvrpc_request_t* req, int status,
                                   const uint8_t* result, size_t result_size) {
-    (void)status;  /* Application-level status code; not yet propagated in the frame */
+    if (status != UVRPC_OK) {
+        /* The status is the callers only way to say "this failed": encoding it
+         * as a plain result frame handed the caller UVRPC_OK and the error
+         * payload as its answer. Answering with the error frame keeps the two
+         * apart, and uvrpc_response_send_error already owns that path (it also
+         * reports a failed send). */
+        (void)uvrpc_response_send_error(req, status, NULL);
+        return;
+    }
 
     if (!req || !req->server || !req->client_ctx) {
         UVRPC_LOG_ERROR("send_response: invalid request or client_ctx is NULL (req=%p, server=%p, client_ctx=%p)",
@@ -508,7 +516,6 @@ void uvrpc_request_send_response(uvrpc_request_t* req, int status,
      * INPROC: client_ctx is a long-lived endpoint structure
      */
 }
-
 /* Send response (type=2, more to come) */
 void uvrpc_request_send_response_more(uvrpc_request_t* req, const uint8_t* result, size_t result_size) {
     if (!req || !req->server || !req->client_ctx) {
