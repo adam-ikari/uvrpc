@@ -293,6 +293,40 @@ static void case_batch(uv_loop_t* loop, uv_timer_t* timer, int port) {
              "a batch that fits is accepted once drained");
     drain(loop, timer);
 
+
+    /* A batch whose slot registration fails partway must report
+     * CALLBACK_LIMIT, not OK: some frames are already out and the caller
+     * cannot tell which. Reachable only when the ring is the tighter limit,
+     * hence the raised quota. */
+    uvrpc_client_t* wide = connect_client(loop, port, 4096, RING_SLOTS);
+    check(wide != NULL, "wide-quota client connected");
+    if (wide) {
+        int filled = 0;
+        while (uvrpc_client_get_pending_count(wide) < RING_SLOTS - 1) {
+            if (uvrpc_client_call(wide, "echo", (const uint8_t*)"x", 1,
+                                  on_response, NULL) != UVRPC_OK) {
+                break;
+            }
+            filled++;
+        }
+        check_eq(uvrpc_client_get_pending_count(wide), RING_SLOTS - 1,
+                 "ring filled to one free slot");
+        const char* two_methods[2] = {"echo", "echo"};
+        const uint8_t* two_params[2] = {(const uint8_t*)"e", (const uint8_t*)"f"};
+        size_t two_sizes[2] = {1, 1};
+        uvrpc_callback_t two_callbacks[2] = {on_response, on_response};
+        void* two_contexts[2] = {NULL, NULL};
+        check_eq(uvrpc_client_call_batch(wide, two_methods, two_params,
+                                         two_sizes, two_callbacks, two_contexts,
+                                         2),
+                 UVRPC_ERROR_CALLBACK_LIMIT,
+                 "a batch that cannot register every slot is refused");
+        drain(loop, timer);
+        check_eq(uvrpc_client_get_pending_count(wide), 0, "wide client drained");
+        uvrpc_client_free(wide);
+        (void)filled;
+    }
+
     teardown(client, server, loop);
 }
 
