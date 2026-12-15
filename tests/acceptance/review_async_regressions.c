@@ -299,6 +299,31 @@ static void test_concurrency_limit_readback(void) {
     close_loop(&loop);
 }
 
+/* A14: wait_all() returned failure for a task that had already finished.
+ * UV_RUN_ONCE returns 0 on the turn that runs the last completion callbacks,
+ * and the loop broke on that before re-checking the counters. */
+static void test_wait_all_after_last_turn(void) {
+    printf("[A14] wait_all sees a task completed in the last turn\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvasync_context_t* ctx = uvasync_context_create(&loop);
+    uvasync_scheduler_t* sched = uvasync_scheduler_create(ctx, 2);
+    check(sched != NULL, "scheduler created");
+    if (!sched) { uvasync_context_destroy(ctx); uv_loop_close(&loop); return; }
+    int ran = 0;
+    uvrpc_promise_t* p = uvrpc_promise_create(&loop);
+    check(uvasync_submit(sched, slow_task, &ran, p) == UVASYNC_OK, "submit");
+    check(uvasync_scheduler_wait_all(sched, 5000) == UVASYNC_OK,
+          "wait_all reports success for a task that ran to completion");
+    check(ran == 1, "the task ran");
+    pump(&loop, 10);
+    uvasync_scheduler_destroy(sched);
+    pump(&loop, 30);
+    uvasync_context_destroy(ctx);
+    pump(&loop, 10);
+    close_loop(&loop);
+}
+
 /* A12: submit_batch_and_wait() had the same dangling-result bug as the single
  * call wrapper: pointers into promises that were destroyed before returning. */
 static void test_batch_result_lifetime(void) {
@@ -474,6 +499,7 @@ int main(void) {
     test_submit_and_wait();
     test_batch_result_lifetime();
     test_concurrency_limit_readback();
+    test_wait_all_after_last_turn();
     test_semaphore_no_permanent_ref();
     test_all_sync_refusal();
     test_promise_all_order();

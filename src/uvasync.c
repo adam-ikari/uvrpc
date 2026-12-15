@@ -540,14 +540,24 @@ int uvasync_scheduler_wait_all(
             return UVASYNC_OK;
         }
 
-        /* No more pending handles — the event that would settle this wait
-         * cannot fire, so continuing would be a busy loop.
-         *
-         * UV_RUN_ONCE, not DEFAULT: DEFAULT only returns once nothing on the
+        /* UV_RUN_ONCE, not DEFAULT: DEFAULT only returns once nothing on the
          * loop is referenced any more, so a single open client connection
-         * turns this wait into a hang rather than a wait. */
-        int ran = uv_run(scheduler->ctx->loop, UV_RUN_ONCE);
-        if (ran == 0) {
+         * turns this wait into a hang rather than a wait.
+         *
+         * The completion check is repeated after the turn instead of trusting
+         * its return value: UV_RUN_ONCE can return 0 on the very turn that runs
+         * the last completion callbacks, so breaking on ran == 0 reported
+         * failure with the task already done. */
+        uv_run(scheduler->ctx->loop, UV_RUN_ONCE);
+        int total_now = scheduler->submitted_tasks;
+        int done_now = scheduler->completed_tasks + scheduler->failed_tasks;
+        if (total_now == 0 || done_now == total_now) {
+            return UVASYNC_OK;
+        }
+        /* Nothing in flight and nothing left to run: the event that would
+         * settle this wait cannot fire, so continuing is a busy loop. */
+        if (scheduler->active_tasks == 0 &&
+            uv_loop_alive(scheduler->ctx->loop) == 0) {
             break;
         }
     }
