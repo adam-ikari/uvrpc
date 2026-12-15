@@ -438,9 +438,10 @@ int uvasync_submit(
      * every failure path, so wait_all() could never reach its success state. */
     uvrpc_waitgroup_add(&scheduler->waitgroup, 1);
     ++scheduler->submitted_tasks;
-    if (scheduler->stats) {
-        scheduler->stats->total_submitted++;
-    }
+    /* stats->total_submitted is not bumped here: uvasync_scheduler_get_stats()
+     * copies submitted_tasks into it on every read, so incrementing both
+     * counted each task twice in the snapshot (and reset_stats() could not
+     * clear it either). One source of truth, refreshed on read. */
 
     return UVASYNC_OK;
 }

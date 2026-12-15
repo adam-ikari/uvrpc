@@ -315,7 +315,10 @@ static void test_reset_stats(void) {
     check(uvasync_submit(sched, slow_task, &ran, p) == UVASYNC_OK, "submit");
     check(uvasync_scheduler_wait_all(sched, 5000) == UVASYNC_OK, "wait_all");
     const uvasync_stats_t* st = uvasync_scheduler_get_stats(sched);
-    check(st != NULL && st->total_submitted == 1, "one task counted");
+    /* Exactly one, not two: submit used to bump both the counter and the
+     * snapshot, and get_stats() then copied the counter over it again. */
+    check(st != NULL && st->total_submitted == 1,
+          "one task is counted once, not twice");
     uvasync_scheduler_reset_stats(sched);
     st = uvasync_scheduler_get_stats(sched);
     check(st != NULL && st->total_submitted == 0,
