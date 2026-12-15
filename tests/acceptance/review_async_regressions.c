@@ -302,6 +302,34 @@ static void test_concurrency_limit_readback(void) {
 /* A15: reset_stats() cleared only the snapshot. get_stats() copies the
  * scheduler counters into it on every read, so the next read restored the
  * old totals and a reset never took. */
+/* A16: the stats block is optional -- create() returns a working scheduler
+ * even when it could not be allocated -- so the task callbacks must skip the
+ * accounting instead of dereferencing NULL. */
+static void test_scheduler_without_stats(void) {
+    printf("[A16] a scheduler without a stats block still runs tasks\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvasync_context_t* ctx = uvasync_context_create(&loop);
+    uvasync_scheduler_t* sched = uvasync_scheduler_create(ctx, 2);
+    check(sched != NULL, "scheduler created");
+    if (!sched) { uvasync_context_destroy(ctx); uv_loop_close(&loop); return; }
+    /* The only way to reach the state is the allocation failing; free the
+     * block to stand in for that. destroy() handles a NULL stats. */
+    free(sched->stats);
+    sched->stats = NULL;
+    check(uvasync_scheduler_get_stats(sched) == NULL, "no stats to read");
+    int ran = 0;
+    uvrpc_promise_t* p = uvrpc_promise_create(&loop);
+    check(uvasync_submit(sched, slow_task, &ran, p) == UVASYNC_OK, "submit");
+    check(uvasync_scheduler_wait_all(sched, 5000) == UVASYNC_OK, "wait_all");
+    check(ran == 1, "the task ran despite the missing stats");
+    uvasync_scheduler_destroy(sched);
+    pump(&loop, 30);
+    uvasync_context_destroy(ctx);
+    pump(&loop, 10);
+    close_loop(&loop);
+}
+
 static void test_reset_stats(void) {
     printf("[A15] reset_stats actually resets\n");
     uv_loop_t loop;
@@ -533,6 +561,7 @@ int main(void) {
     test_concurrency_limit_readback();
     test_wait_all_after_last_turn();
     test_reset_stats();
+    test_scheduler_without_stats();
     test_semaphore_no_permanent_ref();
     test_all_sync_refusal();
     test_promise_all_order();

@@ -320,16 +320,19 @@ static void on_task_permit_acquired(uvrpc_promise_t* permit_promise, void* user_
     /* Increment active tasks counter */
     ++task_ctx->scheduler->active_tasks;
 
-    /* Update peak concurrency */
-    int current_active = task_ctx->scheduler->active_tasks;
-    if ((uint64_t)current_active > task_ctx->scheduler->stats->peak_concurrency) {
-        task_ctx->scheduler->stats->peak_concurrency = current_active;
-    }
-    
-    /* Track wait time */
+    /* Update peak concurrency and wait time. The stats block is optional
+     * (create() returns a scheduler even when its allocation failed), so a
+     * missing one must skip the accounting, not dereference NULL. */
     uint64_t now = get_time_ms();
     uint64_t wait_time = now - task_ctx->submit_time_ms;
-    task_ctx->scheduler->stats->total_wait_time_ms += wait_time;
+    if (task_ctx->scheduler->stats) {
+        int current_active = task_ctx->scheduler->active_tasks;
+        if ((uint64_t)current_active >
+            task_ctx->scheduler->stats->peak_concurrency) {
+            task_ctx->scheduler->stats->peak_concurrency = current_active;
+        }
+        task_ctx->scheduler->stats->total_wait_time_ms += wait_time;
+    }
     
     /* Keep any callback the caller put on the result promise; the permit
      * callback used to overwrite it, which lost submit_and_wait()'s wakeup. */
@@ -351,15 +354,17 @@ static void on_task_permit_acquired(uvrpc_promise_t* permit_promise, void* user_
 static void on_task_complete(uvrpc_promise_t* result_promise, void* user_data) {
     task_context_t* task_ctx = (task_context_t*)user_data;
     
-    /* Update statistics */
+    /* Update statistics (the block is optional, see on_task_permit_acquired) */
     uint64_t now = get_time_ms();
     uint64_t duration = now - task_ctx->submit_time_ms;
-    double total_duration = task_ctx->scheduler->stats->avg_task_duration_ms * 
-                           task_ctx->scheduler->stats->total_completed;
-    total_duration += duration;
-    task_ctx->scheduler->stats->total_completed++;
-    task_ctx->scheduler->stats->avg_task_duration_ms = total_duration / 
-                                                          task_ctx->scheduler->stats->total_completed;
+    if (task_ctx->scheduler->stats) {
+        double total_duration = task_ctx->scheduler->stats->avg_task_duration_ms *
+                               task_ctx->scheduler->stats->total_completed;
+        total_duration += duration;
+        task_ctx->scheduler->stats->total_completed++;
+        task_ctx->scheduler->stats->avg_task_duration_ms =
+            total_duration / task_ctx->scheduler->stats->total_completed;
+    }
     
     /* Decrement active tasks counter */
     --task_ctx->scheduler->active_tasks;
