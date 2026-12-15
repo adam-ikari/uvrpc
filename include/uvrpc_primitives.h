@@ -659,6 +659,13 @@ int uvrpc_waitgroup_get_promise(uvrpc_waitgroup_t* wg, uvrpc_promise_t* promise)
  * @param combined Promise to hold combined result
  * @param loop libuv event loop
  * @return UVRPC_OK on success, error code on failure
+ *
+ * @warning After this call the context keeps pointers to every promise in
+ *          @p promises (each one's callback is set to it). All promises and
+ *          @p combined must outlive the last of them completing -- destroying
+ *          one earlier leaves the callback with a dangling pointer. A
+ *          rejected promise still counts as completing, so all must settle
+ *          even though the combined promise rejects on the first rejection.
  */
 /* The combined result is a packed byte blob, in input order:
  *     int count;
