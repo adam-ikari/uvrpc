@@ -914,6 +914,40 @@ TEST_F(Promises, SemaphoreWakesOneWaiterPerPermit) {
     semaphore_armed = false;
 }
 
+/* A wake references the async handle so the loop stays alive until the
+ * callback that hands out the permit has run; the callback must drop that
+ * reference, or a later uv_run(UV_RUN_DEFAULT) never returns. Two releases
+ * before the loop runs are the harshest case -- libuv coalesces async sends,
+ * so there is exactly one callback no matter how many wakes were requested.
+ * Removing the callback's uv_unref() makes this test hang its drain loop. */
+TEST_F(Promises, SemaphoreWakeDropsItsLoopReference) {
+    InitSemaphore(0);
+    auto* waiter = uvrpc_promise_create(&loop);
+    ASSERT_NE(waiter, nullptr);
+
+    ASSERT_EQ(uvrpc_semaphore_acquire_async(&semaphore, waiter), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 1);
+
+    /* Two releases, no loop iteration in between: one coalesced callback. */
+    ASSERT_EQ(uvrpc_semaphore_release(&semaphore), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_release(&semaphore), UVRPC_OK);
+
+    int iterations = 0;
+    while (uv_run(&loop, UV_RUN_NOWAIT) != 0 && iterations < 10) {
+        iterations++;
+    }
+
+    EXPECT_TRUE(uvrpc_promise_is_fulfilled(waiter));
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 0);
+    EXPECT_EQ(uvrpc_semaphore_get_available(&semaphore), 1);
+    EXPECT_LT(iterations, 10)
+        << "loop never went quiet: a coalesced wake leaked a handle reference";
+
+    uvrpc_promise_destroy(waiter);
+    uvrpc_semaphore_cleanup(&semaphore);
+    semaphore_armed = false;
+}
+
 TEST_F(Promises, SemaphoreTryAcquireNeverBlocks) {
     InitSemaphore(2);
 
