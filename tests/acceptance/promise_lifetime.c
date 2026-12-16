@@ -241,6 +241,44 @@ static void test_race_with_a_never_finishing_loser(uv_loop_t* loop) {
     printf("[       OK ] race_with_a_never_finishing_loser\n");
 }
 
+/* (4) race() over a participant that is already rejected: the combined
+ * promise must carry the rejection, not stay pending. A rejection is a
+ * completion -- if the race treated it as "not done yet" it would wait for a
+ * fulfilment that never comes. */
+static void test_race_propagates_rejection(uv_loop_t* loop) {
+    printf("[ RUN      ] race_propagates_rejection\n");
+
+    uvrpc_promise_t* bad = uvrpc_promise_create(loop);
+    uvrpc_promise_t* idle = uvrpc_promise_create(loop);
+    uvrpc_promise_t* combined = uvrpc_promise_create(loop);
+    CHECK(bad && idle && combined, "promise_create failed");
+
+    if (bad && idle && combined) {
+        uvrpc_promise_reject(bad, UVRPC_ERROR_TIMEOUT, "took too long");
+        uvrpc_promise_t* pair[2] = {idle, bad};
+
+        int rc = uvrpc_promise_race(pair, 2, combined, loop);
+        CHECK(rc == UVRPC_OK, "race returned %d, want UVRPC_OK", rc);
+
+        CHECK(uvrpc_promise_wait(combined) == UVRPC_ERROR_TIMEOUT,
+              "combined did not carry the rejection");
+        CHECK(uvrpc_promise_is_rejected(combined), "combined is not rejected");
+        const char* err = uvrpc_promise_get_error(combined);
+        CHECK(err && strcmp(err, "took too long") == 0,
+              "combined error message is \"%s\"", err ? err : "(null)");
+
+        /* idle never settles; the context must already be gone. */
+        pump(loop, 25);
+    }
+
+    uvrpc_promise_destroy(bad);
+    uvrpc_promise_destroy(idle);
+    uvrpc_promise_destroy(combined);
+    pump(loop, 10);
+
+    printf("[       OK ] race_propagates_rejection\n");
+}
+
 int main(void) {
     uv_loop_t loop;
 
@@ -254,6 +292,7 @@ int main(void) {
     test_destroy_churn(&loop);
     test_sync_combinators(&loop);
     test_race_with_a_never_finishing_loser(&loop);
+    test_race_propagates_rejection(&loop);
 
     /* Close once more so the handles these tests opened are all accounted for
      * before valgrind takes its snapshot. */
