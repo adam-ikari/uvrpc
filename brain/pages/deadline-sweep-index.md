@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [client, timeout, performance]
 created: "2026-11-24T14:45:35"
-updated: "2026-12-15T15:20:22"
+updated: "2026-12-16T09:18:44"
 ---
 
 <!-- compiled_truth -->
@@ -64,4 +64,10 @@ updated: "2026-12-15T15:20:22"
   kind: decision
   summary: "批量清扫路径（一次 sweep 收集满 UVRPC_SWEEP_BATCH=32 后重启扫描）现已由 tests/call_timeout_test.c 场景 4 覆盖：40 个过期槽位必须全部回调为 TIMEOUT。变异负控（批次满后提前返回）让该场景 3 条断言变红。"
   source: "2026-12-15 Quadra 任务 / call_timeout_test"
+  affects: [deadline-sweep-index]
+
+- time: 2026-12-16T09:18:44
+  kind: evidence
+  summary: "2026-12-16: get_pending_count 含已过期未回收的槽位，非存活信号；头文件已注明。223/223"
+  source: "2026-12-16 Quadra 任务 / pending count docs"
   affects: [deadline-sweep-index]
