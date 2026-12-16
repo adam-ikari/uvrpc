@@ -22,3 +22,6 @@ connect-cb-status|uvbus_transport_inproc.c|transport->connect_cb(UVBUS_OK, trans
 
 # The user-data setter is the only state a context carries besides the loop.
 async-user-data|uvasync.c|ctx->user_data = user_data;|(void)user_data;|UVRPCAsyncTest.CreateNewContextOwnsItsLoopAndCarriesUserData
+
+# Raising the limit must wake the waiters the new permits cover.
+sem-set-permits-wake|uvrpc_primitives.c|if (permits > previous && semaphore->waiter_head) {|if (permits < previous && semaphore->waiter_head) {|Promises.SemaphoreSetPermitsResizesAndWakesWaiters

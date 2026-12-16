@@ -1003,6 +1003,51 @@ TEST_F(Promises, SemaphoreWakeDropsItsLoopReference) {
     semaphore_armed = false;
 }
 
+/* set_permits() is the runtime-resize path and nothing in the tree calls it.
+ * The header's contract: a negative value means more work is in flight than
+ * the new limit allows, waiters stay queued until releases bring the count
+ * back above zero, and a raise wakes as many waiters as the new permits
+ * cover. */
+TEST_F(Promises, SemaphoreSetPermitsResizesAndWakesWaiters) {
+    InitSemaphore(0);
+    auto* first = uvrpc_promise_create(&loop);
+    auto* second = uvrpc_promise_create(&loop);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+
+    ASSERT_EQ(uvrpc_semaphore_acquire_async(&semaphore, first), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_acquire_async(&semaphore, second), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 2);
+
+    /* Lowering below zero is allowed, and zero permits wake nobody. */
+    ASSERT_EQ(uvrpc_semaphore_set_permits(&semaphore, -2), UVRPC_OK);
+    EXPECT_EQ(uvrpc_semaphore_get_available(&semaphore), -2);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    EXPECT_EQ(uvrpc_promise_is_pending(first), 1);
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 2);
+
+    /* Two releases climb back to zero: still no permit for a waiter. */
+    ASSERT_EQ(uvrpc_semaphore_release(&semaphore), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_release(&semaphore), UVRPC_OK);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    EXPECT_EQ(uvrpc_semaphore_get_available(&semaphore), 0);
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 2);
+
+    /* Raising above zero wakes exactly as many waiters as permits cover. */
+    ASSERT_EQ(uvrpc_semaphore_set_permits(&semaphore, 1), UVRPC_OK);
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_fulfilled(first); }));
+    EXPECT_EQ(uvrpc_promise_is_pending(second), 1);
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 1);
+    EXPECT_EQ(uvrpc_semaphore_get_available(&semaphore), 0);
+
+    EXPECT_EQ(uvrpc_semaphore_set_permits(nullptr, 1), UVRPC_ERROR_INVALID_PARAM);
+
+    uvrpc_promise_destroy(first);
+    uvrpc_promise_destroy(second);
+    uvrpc_semaphore_cleanup(&semaphore);
+    semaphore_armed = false;
+}
+
 TEST_F(Promises, SemaphoreTryAcquireNeverBlocks) {
     InitSemaphore(2);
 
