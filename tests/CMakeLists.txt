@@ -52,6 +52,7 @@ add_executable(uvrpc_integration_tests
     unit/test_client_context.cpp
     unit/test_client_retry.cpp
     unit/test_client_concurrency.cpp
+    unit/test_client_guards.cpp
     unit/test_server_stats.cpp
 )
 
