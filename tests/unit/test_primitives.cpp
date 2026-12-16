@@ -31,6 +31,7 @@
 #include "uvrpc_allocator.h"   /* uvrpc_free(), to give back combinator output */
 #include "uvrpc_primitives.h"
 
+#include "uvasync.h"
 namespace {
 
 /* Pump until `predicate` holds or we give up. Bounded on purpose: a test that
@@ -1050,4 +1051,32 @@ TEST_F(Promises, WaitGroupPromiseRejectsBadArguments) {
     EXPECT_TRUE(uvrpc_promise_is_pending(p));
 
     uvrpc_promise_destroy(p);
+}
+/* ---------------------------------------------------- scheduler lifetime */
+
+/* uvasync_scheduler_create() has a failure path that closes the semaphore's
+ * handle and returns NULL. The block that handle lives in is only freed by the
+ * close callback, so the caller (uvasync_context_destroy) has to turn the loop
+ * over before it tries uv_loop_close(): a still-open handle makes the close
+ * fail with UV_EBUSY and the loop is freed with the handle inside it.
+ *
+ * The scheduler is destroyed and the loop drained here, which is the sequence
+ * every real owner follows; valgrind is what judges whether the block came
+ * back (see the acceptance note in uvasync.c). This asserts the observable
+ * part: no pending handle is left behind after the drain. */
+TEST_F(Promises, SchedulerDestroyLeavesNoPendingHandles) {
+    uvasync_context_t* ctx = uvasync_context_create(&loop);
+    ASSERT_NE(ctx, nullptr);
+    uvasync_scheduler_t* sched = uvasync_scheduler_create(ctx, 2);
+    ASSERT_NE(sched, nullptr);
+
+    uvasync_scheduler_destroy(sched);
+    /* Every queued close gets a turn; the block releases itself from the last
+     * one. */
+    for (int i = 0; i < 20; i++) {
+        if (uv_run(&loop, UV_RUN_ONCE) == 0) break;
+    }
+    EXPECT_EQ(uv_loop_alive(&loop), 0) << "a handle stayed open after destroy";
+
+    uvasync_context_destroy(ctx);
 }
