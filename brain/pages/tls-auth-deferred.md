@@ -5,31 +5,31 @@ category: decision
 status: active
 tags: [security, scope, roadmap]
 created: "2026-11-23T21:37:51"
-updated: "2026-12-11T16:47:28"
+updated: "2026-12-16T13:29:20"
 ---
 
 <!-- compiled_truth -->
-## 现状（2026-12-11，mTLS 强制，最小能力）
+## Current state (2026-12-11: mTLS mandatory, minimal capability)
 
-用户要求加 TLS，且**开启 TLS 就必须使用 mTLS**。TLS 是可选编译特性，一旦启用没有单向模式：
+The user asked for TLS, and **enabling TLS means mTLS is mandatory**. TLS is an optional compile-time feature; once enabled there is no one-way mode:
 
-- 构建选项 `UVRPC_ENABLE_TLS`（默认 OFF）。OFF 时默认构建不依赖任何 TLS 库。
-- ON 时用 mbedTLS（vendored submodule，产物 `deps/mbedtls/build`），只作用于 **TCP** 传输。
-- API：`uvbus_config_set_tls()` / `uvrpc_config_set_tls()`，只收**内存 PEM**：`ca_pem`、`cert_pem`、`key_pem` 三者必填，另可给 `server_name`（客户端 SNI 与主机名校验）。不读文件；PEM 寿命需覆盖 bus 整个生命周期。
-- 双方都出示证书，双方都用 `ca_pem` 验证对端（`MBEDTLS_SSL_VERIFY_REQUIRED`）。
-- 门禁：`tests/acceptance/tls_roundtrip.c`（仅 TLS-ON 注册）：mTLS 成功、不可信服务端被拒、不可信客户端被拒。
+- Build option `UVRPC_ENABLE_TLS` (default OFF). When OFF, the default build depends on no TLS library.
+- When ON it uses mbedTLS (a vendored submodule, artifacts under `deps/mbedtls/build`), and only on the **TCP** transport.
+- API: `uvbus_config_set_tls()` / `uvrpc_config_set_tls()`, taking only **in-memory PEM**: `ca_pem`, `cert_pem`, `key_pem` are all required, plus an optional `server_name` (client SNI and hostname verification). No files are read; the PEMs must outlive the whole bus.
+- Both sides present a certificate, and both verify the peer with `ca_pem` (`MBEDTLS_SSL_VERIFY_REQUIRED`).
+- Gate: `tests/acceptance/tls_roundtrip.c` (registered only with TLS-ON): mTLS succeeds, an untrusted server is rejected, an untrusted client is rejected.
 
-## 最小能力原则
+## Minimal-capability principle
 
-UVRPC 只提供最小的 TLS 框架：mTLS 加密与证书验证。更细的证书策略（过期/主机名/吊销的专门用例、轮换、签发）由使用者按需实现，不继续堆进本库的测试面。
+UVRPC provides only a minimal TLS framework: mTLS encryption and certificate verification. Finer certificate policy (dedicated cases for expiry / hostname / revocation, rotation, issuance) is left to the user, and is not piled further into this library's test surface.
 
-## 仍然不属本库
+## Still out of scope for this library
 
-认证/授权、重放防护、服务发现、密钥轮换与管理、证书签发（PKI）。这些依旧由外部网关或应用层提供。
+Authentication/authorization, replay protection, service discovery, key rotation and management, certificate issuance (PKI). These remain the responsibility of an external gateway or the application layer.
 
-## 证据
+## Evidence
 
-- 2026-12-11：TLS-ON 216/216，TLS-OFF 215/215，valgrind 无 definite 泄漏。
+- 2026-12-11: TLS-ON 216/216, TLS-OFF 215/215, valgrind reports no definite leaks.
 
 
 ## Timeline
@@ -92,4 +92,10 @@ UVRPC 只提供最小的 TLS 框架：mTLS 加密与证书验证。更细的证�
   kind: decision
   summary: "范围收敛：TLS 只保留最小 mTLS 框架；过期证书、主机名等更细的证书策略与负向测试交给使用者实现，不再扩展本库测试面。"
   source: "用户 2026-12-11"
+  affects: [tls-auth-deferred]
+
+- time: 2026-12-16T13:29:20
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [tls-auth-deferred]

@@ -5,54 +5,30 @@ category: concept
 status: active
 tags: [benchmark, measurement, methodology]
 created: "2026-09-28T17:15:24"
-updated: "2026-11-26T14:41:12"
+updated: "2026-12-16T13:30:10"
 ---
 
 <!-- compiled_truth -->
-## 这些数字是什么量
+## What these numbers measure
 
-文档表里的 "throughput" 是**顺序 ping-pong（单请求在途）往返延迟的倒数**，**不是流水线吞吐**。
-把它当并发吞吐引用就是误读。SAMELOOP 与 INPROC 基本打平（CI runner 上 1.00 µs vs 1.02 µs）是
-"快路径没有额外开销"的证据，不是"比 INPROC 快"的卖点。
+The "throughput" in the documentation tables is **the reciprocal of sequential ping-pong (single request in flight) round-trip latency**, **not pipelined throughput**. Citing it as concurrent throughput is a misreading. SAMELOOP and INPROC are essentially tied (1.00 µs vs 1.02 µs on a CI runner) as evidence that the fast path adds no overhead, not as a claim of "faster than INPROC".
 
-**当前基线来自 CI**，不是某台开发机：`Benchmark` 工作流在 GitHub Actions `ubuntu-latest`
-runner 上每种传输跑 50,000 次往返（run `36527761470`）——SAMELOOP 1.00 µs、INPROC 1.02 µs、
-IPC 10.76 µs、UDP 20.10 µs、TCP 20.08 µs；同批 1,000,000 次压测 SAMELOOP 0.97 µs。
-换一台机器绝对值就变（同一构建在 5800H 笔记本上进程内约 2.5–3.2 µs），所以任何引用都必须写明测量源。
-不要再往文档里写"某台机器"的数字当基线 —— 上一版的 ~4.9 µs / ~205,000 req/s 就是这么来的，
-它比同一构建的真实值差了约一倍，且被复制到 9 个文件里。
+**The current baseline comes from CI**, not from some developer machine: the `Benchmark` workflow runs 50,000 round trips per transport on a GitHub Actions `ubuntu-latest` runner (run `36527761470`) — SAMELOOP 1.00 µs, INPROC 1.02 µs, IPC 10.76 µs, UDP 20.10 µs, TCP 20.08 µs; in the same batch, 1,000,000-iteration stress gave SAMELOOP 0.97 µs. Absolute values change on another machine (the same build is about 2.5–3.2 µs in-process on a 5800H laptop), so any citation must state its measurement source. Stop writing "some machine"'s numbers into the docs as a baseline — that is how the previous ~4.9 µs / ~205,000 req/s came about: it was off by roughly a factor of two from the real value of the same build, and had been copied into 9 files.
 
-## 测量前提（四条，缺一数字就不成立）
+## Measurement prerequisites (four; without any one, the numbers do not hold)
 
-1. **泵用 `UV_RUN_ONCE`，不是忙轮询**。`pump_until()`（`benchmark/perf_benchmark.c:60-72`）在
-   `received < target` 时循环 `uv_run(loop, UV_RUN_ONCE)`：线程阻塞等事件就绪（真实 libuv 用法），
-   且每个响应触发 recv_cb 后 `uv_run` 返回，故必然终止。
-   **历史教训**：早先的 `uvrpc_benchmark` 正是泵法不对而挂死，才被 `perf_benchmark` 整体替换。
-   写新 benchmark 时不要退回 `UV_RUN_DEFAULT` + 计数退出，也不要忙轮询。
-2. **debug 日志必须 OFF，且 benchmark 会自己拒绝出数**。`perf_benchmark.c:91` 有硬守卫：
-   编译进 `UVRPC_DEBUG`/`UVBUS_DEBUG` 时直接报错"numbers NOT valid, rebuild with
-   -DUVRPC_DEBUG_LOGGING=OFF"。因为 trace 宏每帧写 stderr（`include/uvrpc.h:30-31`、
-   `include/uvbus.h:34-35`），量级足以淹没 1 µs 的往返。**这条守卫是"数字有效性"的一部分，别绕过它。**
-3. **预热与计时分离**：`WARMUP_REQUESTS`（`perf_benchmark.c:53`，1000 次）不计入；启动/连接后
-   各转 10、50 次 `UV_RUN_NOWAIT` 让 loop 稳定（`:141`、`:150`），之后才开始计时。
-4. **deadline 从主机实测速率推，不假设每请求成本**（`:182-188`）：
-   `num_requests × 预热期实测 us/req × 4 / 1000 + 10000` ms，并且只有"连续
-   `stall_limit_ms`（默认 5s，来自 `UVRPC_BENCH_STALL_MS`）无进展"才提前中止并报
-   `measure stalled` —— 区分"卡死"和"只是慢"。两者都能用环境变量
-   （`UVRPC_BENCH_BUDGET_MS` / `UVRPC_BENCH_STALL_MS`）覆盖。
-   **旧写法** `requests/10 + 10000` 隐含"往返 ≤0.1 ms"，在虚拟化主机上 TCP 约 0.4 ms/req
-   会误判超时，50,000 次的运行什么都来不及打印就死掉。**写新 benchmark 别退回这个假设。**
+1. **Pump with `UV_RUN_ONCE`, not busy polling**. `pump_until()` (`benchmark/perf_benchmark.c:60-72`) loops `uv_run(loop, UV_RUN_ONCE)` while `received < target`: the thread blocks until events are ready (real libuv usage), and each response triggers recv_cb after which `uv_run` returns, so termination is guaranteed. **Historical lesson**: the earlier `uvrpc_benchmark` hung precisely because of a wrong pump, and was replaced wholesale by `perf_benchmark`. When writing a new benchmark, do not go back to `UV_RUN_DEFAULT` with a counter exit, and do not busy-poll.
+2. **Debug logging must be OFF, and the benchmark refuses to emit numbers itself**. `perf_benchmark.c:91` has a hard guard: when compiled with `UVRPC_DEBUG`/`UVBUS_DEBUG` it reports "numbers NOT valid, rebuild with -DUVRPC_DEBUG_LOGGING=OFF". The trace macros write to stderr per frame (`include/uvrpc.h:30-31`, `include/uvbus.h:34-35`), enough to swamp a 1 µs round trip. **This guard is part of "the numbers are valid"; do not bypass it.**
+3. **Warmup separated from timing**: `WARMUP_REQUESTS` (`perf_benchmark.c:53`, 1000) are not counted; after start/connect, 10 and 50 `UV_RUN_NOWAIT` turns settle the loop (`:141`, `:150`) before timing begins.
+4. **The deadline is derived from the host's measured rate, not an assumed per-request cost** (`:182-188`): `num_requests × measured us/req during warmup × 4 / 1000 + 10000` ms, and it aborts early with `measure stalled` only after `stall_limit_ms` (default 5s, from `UVRPC_BENCH_STALL_MS`) of no progress — distinguishing "hung" from "merely slow". Both can be overridden by environment variables (`UVRPC_BENCH_BUDGET_MS` / `UVRPC_BENCH_STALL_MS`). **The old formula** `requests/10 + 10000` implied "round trip ≤ 0.1 ms"; on a virtualized host TCP at ~0.4 ms/req would be misjudged as a timeout, and a 50,000-request run died before printing anything. **Do not go back to that assumption when writing a new benchmark.**
 
-## 结构与负载前提
+## Structural and workload prerequisites
 
-- **所有传输共用同一个单线程 loop**（`:136-141`）：INPROC/SAMELOOP 必须共享，TCP/IPC 在服务端
-  recv_cb 同 loop 下也成立。即"5 个平级传输"（见 [[uvbus-transport-abstraction]]）在 benchmark 里是
-  同一 loop 上的对等端，不是跨线程。
-- 负载固定 **8 字节**（`uint8_t payload[8]`），method `"echo"`，默认传输 `inproc`。
-- 构建前提：Release + **system 分配器**（`benchmark.yml` 与 `ci.yml` 的口径），否则 mimalloc 与
-  分配器差异混进对比。
+- **All transports share one single-threaded loop** (`:136-141`): INPROC/SAMELOOP must, and TCP/IPC also hold since the server recv_cb runs on the same loop. That is, the "5 peer transports" (see [[uvbus-transport-abstraction]]) are peers on one loop in the benchmark, not across threads.
+- The payload is fixed at **8 bytes** (`uint8_t payload[8]`), method `"echo"`, default transport `inproc`.
+- Build prerequisites: Release + **system allocator** (the criterion of `benchmark.yml` and `ci.yml`), otherwise mimalloc and allocator differences leak into the comparison.
 
-## 复现口径
+## Reproduction
 
 ```bash
 ./scripts/setup_deps.sh
@@ -62,17 +38,15 @@ cmake --build build -j$(nproc) --target perf_benchmark
 ./dist/bin/perf_benchmark 50000 <transport>
 ```
 
-CI 的 `Benchmark` 工作流对每种传输采样 5 次（每次 100000 requests），取中位数，并把结果与全部样本写进 job 日志与 step summary
-（两个地方都写，所以 `gh run view --log` 能取到，不必去抓渲染后的运行页）。同一 runner、同一 commit 的两次 run 仍可整体漂移：2026-11-23 在 `runnervm0hi8g` 上，`b263be3` 的 run `45202631217` 报 SAMELOOP 16.57 us、UDP 33.12 us，run `45204459868` 报 15.25 us / 30.19 us，五条传输同向移动。跨 run 几个百分点不能单独归因于代码；先看所有传输是否同向，再复跑。
+The CI `Benchmark` workflow samples each transport 5 times (100000 requests each), takes the median, and writes the result plus all samples into the job log and the step summary (both places, so `gh run view --log` can retrieve them without scraping the rendered run page). Two runs of the same commit on the same runner can still drift as a whole: on 2026-11-23 on `runnervm0hi8g`, run `45202631217` of `b263be3` reported SAMELOOP 16.57 us and UDP 33.12 us, while run `45204459868` reported 15.25 us / 30.19 us, with all five transports moving the same direction. A few percent across runs must not be attributed to code alone; first check whether all transports moved together, then rerun.
 
-CI 门禁因此不比绝对延迟，也**不比跨族比值**：`benchmark/check_baseline.py` 读单一 `benchmark/baseline.json`，只比同族比值 —— INPROC/SAMELOOP（进程内族）、IPC/TCP 与 UDP/TCP（socket 族），容差 50%；spread ≤ 2.0x、SAMELOOP 绝对上界 100 us 只抓全局崩塌。三次 CI run（EPYC 7763 / Xeon 6975P-C / EPYC 9V45）的同族比值分别落在 0.989–1.020、0.564–0.598、1.023–1.104，跨族 SAMELOOP/TCP 却在 0.033–0.104 —— 前者是库属性，后者是硬件属性。新 CPU 不阻塞 CI，medians 自动记进 `benchmark/cpu-records/` 留档，不参与判定。负控已验：TCP 改 60 us 使 IPC/TCP 偏 66.5% 被拒，IPC 改 40 us 偏 250% 被拒，spread 2.5x、缺 TCP 均被拒。
+The CI gate therefore compares neither absolute latency nor **cross-family ratios**: `benchmark/check_baseline.py` reads the single `benchmark/baseline.json` and compares only within-family ratios — INPROC/SAMELOOP (in-process family), IPC/TCP and UDP/TCP (socket family) — with a 50% tolerance; spread ≤ 2.0x and an absolute SAMELOOP ceiling of 100 us catch only global collapse. Across three CI runs (EPYC 7763 / Xeon 6975P-C / EPYC 9V45) the within-family ratios landed at 0.989–1.020, 0.564–0.598, 1.023–1.104 respectively, while cross-family SAMELOOP/TCP ranged 0.033–0.104 — the former is a library property, the latter a hardware property. A new CPU does not block CI; its medians are recorded in `benchmark/cpu-records/` for the record and do not take part in the verdict. Negative controls verified: setting TCP to 60 us pushes IPC/TCP 66.5% off and is rejected, setting IPC to 40 us pushes it 250% off and is rejected, and spread 2.5x or a missing TCP are both rejected.
 
-第二个真实 CI run `45334503316` 换到 Intel Xeon 6975P-C，UDP/TCP 对 SAMELOOP 的比值偏移升到 33.5% / 34.2%，说明跨 CPU 架构的相对成本漂移比同架构更大；25% 阈值过紧。现在比值容差为 50%，绝对上界仍为 3 倍。UDP 单点 84% 偏移仍会被拒。
+A second real CI run `45334503316` on an Intel Xeon 6975P-C pushed UDP/TCP and SAMELOOP ratios 33.5% / 34.2% off, showing that relative cost drifts more across CPU architectures than within one; a 25% threshold was too tight. The ratio tolerance is now 50%, with the absolute ceiling still 3x. An 84% single-transport UDP shift is still rejected.
 
-首次真实 CI 门禁 run `45308573879` 被绝对上界拒绝：同一 runner 名 `runnervm0hi8g` 的 CPU 从 9V45 变成 9V74，SAMELOOP 从 15.84 us 升到 27.71 us（1.75 倍），四条比值偏移最高 15.2%。因此阈值放宽到比值 50%、绝对 3 倍；门禁只抓量级异常和单传输相对回归，不宣称抓取 5% 级变化。
+The first real CI gate run `45308573879` was rejected by the absolute ceiling: under the same runner name `runnervm0hi8g` the CPU changed from 9V45 to 9V74 and SAMELOOP rose from 15.84 us to 27.71 us (1.75x), while the four ratio shifts peaked at 15.2%. Hence the thresholds were widened to 50% ratio and 3x absolute; the gate catches order-of-magnitude anomalies and single-transport relative regressions, and does not claim to catch 5% changes.
 
-**没跑过 IPC/SAMELOOP 的 loop 零初始化陷阱**：libuv 1.47 的 `uv_loop_init()` 保留 `loop->data`，
-未零初始化的 `uv_loop_t` 会让这两条传输启动失败 —— 见 [[loop-data-registry-over-global-hash]]。
+**The zero-initialization trap for loops that have not run IPC/SAMELOOP**: libuv 1.47's `uv_loop_init()` preserves `loop->data`, so a non-zeroed `uv_loop_t` makes these two transports fail to start — see [[loop-data-registry-over-global-hash]].
 
 
 ## Timeline
@@ -255,4 +229,10 @@ CI 门禁因此不比绝对延迟，也**不比跨族比值**：`benchmark/check
   kind: evidence
   summary: "tcp_capacity 负控未成立：load 12-16 下 v0.1.3 旧版与修复版都通过，原失败不可复现；只记录结构性风险消除与全量 207/207"
   source: "2026-11-26 tcp-stress old/new 交错 3 轮"
+  affects: [uv-run-once-benchmark-methodology]
+
+- time: 2026-12-16T13:30:10
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [uv-run-once-benchmark-methodology]

@@ -5,65 +5,65 @@ category: decision
 status: active
 tags: [transport, uvbus, maintenance, review-process]
 created: "2026-10-12T07:25:21"
-updated: "2026-12-16T00:55:05"
+updated: "2026-12-16T13:27:38"
 ---
 
 <!-- compiled_truth -->
-## 约束
+## Constraint
 
-[[uvbus-transport-abstraction]] 说 5 个传输（tcp / udp / ipc / inproc / sameloop）平级实现同一份 vtable 契约、语义必须相同。但**没有任何机制强制它们相同**——没有共享的公共实现、没有编译期约束、没有跨传输的对照测试。于是本仓库反复出现的缺陷形态不是"写错了"，而是**"只在一个传输里修对了"**。
+[[uvbus-transport-abstraction]] says the 5 transports (tcp / udp / ipc / inproc / sameloop) implement the same vtable contract as peers and must behave identically. But **nothing enforces that they do** — no shared common implementation, no compile-time constraint, no cross-transport comparison test. So the recurring defect shape in this repository is not "the code was wrong" but **"it was fixed correctly in only one transport"**.
 
-## 已经踩过的六次（2026-10-11 ~ 10-12）
+## The six times it has happened (2026-10-11 ~ 10-12)
 
-1. **`ebf1ea2` 的遗漏**：TCP 三个 accepted-client 错误路径（`uv_read_start` / realloc / `uv_accept` 失败 → 关闭并回收）都修了，IPC 只镜像了后两个。**`uv_read_start` 失败那条 IPC 一直没有**，于是一个永远读不了的对端留在服务端 `clients[]` 里被计数、且不可达。直到 `6160c5c` 才补上。
-2. **`1ce8a11` vs `22ed29d`**：socket 两条（TCP / IPC）的"断开未上报"先修，in-process 两条（INPROC / SAMELOOP）当时**写进测试注释里明确排除**。同一个计数、同一个 `max_clients` 闸门，两条 in-process 一样把服务端锁死。半个月内必须回头补。
-3. **客户端侧 `uv_read_start`**：TCP 有 `if (client)` 判空，IPC 直接 `&client->pipe_handle` 解引用。同一个函数形状，一个有守卫一个没有。
-4. **错误返回值**：`udp_broadcast()` 与 `udp_send_to()` 检查了 `uv_write` / `uv_udp_send` 的返回并回收，TCP / IPC 的 broadcast 循环和 UDP 的注册包**没有**（`d8d749c`）。
-5. **`send_to` 的目标校验**（`35694e3`）：`uvbus_send_to()` 把 client 参数**原样**下传，所以"目标可用"这个检查属于每个 `send_to` 槽位。四条都做了，**SAMELOOP 什么都不查**，直接 `__builtin_prefetch(&client->recv_cb)` 再调用，空目标就是 NULL 解引用、进程 segfault。门禁输出里四条打印 OK、第五条 exit 139。
-6. **payload 校验**（`306ce80`，最能说明"该在哪一层修"的一次）：`uvbus_send/send_to/broadcast` 把 payload 原样下传，TCP / UDP 构帧时 `memcpy(size 字节)` **发生在检查有没有对端之前**。无对端时两条都提前返回 `UVBUS_OK`（没看 payload 就说没问题），有对端时就是从不存在的地址读。IPC / INPROC / SAMELOOP 早就拒空 payload。
+1. **The `ebf1ea2` omission**: all three accepted-client error paths in TCP (`uv_read_start` / realloc / `uv_accept` failure → close and reclaim) were fixed, but IPC mirrored only the last two. **IPC never got the `uv_read_start` failure path**, so a peer that can never be read stayed in the server's `clients[]`, counted and unreachable, until `6160c5c` added it.
+2. **`1ce8a11` vs `22ed29d`**: the "disconnect not reported" bug was fixed first for the two socket transports (TCP / IPC), while the two in-process ones (INPROC / SAMELOOP) were **explicitly excluded in a test comment**. Same counter, same `max_clients` gate; the in-process pair lock the server up just the same. It had to be revisited within a fortnight.
+3. **Client-side `uv_read_start`**: TCP has an `if (client)` null check; IPC dereferences `&client->pipe_handle` directly. Same function shape, one guarded, one not.
+4. **Error return values**: `udp_broadcast()` and `udp_send_to()` check and reclaim on `uv_write` / `uv_udp_send` returns; TCP / IPC broadcast loops and UDP's registration packet did **not** (`d8d749c`).
+5. **`send_to` target validation** (`35694e3`): `uvbus_send_to()` passes the client argument **through as-is**, so "is the target usable" belongs to each `send_to` slot. Four did it; **SAMELOOP checked nothing**, going straight to `__builtin_prefetch(&client->recv_cb)` and calling, so a null target was a NULL dereference and a segfault. The gate output printed OK for four and exit 139 for the fifth.
+6. **Payload validation** (`306ce80`, the best illustration of "which layer should fix it"): `uvbus_send/send_to/broadcast` pass the payload through, and in TCP / UDP the frame construction's `memcpy(size bytes)` **happens before checking whether there is a peer**. With no peer both returned `UVBUS_OK` early (saying all is well without looking at the payload); with a peer it read from an address that does not exist. IPC / INPROC / SAMELOOP already rejected an empty payload.
 
-## 该在哪一层修：看不变量属于谁
+## Where to fix: whose invariant is it
 
-第 5、6 两次看起来同构，**修法却相反**，区别在于不变量属于谁：
+Cases 5 and 6 look isomorphic but **the fixes are opposite**, and the difference is whose invariant it is:
 
-- **传输特有的不变量 → 补进每个驱动。** "目标可用"就是：`target` 在 4 条传输上是客户端 handle、在 UDP 上是 `sockaddr`，含义不同、判据不同（INPROC 还多一层 `is_active`），只能各自查。
-- **跨传输的不变量 → 提到入口层修一次。** "payload 是能读的字节"在 5 条上传输含义完全相同（字节数 + 长度），于是**在 `uvbus.c` 三个入口各加一行** `uvbus_payload_is_usable()`，而不是在 5 个驱动 × 3 个槽位各加一遍。
+- **Transport-specific invariant → add it to every driver.** "Target usable" is one: `target` is a client handle on four transports and a `sockaddr` on UDP, with different meaning and different criteria (INPROC also has an `is_active` layer), so each must check for itself.
+- **Cross-transport invariant → fix once at the entry layer.** "The payload is readable bytes" means exactly the same on all five (byte count + length), so **one line each at the three entry points in `uvbus.c`** using `uvbus_payload_is_usable()`, rather than once per driver × 3 slots.
 
-这样做的收益不只是省代码：**新增传输自动继承入口层的守卫**，而 per-transport 的守卫会随新增传输重新漏掉——第 1、3、5 次全是这么漏的。
+The benefit is more than saved code: **a new transport automatically inherits the entry-layer guards**, whereas per-transport guards get missed again with each new transport — exactly how cases 1, 3 and 5 slipped.
 
-**已有的 per-transport 守卫保留**，别删：vtable 槽位在理论上不经总线层也能到达，入口层守卫是主承重、传输层守卫是纵深防御。回归矩阵验证了这个主次：只撤入口层守卫 → `payload_guard` 在第一条传输就 segfault；只撤 TCP 的传输层守卫 → 仍然全绿。
+**Keep the existing per-transport guards**; do not delete them: a vtable slot is in principle reachable without going through the bus layer, so the entry-layer guard is the primary defense and the transport-layer guard is defense in depth. The regression matrix confirmed that ordering: removing only the entry-layer guard → `payload_guard` segfaults on the first transport; removing only TCP's transport-layer guard → still all green.
 
-## 怎么做：diff 是审计手段，不只是编辑手段
+## How: diff is an audit tool, not just an editing tool
 
-拿到一个传输上的修复后，直接把那几行拿去和其余四个驱动的对应函数逐段比对，而不是凭记忆判断"应该都差不多"。上面六次里有五次是**并排 diff 才看得出来**的，凭印象会全部漏掉。
+After getting a fix on one transport, compare those lines section by section against the corresponding functions in the other four drivers instead of judging from memory that "they should all be about the same". Five of the six cases above were **only visible in a side-by-side diff**; by impression, all would have been missed.
 
-三个信号，见到任何一个就说明值得停下来比对：
+Three signals, any of which means it is worth stopping to compare:
 
-- 某个传输的函数里有 `if (client)` 之类的守卫，别处没有。
-- 一个驱动检查了 `uv_*` 的返回，另一个直接丢掉。
-- 修复的注释只提到某一条传输的名字。
+- A guard like `if (client)` in one transport's function but not elsewhere.
+- One driver checks a `uv_*` return, another discards it.
+- A fix comment mentions only one transport's name.
 
-**反过来也有用**：读到某个驱动里一段看起来"多余"的防御代码时，先去问另外四个有没有——它往往就是别人已经踩过的坑留下的形状。
+**It also works in reverse**: when you see what looks like "redundant" defensive code in one driver, first ask whether the other four have it too — it is often the shape left by a pit someone already fell into.
 
-## 什么时候可以不同
+## When they may differ
 
-**不是所有差异都是缺陷**，语义确实不同的地方要保留：
+**Not every difference is a defect**; keep the ones where the semantics genuinely differ:
 
-- sameloop 的 `SAMELOOP_MAX_CLIENTS 64` 是固定数组（零堆分配是它的设计目标）。
-- **refcount 只有 TCP / IPC 有**。UDP / INPROC / SAMLOOP 的 `*_free` 直接 `uvrpc_free(transport)`，看起来像遗漏，其实不是：TCP / IPC 的 connect 是异步的，必须由 `on_client_connect` 放掉最后那个引用；另外三条的 connect 是同步完成的，没有回调会活过 connect 调用。**这一条是审出来后确认为"设计"的例子**。
-- UDP 没有连接生命周期，因此**没有"离开"信号**，`client_addrs` 只增不减是无连接传输的固有限制（见 [[callback-must-not-lend-borrowed-storage]]）。
-- SAMELOOP 的 `sameloop_client_t` 没有 `is_active`，因为它的 disconnect 直接释放客户端块而非置为 inactive——所以 `send_to` 只能查 `!client || !client->recv_cb`。**守卫能查什么，取决于该传输的状态机长什么样。**
+- sameloop's `SAMELOOP_MAX_CLIENTS 64` is a fixed array (zero heap allocation is its design goal).
+- **Only TCP / IPC have refcounting.** UDP / INPROC / SAMLOOP's `*_free` call `uvrpc_free(transport)` directly, which looks like an omission but is not: TCP / IPC connects are asynchronous and the last reference must be dropped by `on_client_connect`; the other three connect synchronously, so no callback outlives the connect call. **This one is an example of a difference audited and confirmed to be design.**
+- UDP has no connection lifecycle and therefore **no "left" signal**; `client_addrs` only growing is an inherent limitation of a connectionless transport (see [[callback-must-not-lend-borrowed-storage]]).
+- SAMELOOP's `sameloop_client_t` has no `is_active`, because its disconnect frees the client block directly instead of marking it inactive — so `send_to` can only check `!client || !client->recv_cb`. **What a guard can check depends on what that transport's state machine looks like.**
 
-判据：**差异能不能由该传输的设计目标推出来**。能，就是设计；不能，就是遗漏。
+Criterion: **can the difference be derived from that transport's design goal?** If yes, it is design; if no, it is an omission.
 
-## 门禁现状
+## Gate status
 
-- `client_churn`：四条传输（UDP 无连接生命周期，跑不了"断开"）。
-- `send_to_target_guard`：五条 × 空目标。
-- `payload_guard`：五条 × 三个入口（`send` / `send_to` / `broadcast`）× server + client 双向。
-- `udp_client_identity`：只 UDP。
+- `client_churn`: four transports (UDP has no connection lifecycle and cannot run "disconnect").
+- `send_to_target_guard`: five transports × null target.
+- `payload_guard`: five transports × three entry points (`send` / `send_to` / `broadcast`) × both server and client directions.
+- `udp_client_identity`: UDP only.
 
-跨传输语义**默认写成表格驱动、全部传输都跑**，别写成单条——第 2、5、6 次之所以能被抓住，全是因为测试把五条并排跑了一遍。
+Cross-transport semantics **should be written table-driven and run on every transport by default**, never for a single one — cases 2, 5 and 6 were caught precisely because the test ran all five side by side.
 
 
 ## Timeline
@@ -156,4 +156,10 @@ updated: "2026-12-16T00:55:05"
   kind: evidence
   summary: "2026-12-16: 第八次漂移的镜像面是测试而非驱动。protocol_robustness 只喂 TCP；UDP 没有连接可杀，坏帧的痕迹只剩对端槽位。新增 udp_frame_guards（短于前缀/长度 0/超 64KB/前缀大于实际），断言 handler 不运行、客户端数不增、之后真实调用仍成功。变异负控：去掉 frame_size 上界后客户端数断言变红。build-verify 220/220。提交 eba9255"
   source: "2026-12-16 Quadra 任务 / udp_frame_guards"
+  affects: [sibling-transports-must-be-diffed]
+
+- time: 2026-12-16T13:27:38
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [sibling-transports-must-be-diffed]

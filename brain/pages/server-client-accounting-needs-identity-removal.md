@@ -5,84 +5,84 @@ category: decision
 status: active
 tags: [server, transport, uvbus, api-design, resource-accounting]
 created: "2026-10-12T05:58:25"
-updated: "2026-11-23T22:42:36"
+updated: "2026-12-16T13:25:59"
 ---
 
 <!-- compiled_truth -->
-## 约束
+## Constraint
 
-服务端给每个 accepted connection 建一条记录（`uvrpc_server.client_ctxs[]` + `current_clients`），并且**删除路径必须和插入路径同时存在**。只增不减的台账有两层伤害，第二层比第一层严重得多：
+The server keeps one record per accepted connection (`uvrpc_server.client_ctxs[]` + `current_clients`), and **the removal path must exist alongside the insertion path**. A ledger that only grows hurts in two ways, and the second is far worse than the first:
 
-1. **泄漏**：记录指向的块没人释放（TCP 块 256KB，读缓冲在块内）。
-2. **策略旁路**：`max_clients` 闸门（`uvrpc_server.c:78`）比的就是这个数字。`current_clients` 于是从"计数"退化成"历史最高水位"，服务端在 `max_clients = N` 下实际只服务**前 N 个曾经连过的客户端**，之后一律返回 `UVRPC_ERROR_MAX_CLIENTS`，哪怕此刻一个连接都没有。
+1. **Leak**: the block a record points to is never freed (the TCP block is 256KB, with the read buffer inside it).
+2. **Policy bypass**: the `max_clients` gate (`uvrpc_server.c:78`) compares exactly this number. `current_clients` then degrades from "a count" to "the historical high-water mark": with `max_clients = N` the server effectively serves only **the first N clients that ever connected**, returning `UVRPC_ERROR_MAX_CLIENTS` afterwards even when no connection is open at that moment.
 
-第 2 层有个更隐蔽的变体：台账按**指针**扫描（`server_recv_callback` 的 `is_new_client` 判定），块一旦被 free，`malloc` 就可能把同一地址分给新连接的记录——于是扫描**命中新条目**，请求被放行，闸门被静默绕过。既没有报错也没有崩溃，只是闸门时灵时不灵。
+Layer 2 has a subtler variant: the ledger is scanned by **pointer** (the `is_new_client` check in `server_recv_callback`), and once a block is freed, `malloc` may hand the same address to a new connection's record — so the scan **matches the new entry**, the request is let through, and the gate is silently bypassed. No error, no crash; the gate just works intermittently.
 
-## 根因：通知带不动身份
+## Root cause: the notification cannot carry identity
 
-`uvbus_close_callback_t` 是 `void (*)(void*)`，一个裸 `void*` 说不出"是**哪一个**连接走了"。而服务端正是按身份记账的——`client_ctxs[]` 存的就是那个指针。所以这个公开 typedef **结构上无法**承载删除所需的信息，不是调用方不想接。
+`uvbus_close_callback_t` is `void (*)(void*)`: a bare `void*` cannot say "**which** connection left". Yet the server accounts by identity — `client_ctxs[]` stores exactly that pointer. So this public typedef is **structurally incapable** of carrying what removal needs; it is not that the caller did not want to wire it up.
 
-**结论：当一个既有回调的签名装不下上层所需的信息时，加一条内部通道，不要去改那个公开签名。** 本仓库的做法是 `src/uvbus_internal.h` 提供 `uvbus_set_conn_close_handler()`，`struct uvbus_transport` 加两个私有字段（`conn_close_cb` / `conn_close_ctx`，紧挨 `callback_ctx` 这个既有锚点放）。公开头文件只做加法，`uvbus_close_callback_t` 原样不动——它仍被 `tests/uvbus_test.c:219` 和 `docs/architecture/index.md` 引用。
+**Conclusion: when an existing callback's signature cannot hold what the layer above needs, add an internal channel; do not change the public signature.** This repository's answer is `uvbus_set_conn_close_handler()` in `src/uvbus_internal.h`, with two private fields on `struct uvbus_transport` (`conn_close_cb` / `conn_close_ctx`, placed next to the existing anchor `callback_ctx`). The public header only gains additions, and `uvbus_close_callback_t` stays as it is — it is still referenced by `tests/uvbus_test.c:219` and `docs/architecture/index.md`.
 
-**这条通道有两个订阅者。** 本页讲的是"客户端走了 → 告诉服务端"；反方向"服务端走了 → 告诉客户端"同样挂在它上面，见 [[a-client-must-be-told-its-connection-died]]。当时只建了通道和一路订阅，另一半是 2026-10-17 补的（commit b1e0ca9）。
+**This channel has two subscribers.** This page covers "the client left → tell the server"; the opposite direction, "the server left → tell the client", rides the same channel, see [[a-client-must-be-told-its-connection-died]]. At the time only the channel and one direction were built; the other half was added on 2026-10-17 (commit b1e0ca9).
 
-## 上报点：socket 走 read 回调，in-process 走 disconnect
+## Report points: sockets report from the read callback, in-process from disconnect
 
-**上报必须发生在 owner 被证明还活着的那一刻。** 四条传输分成两组，各有一个这样的时刻：
+**The report must happen at the moment the owner is proven alive.** The four transports split into two groups, each with such a moment:
 
-- **TCP / IPC**：在 `on_client_read` 的 EOF 分支调用 `tcp_forget_client()` / `ipc_forget_client()`，而**不是**挂到 `on_client_close` 上。理由和 [[embedded-handle-must-outlive-close]] 同源但方向相反：`on_client_read` 是唯一能证明 transport 还活着的时刻——它正握着 `transport`（经 `stream->data`）。等到 close 回调真正执行时，`tcp_free` / `ipc_free` 可能已经把 transport 释放了，此时再通过 `parent_transport` 反向找服务端就是 UAF。
-- **INPROC / SAMELOOP**：没有 socket 也没有 EOF，客户端靠自己的 `disconnect` 离开。两条传输**本来就**调了 `inproc_remove_client()` / SAMELOOP 表压缩，自己的记账是对的——缺的只有上报那一步。上报点就在删表之前，从 `endpoint->server_transport` / `server->server_transport` 反查服务端 transport。
+- **TCP / IPC**: call `tcp_forget_client()` / `ipc_forget_client()` in the EOF branch of `on_client_read`, **not** from `on_client_close`. The reasoning has the same source as [[embedded-handle-must-outlive-close]] but runs the other direction: `on_client_read` is the only moment that proves the transport is still alive, because it holds `transport` (via `stream->data`). By the time the close callback actually runs, `tcp_free` / `ipc_free` may already have freed the transport, and looking up the server backwards through `parent_transport` would then be a UAF.
+- **INPROC / SAMELOOP**: no socket and no EOF; the client leaves via its own `disconnect`. Both transports **already** called `inproc_remove_client()` / compacted the SAMELOOP table, so their own accounting was correct — only the report step was missing. The report point is just before the table removal, reaching the server transport through `endpoint->server_transport` / `server->server_transport`.
 
-两组的可达性论证是同一个，且都建立在**已经存在的守卫条件**上：`client->server_endpoint` / `client->server` 非 NULL，当且仅当服务端条目还活着——服务端自己的 disconnect 会在释放前把每个客户端的反向指针置空。SAMELOOP 原先没有这条反向指针，`sameloop_server_t` 补了 `server_transport` 字段（`sameloop_listen` 里赋值）；INPROC 的 `inproc_endpoint_t.server_transport` 本来就有。
+Both groups' reachability argument is the same, and both rest on an **already existing guard condition**: `client->server_endpoint` / `client->server` is non-NULL if and only if the server entry is still alive, because the server's own disconnect clears every client's back-pointer before freeing. SAMELOOP lacked that back-pointer; `sameloop_server_t` gained a `server_transport` field (assigned in `sameloop_listen`). INPROC's `inproc_endpoint_t.server_transport` already existed.
 
-顺序一律是：**先通知（`conn_close_cb`）、再压缩表、最后释放 / `uv_close()`**。反过来做会让回调拿到一个已经从表里消失的指针，找不到可删的条目。
+The order is always: **notify first (`conn_close_cb`), then compact the table, then free / `uv_close()`**. Doing it the other way hands the callback a pointer that has already vanished from the table, with no entry left to remove.
 
-## 两个必须的守卫
+## Two required guards
 
-- **`transport->is_server`**：`on_client_read` 同时服务客户端自己连出去的那条连接（TCP `uvbus_transport_tcp.c:451`、IPC `on_client_read`）。客户端侧那个块归 `uvrpc_client` 所有、由它关闭释放，在这里 `uv_close()` 等于把指针递到已经交还的内存前面。TCP 和 IPC 两处都要判。in-process 两条天然不会触发（`disconnect` 的 client 分支里另走一条路）。
+- **`transport->is_server`**: `on_client_read` also serves the client's own outgoing connection (TCP `uvbus_transport_tcp.c:451`, IPC `on_client_read`). On the client side that block belongs to `uvrpc_client` and is closed and freed by it; `uv_close()` here would pass a pointer ahead of memory already handed back. Both TCP and IPC need this check. The in-process pair cannot trigger it (the client branch of `disconnect` takes another route).
 
-  2026-10-17 补正：这个守卫**只该罩住 teardown，不该罩住上报**。`tcp_forget_client()` / `ipc_forget_client()` 的通知触发在各自守卫**之前**，本来就是两侧都能安全调用的；原先客户端侧整段被守卫挡住，于是"服务端走了"这一半从没上报过。修法是**把上报移出守卫**（teardown 仍留在里面），而不是在守卫外再抄一份上报。
-- **压缩而非留洞**：`clients[]` 的 broadcast / shutdown 循环按下标直接索引，TCP 的 plain broadcast 路径更是**无任何守卫**地解引用 `clients[i]`。留洞 = 下一次广播就踩空。`client_ctxs[]` 同理，且它的 `is_new_client` 扫描把洞读成"陌生指针"，会让重连的老客户端看起来是新客户端。
+  Correction of 2026-10-17: this guard **should cover only teardown, not the report**. The notification in `tcp_forget_client()` / `ipc_forget_client()` fires **before** the respective guards and was always safe to call from either side; the client side was previously gated as a whole, so the "server left" half was never reported. The fix is to **move the report out of the guard** (teardown stays inside), not to duplicate the report outside it.
+- **Compact rather than leave holes**: the broadcast / shutdown loops over `clients[]` index directly, and TCP's plain broadcast path dereferences `clients[i]` with **no guard at all**. A hole means the next broadcast steps into it. Same for `client_ctxs[]`, whose `is_new_client` scan reads a hole as "an unfamiliar pointer", making a reconnecting old client look like a new one.
 
-## 两个数字：传输的连接上限 ≠ max_clients
+## Two numbers: the transport's connection limit ≠ max_clients
 
-本页的 `current_clients` **只数说过话的客户端**：`is_new_client` 扫描在**读到一条请求**时才建条目，没发过任何字节的连接不进这个数。
+`current_clients` on this page **counts only clients that have spoken**: the `is_new_client` scan creates an entry only when **a request is read**, so a connection that never sends a byte is not counted.
 
-每个传输**另有**一层连接上限，独立、固定，`uvrpc_config_set_max_clients()` 改不动它：
+Each transport has **another** connection limit, independent and fixed, which `uvrpc_config_set_max_clients()` cannot change:
 
-| 传输 | 连接上限 | 到顶时的行为 |
+| Transport | Connection limit | Behaviour at the limit |
 |---|---|---|
-| TCP | `UVBUS_MAX_CLIENTS` = 1024 | 新连接 **accept 后立刻 close**（给对端 FIN），见 d200429 |
-| UDP | 1024（硬编码） | 空闲 peer 过期后复用槽位；全活跃时才拒绝新 peer |
-| SAMELOOP | `SAMELOOP_MAX_CLIENTS` = 64 | `connect` 同步失败 |
-| IPC / INPROC | 无（表按需倍增） | — |
+| TCP | `UVBUS_MAX_CLIENTS` = 1024 | A new connection is **closed immediately after accept** (FIN to the peer), see d200429 |
+| UDP | 1024 (hardcoded) | Idle peers expire and their slots are reused; new peers are refused only while all are active |
+| SAMELOOP | `SAMELOOP_MAX_CLIENTS` = 64 | `connect` fails synchronously |
+| IPC / INPROC | none (table doubles on demand) | — |
 
-于是**两个数字会分开**：可以有一千条连接挂在 TCP 上、而 `uvrpc_server_get_client_count()` 报 0。两条后果都容易踩：
+So **the two numbers diverge**: a thousand connections can sit on TCP while `uvrpc_server_get_client_count()` reports 0. Both consequences are easy to trip over:
 
-1. **`max_clients` 代替不了传输上限。** 调小不会让传输少收连接（连接在读到请求之前不算客户端），调大也不会让传输多收（1024 就是 1024）。两道门在不同层次，谁也夹不住谁。
-2. **传输层的拒绝必须给对端一个信号**，否则连接落在 accept 队列里"连着一个空"，`max_clients` 那层根本轮不到。对 RPC 客户端而言这个信号还要有人接 —— 见 [[a-client-must-be-told-its-connection-died]]。
+1. **`max_clients` cannot stand in for the transport limit.** Lowering it does not make the transport accept fewer connections (a connection is not a client until a request is read), and raising it does not make the transport accept more (1024 is 1024). The two gates are at different levels, and neither constrains the other.
+2. **A transport-level refusal must give the peer a signal**, otherwise the connection sits in the accept queue "connected to nothing", and the `max_clients` layer never gets a turn. For an RPC client that signal also needs a receiver — see [[a-client-must-be-told-its-connection-died]].
 
-已落在 `include/uvrpc.h`：`max_clients` 字段与 `uvrpc_config_set_max_clients()` 的文档写明两层关系与各传输上限，并顺带修正了 `uvrpc_server_get_client_count()` 的措辞（它数的是"说过话的客户端"，不是 socket）。
+Already landed in `include/uvrpc.h`: the docs for the `max_clients` field and `uvrpc_config_set_max_clients()` state the two-level relationship and each transport limit, and the wording of `uvrpc_server_get_client_count()` was corrected along the way (it counts "clients that have spoken", not sockets).
 
-UDP 的一半于 2026-11-23 补上：`uvbus_transport_udp.c` 的空闲过期在标记槽位空闲之前调用 `conn_close_cb(&client_addrs[i], ...)`，让 [[server-client-accounting-needs-identity-removal]] 的 `server_conn_closed()` 按身份删掉上层条目；槽位本身不压缩，因为 `client_ctx` 就是它的地址。门禁 `tests/acceptance/udp_peer_expiry.c` 用 `max_clients=1` 让一个静默客户端过期，再让第二个客户端复用槽位：修正前第二个被拒，修正后计数归零再回到 1。
+The UDP half was added on 2026-11-23: idle expiry in `uvbus_transport_udp.c` calls `conn_close_cb(&client_addrs[i], ...)` before marking the slot idle, so `server_conn_closed()` from [[server-client-accounting-needs-identity-removal]] removes the upper-layer entry by identity; the slot itself is not compacted because `client_ctx` is its address. The gate `tests/acceptance/udp_peer_expiry.c` uses `max_clients=1` to expire a silent client and then lets a second client reuse the slot: before the fix the second was refused, after the fix the count drops to zero and returns to 1.
 
-## 证据（2026-10-12）
+## Evidence (2026-10-12)
 
-门禁 `tests/acceptance/client_churn.c`（→ `client_churn` + `client_churn_memcheck`）：**四条传输各 3 轮** connect/call/disconnect，`max_clients = 1`。**第一轮无论修没修都通过**——这正是要点，它只在"有客户端来过又走了"之后才变红。
+Gate `tests/acceptance/client_churn.c` (→ `client_churn` + `client_churn_memcheck`): **3 rounds each on the four transports** of connect/call/disconnect with `max_clients = 1`. **The first round passes whether or not it is fixed** — that is the point: it only turns red after "a client came and left".
 
-回归矩阵（各环节独立承重，拆掉某一条只让对应传输变红，各 6 次 FAIL）：
-- 拆服务端注册（`uvbus_set_conn_close_handler`）→ 四条全红。
-- 拆 socket 侧上报（`if (transport->conn_close_cb)` → `if (0)`，保留 close 与释放）→ TCP + IPC 红。
-- 拆 in-process 侧上报 → 只有 INPROC + SAMELOOP 红，TCP/IPC 仍绿。
+Regression matrix (each piece carries weight independently; removing one turns only the matching transport red, 6 FAILs each):
+- Remove server registration (`uvbus_set_conn_close_handler`) → all four red.
+- Remove the socket-side report (`if (transport->conn_close_cb)` → `if (0)`, keeping close and free) → TCP + IPC red.
+- Remove the in-process report → only INPROC + SAMELOOP red, TCP/IPC still green.
 
-验证：186/186 ctest（184 + `client_churn` + `client_churn_memcheck`）、ASan 182/182、UBSan 182/182、valgrind 于 `client_churn`（四条传输全过）/ `client_teardown` / `listen_failure` 全 0。ASan 与 UBSan 在修前修后**都全绿**——这类缺陷（计数语义错误）与内存安全无关，只有针对性的断言测试能抓。
+Verified: 186/186 ctest (184 + `client_churn` + `client_churn_memcheck`), ASan 182/182, UBSan 182/182, valgrind on `client_churn` (all four transports pass) / `client_teardown` / `listen_failure` all 0. ASan and UBSan are **green both before and after** the fix — this class of defect (wrong counting semantics) is unrelated to memory safety, and only targeted assertion tests can catch it.
 
-传输层的一半另有门禁：`tests/acceptance/tcp_capacity.c`（→ `tcp_capacity` + `tcp_capacity_memcheck`）。它用 `UVBUS_MAX_CLIENTS` 条**只连不说话**的原始连接把 TCP 表填满 —— 传输数得到、RPC 层完全看不见，正是"两个数字分开"的现场 —— 然后转掉一个裸 TCP 对端和一个 uvrpc 客户端，要求两者都被告知。修前两条检查全红、耗时 5.1s（两个预算都烧完），修后 2.6s。
+The transport-layer half has its own gate: `tests/acceptance/tcp_capacity.c` (→ `tcp_capacity` + `tcp_capacity_memcheck`). It fills the TCP table with `UVBUS_MAX_CLIENTS` **raw connections that connect but never speak** — visible to the transport, completely invisible to the RPC layer, exactly the "two numbers diverge" situation — then kills one raw TCP peer and one uvrpc client, requiring both to be told. Before the fix both checks were red, taking 5.1s (both budgets burned); after, 2.6s.
 
-## 遗留
+## Open items
 
-- **传输连接上限与 `max_clients` 不合并、不夹紧。** 曾考虑把 5 个 per-transport 上限收成一个共享内部常量、并在 `uvrpc_server_create` 里做 `max_clients = min(请求值, 上限)`。**只做文档、不做代码**：夹紧改的是另一道门（见上面「两个数字」），既替代不了传输层的 accept-and-close，也表达不了 UDP 与 SAMELOOP 各自不同的"到顶行为"。
-- `uvrpc_server_stop()` 只翻 flag 一项已于 2026-10-17 解决：stop 关的是会话准入，不是监听器，见 [[server-stop-is-admission-not-unbind]]。注意原先那句「不主动断开任何连接」把方向写反了 —— 契约要求已有连接**照常完成**，缺的是「不接受新连接」。
+- **The transport connection limit and `max_clients` are neither merged nor clamped.** Merging the 5 per-transport limits into one shared internal constant and clamping in `uvrpc_server_create` as `max_clients = min(requested, limit)` was considered. **Documentation only, no code**: clamping changes the other gate (see "Two numbers" above), neither replaces the transport's accept-and-close nor expresses the different "at the limit" behaviours of UDP and SAMELOOP.
+- The one-item leftover of `uvrpc_server_stop()` flipping only a flag was resolved on 2026-10-17: stop closes session admission, not the listener, see [[server-stop-is-admission-not-unbind]]. Note that the earlier sentence "does not actively disconnect any connections" had the direction backwards — the contract requires existing connections to **complete normally**; what is missing is "does not accept new connections".
 
 
 ## Timeline
@@ -151,4 +151,10 @@ UDP 的一半于 2026-11-23 补上：`uvbus_transport_udp.c` 的空闲过期在�
   kind: evidence
   summary: "UDP now reports idle peer expiry through conn_close_cb before reusing the stable client_ctx slot; no array compaction"
   source: "2026-11-23 src/uvbus_transport_udp.c, tests/acceptance/udp_peer_expiry.c"
+  affects: [server-client-accounting-needs-identity-removal]
+
+- time: 2026-12-16T13:25:59
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [server-client-accounting-needs-identity-removal]

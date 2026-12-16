@@ -5,31 +5,31 @@ category: decision
 status: active
 tags: [performance, data-structure, client]
 created: "2026-09-28T17:08:39"
-updated: "2026-12-16T00:04:20"
+updated: "2026-12-16T13:22:30"
 ---
 
 <!-- compiled_truth -->
-客户端在途请求的回调路由用**数组直接寻址**，不用哈希表：`idx = msgid & (max_pending_callbacks - 1)`。决定于 `bee4207`（2026-02-14），是热路径上最直白的一次"用地址算术换查表"。
+The client routes callbacks for in-flight requests by **direct array addressing**, not a hash table: `idx = msgid & (max_pending_callbacks - 1)`. Decided in `bee4207` (2026-02-14), it is the most straightforward "trade address arithmetic for table lookup" on the hot path.
 
-## 当前结构与容量
+## Current structure and capacity
 
-`pending_callback_t` 现在只有 `msgid / callback / ctx / deadline_ms`（旧的 generation / method / poll_timer / is_polling / last_activity / client 全部删除，见 timeline 2026-09-29 reversal；每在途条目 208B → 24B）。client 里 `pending_callback_t**` 每槽一个指针。
+`pending_callback_t` now holds only `msgid / callback / ctx / deadline_ms` (the old generation / method / poll_timer / is_polling / last_activity / client were all deleted; see the 2026-09-29 reversal in the timeline; 208B → 24B per in-flight entry). In the client, `pending_callback_t**` holds one pointer per slot.
 
-2 的幂**不是优化偏好，是正确性前提**：`& (n-1)` 取模只在 n 为 2 的幂时成立。`uvrpc_config_set_max_pending_callbacks()` 校验 `max_pending >= 64 && (n & (n-1)) == 0 && n <= UVRPC_MAX_PENDING_CALLBACKS`，不满足就静默回落到默认值。当前常量（`include/uvrpc.h`）：`UVRPC_DEFAULT_PENDING_CALLBACKS = 1<<10`（1,024 槽 ≈ 8 KiB）、`UVRPC_MAX_PENDING_CALLBACKS = 1<<22`、`UVRPC_MAX_CONCURRENT_REQUESTS = 100`。
+A power of two is **not an optimization preference but a correctness prerequisite**: modulo via `& (n-1)` only holds when n is a power of two. `uvrpc_config_set_max_pending_callbacks()` validates `max_pending >= 64 && (n & (n-1)) == 0 && n <= UVRPC_MAX_PENDING_CALLBACKS` and silently falls back to the default otherwise. Current constants (`include/uvrpc.h`): `UVRPC_DEFAULT_PENDING_CALLBACKS = 1<<10` (1,024 slots ≈ 8 KiB), `UVRPC_MAX_PENDING_CALLBACKS = 1<<22`, `UVRPC_MAX_CONCURRENT_REQUESTS = 100`.
 
-2026-11-24 默认从 `1<<16`（512 KiB）降到 `1<<10`：同机交错 A/B 中位延迟 25.57 vs 26.21 us（噪声内无差异），峰值 RSS 3,184 → 2,676 KiB。ring 是路由表不是配额：把 `max_concurrent` 提到约一千以上时要同步提高 ring，否则撞槽返回 `UVRPC_ERROR_CALLBACK_LIMIT`。实测与门禁见 [[pending-ring-size-balance]]。
+On 2026-11-24 the default dropped from `1<<16` (512 KiB) to `1<<10`: interleaved same-machine A/B median latency 25.57 vs 26.21 us (no difference within noise), peak RSS 3,184 → 2,676 KiB. The ring is a routing table, not a quota: when raising `max_concurrent` to around a thousand or more, raise the ring too, or a collision returns `UVRPC_ERROR_CALLBACK_LIMIT`. For measurements and the gate see [[pending-ring-size-balance]].
 
-## 为什么不是 uthash
+## Why not uthash
 
-数组路径只有一次地址算术 + 一次指针解引用；uthash 需要哈希函数、桶游走和每次 `HASH_FIND` 的比较。这里不需要"任意 key 查找"：msgid 本地连续递增，模运算天然铺满数组，key→slot 是纯函数。回程同理：响应帧带 msgid，同一公式定位同一槽。
+The array path is one address computation plus one pointer dereference; uthash needs a hash function, bucket walking and a comparison on every `HASH_FIND`. Arbitrary key lookup is not needed here: msgid increments locally and contiguously, the modulo naturally fills the array, and key→slot is a pure function. The return path is the same: the response frame carries the msgid, and the same formula locates the same slot.
 
-## 冲突即"满"，不是"扩容"
+## A collision means "full", not "grow"
 
-槽被占时**不阻塞、不重试、不改用别的槽**，直接 `return UVRPC_ERROR_CALLBACK_LIMIT`（fail-fast 符合 [[zero-threads-locks-globals]]）。取模让"满"成为假象：两个 msgid 只要差值是容量的整数倍就撞同一槽，ring 只是上界不是配额。精确限流靠 `max_concurrent`，见 [[pending-buffer-as-concurrency-control]]。
+When a slot is occupied it does **not block, retry, or pick another slot**; it simply `return UVRPC_ERROR_CALLBACK_LIMIT` (fail-fast, consistent with [[zero-threads-locks-globals]]). The modulo makes "full" an illusion: two msgids collide whenever their difference is a multiple of capacity, so the ring is only an upper bound, not a quota. Precise limiting comes from `max_concurrent`, see [[pending-buffer-as-concurrency-control]].
 
-## uthash 并未离开项目
+## uthash has not left the project
 
-"取代 uthash"仅限客户端在途回调这一条路径。uthash 仍用于 `src/uvrpc_server.c`（method name → handler）和 `src/uvrpc_idmap.c`（网关 msgid ↔ 本地 msgid）。这两处键不在本地控制下、容量不可预知，正是哈希表该待的地方。文档若写"UVRPC 不用 uthash"或"uthash 是必需依赖"都片面。
+"Replacing uthash" applies only to the client's in-flight callback path. uthash is still used in `src/uvrpc_server.c` (method name → handler) and `src/uvrpc_idmap.c` (gateway msgid ↔ local msgid). There the keys are not under local control and the capacity is unpredictable, which is exactly where a hash table belongs. Documentation saying "UVRPC does not use uthash" or "uthash is a required dependency" is one-sided either way.
 
 
 ## Timeline
@@ -74,4 +74,10 @@ updated: "2026-12-16T00:04:20"
   kind: evidence
   summary: "2026-12-15: msgid 32 位回绕（UINT32_MAX → 1，跳过 0）与 set_start 此前无测试，已补；删回绕跳过代码后测试变红。build-verify 219/219、ASan MsgIDTest 10/10"
   source: "2026-12-15 Quadra 任务 / test_msgid"
+  affects: [ring-buffer-over-uthash]
+
+- time: 2026-12-16T13:22:30
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [ring-buffer-over-uthash]

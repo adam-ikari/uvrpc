@@ -5,38 +5,38 @@ category: decision
 status: active
 tags: [serialization, event-loop, lineage]
 created: "2026-09-28T17:08:01"
-updated: "2026-12-16T00:26:34"
+updated: "2026-12-16T13:30:10"
 ---
 
 <!-- compiled_truth -->
-## 谱系（每步都有 commit 证据，非回忆）
+## Lineage (every step backed by a commit, not memory)
 
 ```
-nanomsg ──► uvzmq / ZeroMQ + msgpack ──► NNG + libuv 混合 ──► libuv + FlatCC（重写定型）
+nanomsg ──► uvzmq / ZeroMQ + msgpack ──► NNG + libuv hybrid ──► libuv + FlatCC (rewrite, final)
 ```
 
-| 阶段 | 证据 commit | 内容 |
+| Stage | Evidence commit | Content |
 |---|---|---|
-| nanomsg 起步 | `83f3b31` | "Initial commit with uvzmq and uthash submodules" |
-| 转 ZeroMQ | `79ee299`、`9060a2f` | 加 libuv + ZeroMQ 子模块；"Migrate from nanomsg to uvzmq/zeromq with msgpack serialization" |
-| ZMQ 抽象层 | `2ef07ab`、`0d2ff6b` | socket type / mode abstraction |
-| 转 NNG | `58d313c`、`adff473`、`7dec181`、`3c4eb92` | "Integrate NNG with libuv event loop" → 同步/异步混合 → 试 NNG task 线程 |
-| 换序列化 | `242e856`、`882437f` | "Replace msgpack with FlatCC serialization"；DSL 定义 service |
-| 定型重写 | `c207fe2`、`6c258de` | "Rewrite UVRPC with libuv + FlatCC"，全部 I/O 走 libuv loop |
+| Started on nanomsg | `83f3b31` | "Initial commit with uvzmq and uthash submodules" |
+| Moved to ZeroMQ | `79ee299`, `9060a2f` | Added libuv + ZeroMQ submodules; "Migrate from nanomsg to uvzmq/zeromq with msgpack serialization" |
+| ZMQ abstraction layer | `2ef07ab`, `0d2ff6b` | socket type / mode abstraction |
+| Moved to NNG | `58d313c`, `adff473`, `7dec181`, `3c4eb92` | "Integrate NNG with libuv event loop" → sync/async hybrid → tried NNG task threads |
+| Changed serialization | `242e856`, `882437f` | "Replace msgpack with FlatCC serialization"; DSL-defined services |
+| Final rewrite | `c207fe2`, `6c258de` | "Rewrite UVRPC with libuv + FlatCC", all I/O on the libuv loop |
 
-## 为什么这条谱系值得记（不可从代码重建）
+## Why this lineage is worth recording (cannot be rebuilt from code)
 
-选型不是"一开始就选对"，而是**三轮收敛**：nanomsg/ZeroMQ/NNG 各被真实实现并试用过。
-今天看到的"一切皆 libuv 事件循环、零线程"这条约束，正是**否掉 NNG task-thread 路线（`3c4eb92`）之后**才定下来的。
-重新评估依赖或想引入第二个 I/O 后端时，必须先读这段历史，否则会把已经付过学费的弯路再走一遍。
+The stack was not "right from the start" but **converged in three rounds**: nanomsg, ZeroMQ and NNG were each really implemented and tried.
+Today's constraint of "everything is a libuv event loop, zero threads" was settled **only after rejecting the NNG task-thread route (`3c4eb92`)**.
+Before re-evaluating dependencies or introducing a second I/O backend, read this history first; otherwise you will walk a detour whose tuition has already been paid.
 
-## 顺带立住的两条构建契约（同样有历史）
+## Two build contracts established along the way (also historical)
 
-- **`-fPIC` 不是今天的要求，是 `84a62c0`（"build libuv with -fPIC for shared library support"）就立过的契约**。
-  2026-09-28 修分发时又踩了一次同样的坑（`R_X86_64_PC32 ... recompile with -fPIC`），
-  说明这条约束在 `setup_deps.sh` 里必须写成显式 `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`，不能靠默认值。
-- **FlatBuffers 字段名踩过坑**：`f77d728`（"use correct FlatBuffers field name 'data' instead of 'params'"）——
-  与 [[minimal-rpcframe-schema]] 的 `RpcFrame{...,data}` 命名一致，改 schema 字段名要同步所有生成码调用点。
+- **`-fPIC` is not a today's requirement; it was a contract made in `84a62c0` ("build libuv with -fPIC for shared library support")**.
+  Fixing distribution on 2026-09-28 fell into the same pit again (`R_X86_64_PC32 ... recompile with -fPIC`),
+  showing that this constraint must be written explicitly as `-DCMAKE_POSITION_INDEPENDENT_CODE=ON` in `setup_deps.sh`, not left to the default.
+- **FlatBuffers field names have bitten us before**: `f77d728` ("use correct FlatBuffers field name 'data' instead of 'params'") —
+  consistent with the `RpcFrame{...,data}` naming in [[minimal-rpcframe-schema]]; changing a schema field name requires updating every generated-code call site.
 
 
 ## Timeline
@@ -99,4 +99,10 @@ nanomsg ──► uvzmq / ZeroMQ + msgpack ──► NNG + libuv 混合 ──�
   kind: evidence
   summary: "span_invariance 现同时比对响应字节（此前只比服务端收到的请求）：以首个传输为参考，其余传输的 5 个响应状态与字节必须一致。负控：伪造参考值一个字节 → 其余 4 个传输全红。build-verify 219/219。提交 7145f62"
   source: "2026-12-16 Quadra 任务 / span_invariance"
+  affects: [uvrpc-tech-stack-lineage]
+
+- time: 2026-12-16T13:30:10
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [uvrpc-tech-stack-lineage]

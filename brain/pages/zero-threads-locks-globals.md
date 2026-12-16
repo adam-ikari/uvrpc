@@ -5,71 +5,66 @@ category: concept
 status: active
 tags: [constraint, concurrency, architecture]
 created: "2026-09-28T17:08:01"
-updated: "2026-10-29T20:18:43"
+updated: "2026-12-16T13:30:58"
 ---
 
 <!-- compiled_truth -->
-## 法则表述（准确版）
+## The rule (accurate version)
 
-第一约束是「零线程 / 零锁 / **零可变**全局」——注意是"可变"全局，不是"任何"全局。
-`docs/guide/design-philosophy.md` 第 125-153 行的表述偏松（写成"零全局变量"，并把 INPROC 全局端点表列为合法例外），
-与代码现状不符，见下。
+The first constraint is "zero threads / zero locks / **zero mutable** globals" — note *mutable* globals, not *any* globals.
+The wording at lines 125-153 of `docs/guide/design-philosophy.md` is looser (it says "zero global variables" and lists the INPROC global endpoint table as a legitimate exception),
+which does not match the code; see below.
 
-## 实测结论（2026-09-29，库范围 = src/ + include/，19 个 .c 全量）
+## Measured conclusions (2026-09-29; library scope = src/ + include/, all 19 .c files)
 
-- **零线程**：`pthread_create` / `uv_thread_*` / `std::thread` / `uv_queue_work` / TLS / `signal|sigaction` **全部零命中**。
-  连 libuv 自带工作线程池都未触发（不用 queue_work / fs_*）。
-- **零锁**：`pthread_mutex|spin|rwlock|cond`、`uv_mutex|uv_sem|uv_key`、`atomic_*|_Atomic`、`sem_*`、`volatile` **全部零命中**。
-- **零可变全局 = 成立，且可证**：用符号表判定，不靠 grep 猜。
-  `nm libuvrpc.a` 全库仅 5 个本地数据符号，全为 `*_vtable`；
-  `objdump -t` 显示它们落在 **`.data.rel.ro.local`** —— 即 `static const`、重定位后只读
-  （PIE 构建里 const 带函数指针也会归入 `.data.rel.ro`，`nm` 因此标成 `d`，**这不代表可变**）。
-  故真·可变 file-scope 全局 **= 0**。
+- **Zero threads**: `pthread_create` / `uv_thread_*` / `std::thread` / `uv_queue_work` / TLS / `signal|sigaction` **all zero hits**.
+  Even libuv's own worker thread pool is never triggered (no queue_work / fs_*).
+- **Zero locks**: `pthread_mutex|spin|rwlock|cond`, `uv_mutex|uv_sem|uv_key`, `atomic_*|_Atomic`, `sem_*`, `volatile` **all zero hits**.
+- **Zero mutable globals = holds, and provably so**: decided via the symbol table, not by grepping and guessing.
+  `nm libuvrpc.a` shows only 5 local data symbols across the library, all `*_vtable`;
+  `objdump -t` puts them in **`.data.rel.ro.local`** — i.e. `static const`, read-only after relocation
+  (under a PIE build, const data holding function pointers also lands in `.data.rel.ro`, which is why `nm` labels them `d`; **that does not mean mutable**).
+  So truly mutable file-scope globals **= 0**.
 
-## 无例外：曾经的那个例外已连根删除（2026-10-01，`687418f`）
+## No exceptions: the old exception was removed root and branch (2026-10-01, `687418f`)
 
-`src/uvrpc_allocator.c` 的 `g_custom_allocator`（可插拔分配器的函数指针表）一度是全库
-唯一的可变 file-scope 变量，靠 `#if UVRPC_DEFAULT_ALLOCATOR == UVRPC_ALLOCATOR_CUSTOM`
-隔离，当时记为"文档化的分层例外"。**该例外已不存在**：整条 CUSTOM 路径连同
-`UVRPC_ALLOCATOR_CUSTOM`、`uvrpc_custom_allocator_t` 一起删除，而不是用条件编译藏起来。
-理由不是"它有害"，而是"零可变全局"要严格遵守时，一个只服务单一未使用能力的例外不成立 ——
-运行期可插拔分配器必然要一张全局函数指针表（否则得把 context 穿过每一次分配调用），
-两者只能选一个，选了删能力。分配器因此只有编译期 `system` / `mimalloc` 两个取值，
-运行期零分配器状态。
+`g_custom_allocator` in `src/uvrpc_allocator.c` (the function-pointer table for a pluggable allocator) was once the library's
+only mutable file-scope variable, isolated by `#if UVRPC_DEFAULT_ALLOCATOR == UVRPC_ALLOCATOR_CUSTOM` and recorded at the time as "a documented layered exception". **That exception no longer exists**: the whole CUSTOM path was deleted together with
+`UVRPC_ALLOCATOR_CUSTOM` and `uvrpc_custom_allocator_t`, rather than hidden behind conditional compilation.
+The reason was not "it is harmful" but that under a strict reading of "zero mutable globals", an exception serving one unused capability does not hold: a runtime-pluggable allocator inevitably needs a global function-pointer table (otherwise the context would have to be threaded through every allocation call),
+so one of the two had to go, and the capability was the one deleted. The allocator therefore has only the compile-time values `system` / `mimalloc`, with zero runtime allocator state.
 
-同一提交还删了 `done.0`（`ignore_sigpipe_once()` 里的一次性守卫）：`signal()` 幂等，
-单线程下守卫没有正确性价值。
+The same commit removed `done.0` (a one-shot guard in `ignore_sigpipe_once()`): `signal()` is idempotent,
+and in a single thread the guard has no correctness value.
 
-守护从"读源码"改成"读编译产物"：`tests/acceptance/no_globals.c` 用 `objdump -t` 判定
-符号是否落在 `.data`/`.bss`（`.rodata` 与 `.data.rel.ro*` 算只读，5 个传输 vtable 就在
-后者），所以宏、`#ifdef`、或一个从未变成存储体的声明都骗不过它。**判据（该测试自己踩出来的）：
-任何检查约束的测试，都必须先证明它在约束被破坏时会失败** —— 它最初对违规代码报 PASS，
-因为 `$<TARGET_OBJECTS:uvrpc>` 展开成分号连接的单个参数被当成一个路径，而 objdump 对不存在的
-文件静默返回空，"无符号"也被判通过。负控制：把 `static int done` 加回 `uvbus.c`，测试正确失败。
+The guard changed from "read the source" to "read the build artifacts": `tests/acceptance/no_globals.c` uses `objdump -t` to decide
+whether symbols land in `.data`/`.bss` (`.rodata` and `.data.rel.ro*` count as read-only, and the 5 transport vtables are in the latter),
+so macros, `#ifdef`s, or a declaration that never became storage cannot fool it. **Criterion (one this test tripped over itself):
+any test checking a constraint must first prove it fails when the constraint is violated** — it initially reported PASS on violating code,
+because `$<TARGET_OBJECTS:uvrpc>` expanded into a single semicolon-joined argument treated as one path, and objdump silently returns nothing for a non-existent
+file, so "no symbols" was judged a pass. Negative control: adding `static int done` back to `uvbus.c` makes the test fail correctly.
 
-同一条判据也适用于本页曾引用的那个门禁：`tests/allocator_ownership_test.c` 注册在
-`if(UVRPC_ALLOCATOR_DEFAULT STREQUAL "custom")` 下，CUSTOM 删除后该条件永不可达（顶层
-`CMakeLists.txt:49` 对 `custom` 直接 FATAL_ERROR），文件里的 `pool_alloc/pool_free` 从未
-被任何入口注册、`uvrpc_allocator_init()` 按收窄后的契约也无法装上分配器 —— 一个不可能
-失败的检查。2026-10-29 随其不可达注册一起删除。
+The same criterion applies to the gate this page once cited: `tests/allocator_ownership_test.c` registered under
+`if(UVRPC_ALLOCATOR_DEFAULT STREQUAL "custom")`, a condition unreachable after CUSTOM's removal (the top-level
+`CMakeLists.txt:49` raises FATAL_ERROR for `custom`); its `pool_alloc/pool_free` were never registered by any entry point, and under the narrowed contract `uvrpc_allocator_init()` could not install an allocator anyway — a check that cannot fail. It was deleted on 2026-10-29 along with its unreachable registration.
 
-## 其余原则的同批实测
+## Measurements of the other principles in the same batch
 
-- **循环注入(#5) 成立**：`uvasync_context_create(loop)` 是注入路径(`owns_loop=0`)；
-  `uvasync_context_create_new()` 自建 loop(`owns_loop=1`) 是显式 opt-in，且 `uv_loop_init` 不起线程。
-- **零拷贝(#3) 成立**：inproc/sameloop 发送路径唯一 `memcpy` 是 `uvbus_transport_inproc.c:140` 拷贝**客户端指针数组**
-  （为广播时安全迭代），负载仍是指针传递。
-- **统一传输抽象(#7) 成立**：5 个驱动共用一份 `uvbus_transport_vtable_t`，const 分发。
-- **极简/零冗余(#1) 曾被违反、已修**：存在一整层 pre-uvbus 死代码（`src/uv_transport.c`、
-  `src/uv_transport_tcp.c`、`include/uv_transport.h`、`src/uv_frame.c`、`include/uv_frame.h`、
-  `src/uvrpc_khash.h`）——除彼此外零引用、不被任何 CMakeLists 收录、`uv_transport.h` 还声明了无实现的
-  udp/ipc/inproc 构造器。2026-09-29 删除，删后 `src/*.c` 与 `UVRPC_SOURCES` 由 22≠19 变成 19:19 完全对账。
+- **Loop injection (#5) holds**: `uvasync_context_create(loop)` is the injected path (`owns_loop=0`);
+  `uvasync_context_create_new()`, which creates its own loop (`owns_loop=1`), is explicit opt-in, and `uv_loop_init` starts no threads.
+- **Zero copy (#3) holds**: the only `memcpy` on the inproc/sameloop send path is `uvbus_transport_inproc.c:140` copying the **client pointer array**
+  (for safe iteration during broadcast); the payload is still passed by pointer.
+- **Unified transport abstraction (#7) holds**: 5 drivers share one `uvbus_transport_vtable_t`, despatched const.
+- **Minimalism / zero redundancy (#1) was once violated and is fixed**: a whole layer of pre-uvbus dead code existed (`src/uv_transport.c`,
+  `src/uv_transport_tcp.c`, `include/uv_transport.h`, `src/uv_frame.c`, `include/uv_frame.h`,
+  `src/uvrpc_khash.h`) — referenced by nothing but each other, included in no CMakeLists, and `uv_transport.h` even declared unimplemented
+  udp/ipc/inproc constructors. Deleted on 2026-09-29; afterwards `src/*.c` and `UVRPC_SOURCES` reconcile exactly, 19:19 instead of 22≠19.
 
-## INPROC 全局端点表：文档陈旧（待切片 2 修）
+## INPROC global endpoint table: stale documentation (to be fixed in slice 2)
 
-`design-philosophy.md:144-153` 称"INPROC 是唯一使用全局变量的传输，靠全局端点表 `g_endpoint_list`"。
-**代码里 `g_endpoint_list` 已不存在**——端点查找已改为 `inproc_find_endpoint(uvbus_loop_registry_t* reg, …)`，
-状态挂在 per-loop registry 上（见 [[loop-data-registry-over-global-hash]]）。即实现比哲学文档更合规。
+`design-philosophy.md:144-153` claims "INPROC is the only transport that uses a global variable, through the global endpoint table `g_endpoint_list`".
+**`g_endpoint_list` no longer exists in the code** — endpoint lookup now goes through `inproc_find_endpoint(uvbus_loop_registry_t* reg, …)`,
+with the state on the per-loop registry (see [[loop-data-registry-over-global-hash]]). The implementation is thus more compliant than the philosophy doc.
 
 
 ## Timeline
@@ -126,4 +121,10 @@ updated: "2026-10-29T20:18:43"
   kind: decision
   summary: "compiled_truth 还停留在「零可变全局有一个已文档化的例外（g_custom_allocator）」，而它自己的 timeline 记录该例外于 2026-10-01 连根删除 —— 真相与时间线矛盾了两个多月，读页面的人会以为还能实现 uvrpc_custom_allocator_t。改写为「无例外」：删除理由（运行期可插拔必然要一张全局表）、no_globals.c 的编译产物判据与「检查约束的测试必须先证明破坏时会失败」，并记下 allocator_ownership_test.c 作为同一条判据下的残骸已于 2026-10-29 删除。"
   source: "2026-10-29 校对：CMakeLists.txt:49 拒绝 custom、687418f、tests/CMakeLists.txt 不可达分支"
+  affects: [zero-threads-locks-globals]
+
+- time: 2026-12-16T13:30:58
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [zero-threads-locks-globals]

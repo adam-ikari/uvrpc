@@ -5,45 +5,45 @@ category: concept
 status: active
 tags: [libuv, promise, memory-safety, valgrind, testing]
 created: "2026-10-11T04:13:02"
-updated: "2026-10-11T04:13:31"
+updated: "2026-12-16T13:22:30"
 ---
 
 <!-- compiled_truth -->
-## 约束
+## Constraint
 
-`uv_close(handle, cb)` **不关闭任何东西** —— 它把关闭排进队列，libuv 直到下次 `uv_run()` 才读这个句柄。因此任何含 `uv_async_t`/`uv_timer_t` 的结构体，其内存必须活过"调用方返回之后的至少一次 loop 转动"。
+`uv_close(handle, cb)` **closes nothing** — it queues the close, and libuv does not read the handle until the next `uv_run()`. So any struct containing a `uv_async_t`/`uv_timer_t` must keep its memory alive for "at least one loop turn after the caller returns".
 
-三个历史缺陷是同一个错误的三种后果（commit `0ff646c`）：
+Three historical defects were three consequences of the same mistake (commit `0ff646c`):
 
-1. `uvrpc_promise_destroy()` 在排队关闭后**立刻**释放结构体 → valgrind 报 `Invalid read of size 8 at uv_run`，块在 `uvrpc_promise_destroy` 里 free、在 `uvrpc_promise_create` 里 alloc。56 次读。**从不崩溃**，因为释放的块通常还映射着也没被复用 —— 这是最坏的"没崩"。
-2. `uvrpc_promise_all_sync()` / `race_sync()` 把 combined promise 放在**栈上**再 cleanup → 函数返回后帧已死，下一次 `uv_run()` **SIGSEGV**。这条是真崩的。
-3. `uvrpc_promise_race()` 等全部参与者回报才释放 context → 输家永不结束就泄漏（实测 24 bytes definitely lost）。race 在第一个回调就已经决定了，没有理由等。
+1. `uvrpc_promise_destroy()` freed the struct **immediately** after queueing the close → valgrind reported `Invalid read of size 8 at uv_run`, the block freed in `uvrpc_promise_destroy` and allocated in `uvrpc_promise_create`. 56 reads. **Never crashed**, because the freed block was usually still mapped and not yet reused — the worst kind of "no crash".
+2. `uvrpc_promise_all_sync()` / `race_sync()` put the combined promise **on the stack** and then cleaned it up → the frame was dead once the function returned, and the next `uv_run()` **SIGSEGV**ed. This one really crashes.
+3. `uvrpc_promise_race()` released the context only after all participants reported → a loser that never finishes leaks (measured 24 bytes definitely lost). race is decided at the first callback; there is no reason to wait.
 
-## 为什么 ASan 在这里是瞎的
+## Why ASan is blind here
 
-`deps/libuv/build/libuv.a` 是**预编译且未插桩**的归档。ASan 的影子检查内联在插桩代码里 —— 库代码分配/释放时会给影子内存下毒，但**读取它的 libuv 不做检查**。所以缺陷 1 这种"libuv 读已释放内存"，ASan 全程无感（实测：完整 ASan 套件含 detect_leaks 全绿，valgrind 一跑就 56 处 Invalid read）。
+`deps/libuv/build/libuv.a` is a **prebuilt, non-instrumented** archive. ASan's shadow checks are inlined into instrumented code: library code poisons shadow memory on alloc/free, but **libuv, which reads it, performs no checks**. So a defect like #1 ("libuv reads freed memory") is invisible to ASan throughout (measured: the full ASan suite including detect_leaks is green, while valgrind reports 56 invalid reads on first run).
 
-**结论：本项目里 promise/句柄生命周期类缺陷只能用 valgrind 判定，ASan 不构成证据。**
+**Conclusion: in this project, promise/handle lifetime defects can only be adjudicated with valgrind; ASan is not evidence.**
 
-## 门禁怎么搭
+## How the gate is built
 
-- valgrind 跑**纯 C 验收测试**（`tests/acceptance/promise_lifetime.c`），不要跑 gtest：本环境 valgrind 会对 gtest 自己的 `~basic_stringstream` 报 **73 处 mismatched free()**，把真正的几条淹掉。
-- ctest 条目 `promise_lifetime_memcheck`（`--error-exitcode=9 --errors-for-leak-kinds=definite`），约 0.5s，值得常驻。
-- 配套一个普通跑的 `promise_lifetime`：只有缺陷 2 是普通跑可见的。
+- Run valgrind on **a pure C acceptance test** (`tests/acceptance/promise_lifetime.c`), not on gtest: in this environment valgrind reports **73 mismatched free()** from gtest's own `~basic_stringstream`, drowning the real ones.
+- The ctest entry `promise_lifetime_memcheck` (`--error-exitcode=9 --errors-for-leak-kinds=definite`), ~0.5s, is worth keeping permanently.
+- It is paired with a plain-run `promise_lifetime`: only defect #2 is visible to a plain run.
 
-三个缺陷逐个回注验证门禁（回注 → 跑 ctest → 确认失败）：
+Each defect was reinjected to verify the gate (reinject → run ctest → confirm failure):
 
-| 缺陷 | 普通跑 | memcheck |
+| Defect | Plain run | memcheck |
 |---|---|---|
-| destroy 在关闭前释放 | missed | **caught** |
-| sync 组合器栈上 combined | **caught** | **caught** |
-| race context 泄漏 | missed | **caught** |
+| destroy frees before close | missed | **caught** |
+| sync combinator's combined promise on the stack | **caught** | **caught** |
+| race context leak | missed | **caught** |
 
-## 细节陷阱
+## Detail traps
 
-- 把输家的 callback 置 **NULL 是错的**：`promise_async_callback()` 只在 callback 非空时才 `uv_unref()`，而参与者一 settle 就被 `uv_ref` 过。置 NULL 会让输家挂着一个永远没人 drop 的 ref，于是 loop 有已引用句柄却无 pending 事件 → 下一次 `uv_run(UV_RUN_ONCE)` **永久阻塞**（失败会变成挂死，而不是报错）。解法是换成 no-op 函数。
-- `uv_close` 不可重复排队（libuv `assert(!uv__is_closing(handle))`），所以 `cleanup()` 之后不能再 `destroy()` 同一个对象。
-- 树内**没有** `uvrpc_promise_race` / `uvrpc_promise_all` 的生产调用方，只有 examples 和 tests。
+- Setting a loser's callback to **NULL is wrong**: `promise_async_callback()` calls `uv_unref()` only when the callback is non-null, while a participant gets `uv_ref`ed as soon as it settles. A NULL callback leaves the loser holding a ref nobody will ever drop, so the loop has a referenced handle but no pending events → the next `uv_run(UV_RUN_ONCE)` **blocks forever** (a failure turns into a hang rather than an error). The fix is to use a no-op function.
+- `uv_close` cannot be queued twice (libuv `assert(!uv__is_closing(handle))`), so the same object cannot be `destroy()`ed after `cleanup()`.
+- There are **no** production callers of `uvrpc_promise_race` / `uvrpc_promise_all` in the tree, only examples and tests.
 
 
 ## Timeline
@@ -58,4 +58,10 @@ updated: "2026-10-11T04:13:31"
   kind: decision
   summary: "libuv 的 uv_close() 只是排队关闭，句柄内存必须活到 loop 跑完关闭回调为止；本项目里 ASan 对这一类缺陷结构性失明，必须用 valgrind 门禁。"
   source: 0ff646c
+  affects: [promise-handle-lifetime]
+
+- time: 2026-12-16T13:22:30
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [promise-handle-lifetime]

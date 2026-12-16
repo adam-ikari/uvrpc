@@ -5,21 +5,21 @@ category: decision
 status: active
 tags: [memory, performance, ci]
 created: "2026-11-24T15:16:07"
-updated: "2026-11-24T15:16:07"
+updated: "2026-12-16T13:17:57"
 ---
 
 <!-- compiled_truth -->
-## 平衡判据
+## Balance criterion
 
-默认 `UVRPC_MAX_CONCURRENT_REQUESTS = 100`，而 ring 默认曾是 `1<<16`（512 KiB），即每客户端 655 倍于并发上限的空转内存。失败判据：改小 ring 后同机交错 A/B 的中位延迟不得变差（主机噪声约 13%，超过才算回归），且峰值 RSS 必须下降。
+The default `UVRPC_MAX_CONCURRENT_REQUESTS = 100`, while the ring default used to be `1<<16` (512 KiB) — 655 times the concurrency limit in idle memory per client. Failure criterion: after shrinking the ring, the median latency of an interleaved same-machine A/B must not get worse (host noise is about 13%; only a larger difference counts as a regression), and peak RSS must go down.
 
-## 实测（证据等级：本机交错 A/B，非 CI）
+## Measured (evidence level: same-machine interleaved A/B, not CI)
 
-`1<<16` → `1<<10`（512 KiB → 8 KiB）：中位延迟 25.57 vs 26.21 us（2.5% 差值在噪声内，判为无差异），峰值 RSS 3,184 → 2,676 KiB（少约 508 KiB，16%）。gRPC 侧同机峰值 RSS 11,788 KiB，UVRPC 2,672 KiB，约 4.4x 更低。延迟侧此前 sweep 索引修复已占大头，见 [[deadline-sweep-index]]。语义变化：把 `max_concurrent` 提到约一千以上时必须显式提高 ring，否则撞槽返回 CALLBACK_LIMIT；文档已写清。
+`1<<16` → `1<<10` (512 KiB → 8 KiB): median latency 25.57 vs 26.21 us (the 2.5% difference is within noise, judged no difference), peak RSS 3,184 → 2,676 KiB (about 508 KiB less, 16%). On the gRPC side the same-machine peak RSS is 11,788 KiB vs UVRPC's 2,672 KiB, roughly 4.4x lower. On the latency side, the earlier sweep-index fix had already taken the bulk of the gain; see [[deadline-sweep-index]]. Semantic change: raising `max_concurrent` to around a thousand or more now requires raising the ring explicitly, otherwise a slot collision returns CALLBACK_LIMIT; the docs say so.
 
-## CI 门禁
+## CI gate
 
-`benchmark.yml` 装 gRPC C++ 工具链，用同一组 Release / system allocator / debug-OFF 标志构建两侧，跑 `compare_grpc.sh 100000 5` 并把表格写进 step summary。`check_grpc_comparison.py` 在缺侧、spread > 2.0x、UVRPC 中位延迟高于 gRPC、或 UVRPC 峰值 RSS 高于 gRPC 时失败。负控：spread 3.6x 的受争用 run 被拒；把 UVRPC 延迟改成 999 us 或 RSS 改成 99999 KiB 分别被对应门禁拒。门禁是单机相对判据，不发布绝对数字；spread 超 2.0x 表示主机争用，需重跑而非判回归。详见 [[grpc-comparison-benchmark]]。
+`benchmark.yml` installs the gRPC C++ toolchain, builds both sides with the same Release / system allocator / debug-OFF flags, runs `compare_grpc.sh 100000 5` and writes the table into the step summary. `check_grpc_comparison.py` fails on a missing side, spread > 2.0x, UVRPC median latency higher than gRPC's, or UVRPC peak RSS higher than gRPC's. Negative controls: a contended run with 3.6x spread was rejected; setting UVRPC latency to 999 us or RSS to 99999 KiB was rejected by the respective gate. The gate is a relative, single-machine criterion and publishes no absolute numbers; a spread above 2.0x indicates host contention and calls for a rerun, not a regression verdict. Details in [[grpc-comparison-benchmark]].
 
 
 ## Timeline
@@ -34,4 +34,10 @@ updated: "2026-11-24T15:16:07"
   kind: decision
   summary: "记录 ring 内存/延迟平衡与 CI 门禁口径"
   source: "2026-11-24 benchmark.yml + check_grpc_comparison.py"
+  affects: [pending-ring-size-balance]
+
+- time: 2026-12-16T13:17:57
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [pending-ring-size-balance]

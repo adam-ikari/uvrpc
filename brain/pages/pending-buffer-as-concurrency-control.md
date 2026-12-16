@@ -5,47 +5,47 @@ category: decision
 status: active
 tags: [concurrency, backpressure, client]
 created: "2026-09-28T17:15:24"
-updated: "2026-12-16T10:28:10"
+updated: "2026-12-16T13:17:57"
 ---
 
 <!-- compiled_truth -->
-限流全部是**同步返回值**，不是等待队列。因为零线程/零锁（[[zero-threads-locks-globals]]）意味着"满时挂起等待"在这个模型里无处安放：一阻塞就卡死 event loop。所以策略统一为 **fail fast，把决定权交回调用者**。
+All rate limiting is a **synchronous return value**, not a wait queue. Because zero threads / zero locks ([[zero-threads-locks-globals]]) means "suspend and wait when full" has nowhere to live in this model: blocking would freeze the event loop. So the policy is uniformly **fail fast, handing the decision back to the caller**.
 
-## 三层拒绝，各自独立（2026-09-29 现状）
+## Three independent layers of rejection (state as of 2026-09-29)
 
-| 触发 | 返回码 | 判据 |
+| Trigger | Return code | Criterion |
 |---|---|---|
-| 在途请求超配额 | `UVRPC_ERROR_RATE_LIMITED` | `max_concurrent > 0 && current_concurrent + n > max_concurrent` —— **单次调用与批次调用都检查**（`src/uvrpc_client.c:463-468`、`:645-649`） |
-| 回调槽位冲突 | `UVRPC_ERROR_CALLBACK_LIMIT` | `pending_callbacks[idx]` 被活跃条目占用（单次 `:484-490`、批次 `:676-681`） |
-| 传输背压 | `UVRPC_ERROR_TRANSPORT_BUSY` | `uvbus_send()` 返回 `UVBUS_ERROR_BUFFER_FULL`（`:517-520`、oneway `:594-596`） |
+| In-flight requests exceed quota | `UVRPC_ERROR_RATE_LIMITED` | `max_concurrent > 0 && current_concurrent + n > max_concurrent` — **checked in both single and batch calls** (`src/uvrpc_client.c:463-468`, `:645-649`) |
+| Callback slot collision | `UVRPC_ERROR_CALLBACK_LIMIT` | `pending_callbacks[idx]` occupied by an active entry (single `:484-490`, batch `:676-681`) |
+| Transport backpressure | `UVRPC_ERROR_TRANSPORT_BUSY` | `uvbus_send()` returns `UVBUS_ERROR_BUFFER_FULL` (`:517-520`, oneway `:594-596`) |
 
-三层解耦是 `e231041 → b06a903`（2026-09 前）定下来的：槽位是**路由资源**、并发额度是**语义配额**、buffer full 是**传输能力**。第一层的"假满"（取模撞槽）见 [[ring-buffer-over-uthash]]。第三层不 flush 而是报错，理由同第一句：不阻塞。
+The three layers were decoupled in `e231041 → b06a903` (before 2026-09): a slot is a **routing resource**, the concurrency allowance is a **semantic quota**, and buffer full is a **transport capability**. The first layer's "false full" (modulo collision) is covered in [[ring-buffer-over-uthash]]. The third layer reports an error instead of flushing, for the same reason as the first sentence: do not block.
 
-配额语义（现在与文档一致）：`current_concurrent` 计的是**已登记回调、正等最终响应**的请求。oneway 不登记槽位，因此不计、也不受配额约束。批次是整批判定：超配额时一帧都不发出。发送失败会回滚槽位并回收计数，**回滚前检查所有权**（`pending_callbacks[idx]->msgid == msgid`），因为 INPROC/SAMELOOP 会在 `uvbus_send()` 内同步跑完整个往返、槽位可能已被响应处理释放。
+Quota semantics (now consistent with the docs): `current_concurrent` counts requests that **have registered a callback and are awaiting the final response**. oneway does not register a slot, so it is neither counted nor subject to the quota. A batch is decided as a whole: when over quota, not a single frame is sent. A send failure rolls back the slot and reclaims the count, **checking ownership before rollback** (`pending_callbacks[idx]->msgid == msgid`), because INPROC/SAMELOOP can complete the entire round trip synchronously inside `uvbus_send()`, and the slot may already have been released by response handling.
 
-服务端另有一条同构拒绝：连接数达上限时直接回错误响应帧（`src/uvrpc_server.c:78-97`）。`max_clients` 传 0 或负数在 `src/uvrpc_server.c:259` 被夹到默认 1024，**无限模式不存在**。
+The server has an isomorphic rejection of its own: when the connection count hits the limit it answers directly with an error response frame (`src/uvrpc_server.c:78-97`). Passing 0 or a negative `max_clients` is clamped to the default 1024 at `src/uvrpc_server.c:259`; **an unlimited mode does not exist**.
 
-## 2026-09-29 删除的"名不副实"字段
+## Fields deleted on 2026-09-29 as "misnamed"
 
-评审时核实出六处只写不读的配置/状态，用户以为开关有效、实际什么都不做。经维护者决定按"删除无用 API"处理，全部移除：
+During review, six write-only configuration/state fields were confirmed: users assumed the switch worked while it did nothing. The maintainer decided to treat them as "delete useless API", and all were removed:
 
-- `uvrpc_config_t`：`performance_mode`、`pool_size`、`timeout_ms`、`pump_interval` 及其四个 setter（`uvrpc_config_set_performance_mode/set_pool_size/set_timeout/set_pump_interval`），连同 `uvrpc_perf_mode_t` 枚举与 `UVRPC_DEFAULT_POOL_SIZE`。
-- `uvrpc_client_t`：`performance_mode`、`in_callback`、`generation`、`timeout_ms`、`batching_enabled`、`batch_size`、`max_batch_size`、`pump_interval`、`pump_timer`、`send_pending`。
-- `pending_callback_t`：`generation`、`method`、`poll_timer`、`is_polling`、`last_activity`、`client` —— 条目从 208B 降到 24B（见 [[ring-buffer-over-uthash]]）。
-- `STREAM_TIMEOUT_MS` 宏、`start_pump_timer()`、`pump_timer_callback()`。
-- `uvbus_config_t` 的 `timeout_ms` / `enable_timeout` 与 `uvbus_config_set_timeout()` / `_set_timeout_enabled()`（总线层同样无人读取；`tests/uvbus_test.c` 的 Test 13 就是专门测这两个 setter 的，一并删除）。
+- `uvrpc_config_t`: `performance_mode`, `pool_size`, `timeout_ms`, `pump_interval` and their four setters (`uvrpc_config_set_performance_mode/set_pool_size/set_timeout/set_pump_interval`), along with the `uvrpc_perf_mode_t` enum and `UVRPC_DEFAULT_POOL_SIZE`.
+- `uvrpc_client_t`: `performance_mode`, `in_callback`, `generation`, `timeout_ms`, `batching_enabled`, `batch_size`, `max_batch_size`, `pump_interval`, `pump_timer`, `send_pending`.
+- `pending_callback_t`: `generation`, `method`, `poll_timer`, `is_polling`, `last_activity`, `client` — the entry shrank from 208B to 24B (see [[ring-buffer-over-uthash]]).
+- The `STREAM_TIMEOUT_MS` macro, `start_pump_timer()`, `pump_timer_callback()`.
+- `uvbus_config_t`'s `timeout_ms` / `enable_timeout` and `uvbus_config_set_timeout()` / `_set_timeout_enabled()` (the bus layer did not read them either; Test 13 of `tests/uvbus_test.c` existed solely to test these two setters and was deleted with them).
 
-保留并真实生效的：`max_concurrent`（配额）、`max_pending_callbacks`（路由表容量，2 的幂）、`max_clients`、`msgid_offset`、`max_retries`（`uvrpc_client_call` 的同步重投循环 `:532-...`，确实读它）。
+Kept and actually effective: `max_concurrent` (quota), `max_pending_callbacks` (routing table capacity, power of two), `max_clients`, `msgid_offset`, `max_retries` (the synchronous resend loop in `uvrpc_client_call` `:532-...`, which does read it).
 
-**顺手消除的一处隐患**：`pump_timer` 从未 `uv_timer_init()`，而 `start_pump_timer()` 会在 oneway 路径上对它 `uv_timer_start()` —— 只要用户把 `pump_interval` 设成非 0，就是对未初始化句柄调用 libuv（UB）。删除该字段时这条路径一起消失，没有单独修。
+**A latent hazard removed along the way**: `pump_timer` was never `uv_timer_init()`ed, yet `start_pump_timer()` would `uv_timer_start()` it on the oneway path — as soon as a user set `pump_interval` to non-zero, that was a libuv call on an uninitialized handle (UB). Deleting the field made that path disappear; it was not fixed separately.
 
-## 若要重新实现
+## If it were to be reimplemented
 
-超时属于调用方语义：`uvrpc_async_*` 用显式 `timeout_ms` 入参起 `uv_timer`（`timeout_ms == 0` 即不超时），`_sync` 与 `_all`/`_any` 生成包装都走这条路。想要 RPC 级超时，应基于这套已存在的机制加，而不是往 config 上再挂一个没人读字段。自动攒批同理：需要的是把 `uvrpc_client_call_batch` 与一个真实的 flush 定时器接起来，先想清楚"槽位何时算占用"。
+Timeouts are caller semantics: `uvrpc_async_*` starts a `uv_timer` from an explicit `timeout_ms` argument (`timeout_ms == 0` means no timeout), and `_sync` and the `_all`/`_any` generated wrappers all go through it. If an RPC-level timeout is wanted, it should be built on that existing mechanism rather than attaching another unread field to config. Auto-batching is the same: what is needed is wiring `uvrpc_client_call_batch` to a real flush timer, after thinking through "when does a slot count as occupied".
 
-## 与流式的交互
+## Interaction with streaming
 
-槽位只在收到**最后一帧**（`type=1`）时释放（`src/uvrpc_client.c:194-199`），`type=2`（ResponseMore）保留槽位。所以一个长 Stream 会持续占用一个回调槽和一个配额名额，流式并发实际受 `max_pending_callbacks` 约束。协议侧语义见 [[minimal-rpcframe-schema]]。
+A slot is released only when the **last frame** (`type=1`) arrives (`src/uvrpc_client.c:194-199`); `type=2` (ResponseMore) keeps the slot. So a long Stream holds one callback slot and one quota place for its whole duration, and streaming concurrency is really bounded by `max_pending_callbacks`. For the protocol-side semantics see [[minimal-rpcframe-schema]].
 
 
 ## Timeline
@@ -126,4 +126,10 @@ updated: "2026-12-16T10:28:10"
   kind: note
   summary: "批次路径也必须先 sweep 过期槽位再查配额：只查配额时，已过期但仍占额度的请求会让整批被 RATE_LIMITED 拒绝，而实际没有在途请求（单次路径早已如此）。call_timeout 场景 6 钉住。"
   source: "src/uvrpc_client.c uvrpc_client_call_batch + tests/call_timeout_test.c"
+  affects: [pending-buffer-as-concurrency-control]
+
+- time: 2026-12-16T13:17:57
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [pending-buffer-as-concurrency-control]

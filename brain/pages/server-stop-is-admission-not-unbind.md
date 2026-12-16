@@ -5,31 +5,31 @@ category: decision
 status: active
 tags: [server, transport, api-design, protocol]
 created: "2026-10-17T17:17:14"
-updated: "2026-10-17T17:17:35"
+updated: "2026-12-16T13:25:59"
 ---
 
 <!-- compiled_truth -->
-## 约束
+## Constraint
 
-`uvrpc_server_stop()` 的文档契约是 **"Stops accepting new connections but allows existing connections to complete."** 实现只写 `server->is_running = 0`，而 `is_running` 全文只有一个读取点——`uvrpc_server_start()` 开头那个让二次 start 变 no-op 的早退。服务路径从不看它，于是"停止"过的服务端照样监听、照样 accept、照样应答；那个 flag 唯一可观察的效果，是让下一次 start 再去 listen 一次（内核以 EADDRINUSE 挡回）。2026-10-17 修（`73fd203`），门禁 `tests/acceptance/refusals.c`。
+The documented contract of `uvrpc_server_stop()` is **"Stops accepting new connections but allows existing connections to complete."** The implementation only wrote `server->is_running = 0`, and `is_running` had exactly one read site in the whole tree — the early return at the top of `uvrpc_server_start()` that makes a second start a no-op. The serving path never looked at it, so a "stopped" server kept listening, kept accepting and kept answering; the only observable effect of the flag was making the next start call listen again (the kernel turned it away with EADDRINUSE). Fixed 2026-10-17 (`73fd203`), gate `tests/acceptance/refusals.c`.
 
-## 准入层拒绝，不是关监听器
+## Refuse at the admission layer, do not close the listener
 
-契约的两半落在两层：
+The two halves of the contract land on two layers:
 
-- **"不接受新连接" = RPC 会话准入**：`server_recv_callback` 里 `is_new_client && !is_running` 走与"服务端已满"**同一个**拒绝分支，同一个门，换一个码（`UVRPC_ERROR_INVALID_STATE` vs `UVRPC_ERROR_MAX_CLIENTS`）和一句话。**用拒绝分支而不是直接丢弃**：丢弃会让客户端挂在一个永远不会答的服务端上；拒绝是一个它收得到的答案。这也要求拒绝帧必须是错误帧（见 [[minimal-rpcframe-schema]] 决策点 4），否则客户端读到的是 `UVRPC_OK`。
-- **"已有连接照常完成"不需要新的检查**：台账按**身份**匹配（`is_new_client` 扫 `client_ctxs[]`，见 [[server-client-accounting-needs-identity-removal]]），已在表里的客户端 `is_new_client` 恒为 false，自然绕过闸门。
+- **"Does not accept new connections" = RPC session admission**: in `server_recv_callback`, `is_new_client && !is_running` takes **the same** rejection branch as "server full", the same gate with a different code (`UVRPC_ERROR_INVALID_STATE` vs `UVRPC_ERROR_MAX_CLIENTS`) and one sentence changed. **Use the rejection branch rather than just dropping**: dropping leaves the client hanging on a server that will never answer; a rejection is an answer it can receive. This also requires the rejection frame to be an error frame (see decision point 4 of [[minimal-rpcframe-schema]]), otherwise the client reads `UVRPC_OK`.
+- **"Existing connections complete normally" needs no new check**: the ledger matches by **identity** (`is_new_client` scans `client_ctxs[]`, see [[server-client-accounting-needs-identity-removal]]), so a client already in the table has `is_new_client` false and naturally bypasses the gate.
 
-## 为什么不去关监听器
+## Why not close the listener
 
-"stop accepting" 的字面实现是 `uv_close()` 掉 listen handle（新 connect 立刻被 RST）。**放弃了**：
+The literal reading of "stop accepting" is `uv_close()` on the listen handle (new connects get RST immediately). **Rejected**:
 
-1. **vtable 没有"只关监听、不断客户端"这一档**。现有槽位只有 `listen`（开）与 `disconnect`（全拆）。要加就得改公开的 `uvbus_transport_vtable_t` 并落到五个驱动；而 TCP `disconnect` 与 listen close 回调之间共享 `server->clients` 的释放路径，提前关监听会让 IPC 那三处缺 `uv_is_closing()` 守卫的 `uv_close()` 立刻变成承重代码。
-2. **契约没要求解绑端口**，它说的是"不接受新连接"。停掉准入即可，且不动已连接者。端口仍由 `uvrpc_server_free()` 释放。
+1. **The vtable has no "close listening only, keep clients" level.** The existing slots are only `listen` (open) and `disconnect` (tear everything down). Adding one would mean changing the public `uvbus_transport_vtable_t` and implementing it in five drivers; moreover TCP `disconnect` and the listen close callback share the `server->clients` free path, so closing the listener early would turn IPC's three `uv_close()` calls that lack `uv_is_closing()` guards into load-bearing code.
+2. **The contract does not require unbinding the port**, it says "does not accept new connections". Stopping admission suffices and leaves connected peers untouched. The port is still released by `uvrpc_server_free()`.
 
-## 为什么不能顺手调 uvbus_stop()
+## Why not call uvbus_stop() while at it
 
-`uvbus_stop()` 只做 `bus->is_active = 0`，而 `uvbus_send` / `send_to` / `broadcast` 都以此判定"已关闭"。把 stop 路由过去，服务端就**回不了应答**——恰好违反同一句话的后半截。所以 `uvbus_stop()` 一字未动。
+`uvbus_stop()` only sets `bus->is_active = 0`, and `uvbus_send` / `send_to` / `broadcast` all treat that as "closed". Routing stop through it would leave the server **unable to answer** — violating the second half of the very same sentence. So `uvbus_stop()` was left untouched.
 
 
 ## Timeline
@@ -44,4 +44,10 @@ updated: "2026-10-17T17:17:35"
   kind: decision
   summary: "stop 的语义定在准入层：拒绝分支而非丢弃，不关监听器，也不走 uvbus_stop"
   source: "commit 73fd203 + tests/acceptance/refusals.c"
+  affects: [server-stop-is-admission-not-unbind]
+
+- time: 2026-12-16T13:25:59
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [server-stop-is-admission-not-unbind]
