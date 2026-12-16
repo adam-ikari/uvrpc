@@ -50,6 +50,19 @@ static int violations_in(const char* object_path, const char* label, int* saw_sy
         if (fields != 4) continue;
         if (strstr(flags, "*UND*")) continue;
 
+        /* Compiler-injected instrumentation counters are not library state:
+         * a --coverage build puts __gcov* (GCC) or __llvm_prf_* / __profd_*
+         * / __profc_* / __covrec_* (Clang) in .bss for every function. The
+         * invariant is about what the library itself keeps, so a coverage
+         * build must not turn this check red. */
+        if (strncmp(name, "__gcov", 6) == 0 ||
+            strncmp(name, "__llvm_prf", 10) == 0 ||
+            strncmp(name, "__profd_", 8) == 0 ||
+            strncmp(name, "__profc_", 8) == 0 ||
+            strncmp(name, "__covrec_", 9) == 0) {
+            continue;
+        }
+
         /* .data.rel.ro is read-only after relocation, so it is deliberately
          * absent: a const vtable belongs there. */
         (*saw_symbols)++;
