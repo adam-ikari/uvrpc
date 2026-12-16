@@ -264,9 +264,10 @@ static void test_concurrency_limit_readback(void) {
           "idle scheduler reports its limit");
 
     int ran = 0;
+    uvrpc_promise_t* ps[2];
     for (int i = 0; i < 2; i++) {
-        uvrpc_promise_t* p = uvrpc_promise_create(&loop);
-        check(uvasync_submit(sched, slow_task, &ran, p) == UVASYNC_OK, "submit");
+        ps[i] = uvrpc_promise_create(&loop);
+        check(uvasync_submit(sched, slow_task, &ran, ps[i]) == UVASYNC_OK, "submit");
     }
     /* The configured limit is a property of the scheduler, so it must not
      * depend on how many permits happen to be free right now: each of the two
@@ -291,6 +292,9 @@ static void test_concurrency_limit_readback(void) {
           "a refused change leaves the limit alone");
     pump(&loop, 30);
     check(ran == 2, "both tasks ran");
+    for (int i = 0; i < 2; i++) {
+        uvrpc_promise_destroy(ps[i]);
+    }
 
     uvasync_scheduler_destroy(sched);
     pump(&loop, 30);
@@ -323,6 +327,7 @@ static void test_scheduler_without_stats(void) {
     check(uvasync_submit(sched, slow_task, &ran, p) == UVASYNC_OK, "submit");
     check(uvasync_scheduler_wait_all(sched, 5000) == UVASYNC_OK, "wait_all");
     check(ran == 1, "the task ran despite the missing stats");
+    uvrpc_promise_destroy(p);
     uvasync_scheduler_destroy(sched);
     pump(&loop, 30);
     uvasync_context_destroy(ctx);
@@ -342,6 +347,7 @@ static void test_reset_stats(void) {
     uvrpc_promise_t* p = uvrpc_promise_create(&loop);
     check(uvasync_submit(sched, slow_task, &ran, p) == UVASYNC_OK, "submit");
     check(uvasync_scheduler_wait_all(sched, 5000) == UVASYNC_OK, "wait_all");
+    uvrpc_promise_destroy(p);
     const uvasync_stats_t* st = uvasync_scheduler_get_stats(sched);
     /* Exactly one, not two: submit used to bump both the counter and the
      * snapshot, and get_stats() then copied the counter over it again. */
@@ -376,6 +382,7 @@ static void test_wait_all_after_last_turn(void) {
     check(uvasync_scheduler_wait_all(sched, 5000) == UVASYNC_OK,
           "wait_all reports success for a task that ran to completion");
     check(ran == 1, "the task ran");
+    uvrpc_promise_destroy(p);
     pump(&loop, 10);
     uvasync_scheduler_destroy(sched);
     pump(&loop, 30);
