@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [diagnostics, api, error]
 created: "2026-11-25T15:51:39"
-updated: "2026-12-16T07:55:17"
+updated: "2026-12-16T09:02:57"
 ---
 
 <!-- compiled_truth -->
@@ -92,4 +92,10 @@ updated: "2026-12-16T07:55:17"
   kind: evidence
   summary: "2026-12-16: uvrpc_server_register 重复（含大小写变体）返回 ALREADY_EXISTS，头文件已注明。220/220"
   source: "2026-12-16 Quadra 任务 / register docs"
+  affects: [error-code-specificity]
+
+- time: 2026-12-16T09:02:57
+  kind: evidence
+  summary: "2026-12-16: oneway 返回 OK 仅表示已入传输层；未连接/传输繁忙等错误已在头文件写明。223/223"
+  source: "2026-12-16 Quadra 任务 / oneway docs"
   affects: [error-code-specificity]
