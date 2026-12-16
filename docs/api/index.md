@@ -317,6 +317,23 @@ int uvrpc_client_call_batch(uvrpc_client_t* client, const char* method,
                             uvrpc_callback_t callback, void* ctx);
 ```
 
+#### `uvrpc_client_call_no_retry()`
+
+Same request/response call as `uvrpc_client_call()`, but with no retry.
+`uvrpc_client_call()` re-attempts the submission up to
+`uvrpc_client_set_max_retries()` times when it is refused synchronously
+(`UVRPC_ERROR_NOT_CONNECTED`, `UVRPC_ERROR_RATE_LIMITED`,
+`UVRPC_ERROR_NO_MEMORY`, `UVRPC_ERROR_CALLBACK_LIMIT`,
+`UVRPC_ERROR_TRANSPORT_BUSY`, `UVRPC_ERROR_TRANSPORT`), and the retry loop
+does not run the event loop between attempts. This form makes exactly one
+attempt and returns its result.
+
+```c
+int uvrpc_client_call_no_retry(uvrpc_client_t* client, const char* method,
+                               const uint8_t* params, size_t params_size,
+                               uvrpc_callback_t callback, void* ctx);
+```
+
 #### Tuning & introspection
 
 ```c
