@@ -5,28 +5,28 @@ category: decision
 status: active
 tags: [protocol, transport, alignment, flatbuffers]
 created: "2026-11-20T23:50:04"
-updated: "2026-11-25T09:39:08"
+updated: "2026-12-16T13:01:41"
 ---
 
 <!-- compiled_truth -->
-## 约束（两层都要）
+## Constraint (both layers required)
 
-`RpcFrame.data` 是不透明的 `[ubyte]`，业务 payload 是另一个完整的 FlatCC buffer，handler 零拷贝直接读。payload 里的 int64/double 经类型化指针读取，所以 payload 向量数据在**最终 buffer** 里必须 8 对齐。这要两层同时成立：
+`RpcFrame.data` is opaque `[ubyte]`, and the business payload is another complete FlatCC buffer that the handler reads zero-copy. int64/double inside the payload are read through typed pointers, so the payload vector's data must be 8-aligned in the **final buffer**. That requires both layers at once:
 
-1. `create_payload_vec` 用 `flatcc_builder_create_vector(align=8)` 把向量数据相对 **emission cursor** 对齐到 8 —— 这是 2026-11-20 commit 502413a 做的一半。
-2. **root 的 block_align 也必须是 8**。生成的 `RpcFrame_start_as_root()` 走 `buffer_start(B,fid)` → `flatcc_builder_start_buffer(B,fid,0,0)`，block_align=0。于是 finalize 时 4 字节 root offset 把已经在 cursor 上 8 对齐的向量平移到最终 buffer 的 **offset 36（4-mod-8）**，与 payload 大小和向量 align 取值（8/16 都试过）无关。handler 读 `scores[2]` 里的 double 就是未对齐加载，UBSan 报 `flatcc_endian.h:80 load of misaligned address`；x86 静默。
+1. `create_payload_vec` uses `flatcc_builder_create_vector(align=8)` to align the vector data to 8 relative to the **emission cursor** -- the half done in commit 502413a on 2026-11-20.
+2. **The root's block_align must also be 8**. The generated `RpcFrame_start_as_root()` goes through `buffer_start(B,fid)` → `flatcc_builder_start_buffer(B,fid,0,0)`, block_align=0. So at finalize the 4-byte root offset shifts the vector -- already 8-aligned on the cursor -- to **offset 36 (4-mod-8)** in the final buffer, regardless of payload size or the vector align value (both 8 and 16 were tried). A handler reading the double in `scores[2]` does an unaligned load; UBSan reports `flatcc_endian.h:80 load of misaligned address`, x86 stays silent.
 
-修法：`src/uvrpc_flatbuffers.c` 新增 `start_frame()`，用 `flatcc_builder_start_buffer(builder, 0, UVRPC_PAYLOAD_ALIGNMENT, 0)` + `uvrpc_RpcFrame_start()` 取代三处 `start_as_root()`（request / response / response-more）。实测 payload 偏移 36 → 40（8-mod-8）。
+Fix: `src/uvrpc_flatbuffers.c` gains `start_frame()`, using `flatcc_builder_start_buffer(builder, 0, UVRPC_PAYLOAD_ALIGNMENT, 0)` + `uvrpc_RpcFrame_start()` in place of the three `start_as_root()` sites (request / response / response-more). Measured, the payload offset moves 36 → 40 (8-mod-8).
 
-## 传输侧不变量仍然成立
+## The transport-side invariant still holds
 
-每个 transport 在 `recv_cb` 前仍必须交付 8 对齐的帧起点。UDP server 的 4 字节长度前缀例外已由复制到对齐缓冲解决（commit 502413a），见 [[uvbus-transport-abstraction]]。本次是编码侧的第二半，两层缺一不可：只修向量 align 不够，只修传输对齐也不够。
+Each transport must still deliver an 8-aligned frame start before `recv_cb`. The 4-byte length prefix exception on the UDP server is handled by copying into an aligned buffer (commit 502413a), see [[uvbus-transport-abstraction]]. This is the second half on the encoding side; neither layer alone is enough: fixing only the vector align is not enough, and neither is fixing only the transport alignment.
 
-## 负控与测试
+## Negative control and tests
 
-- `generated_shapes` 在 UBSan 下原本失败（96 次 runtime error 级别 1 处，1/197 失败），修复后 0 runtime error、206/206。
-- 新增 `tests/acceptance/frame_payload_alignment.c`：三种编码器 × 40 种 payload 长度，断言 params 8 对齐且 double 值完整；负控（block_align 改回 0）报 40 处 FAIL。全量 207/207。
-- 与 [[sibling-transports-must-be-diffed]] 同形：三处编码器必须同时改，遗漏任何一处就留一个未对齐路径。
+- `generated_shapes` failed under UBSan before the fix (96 runtime-error lines at severity 1, 1/197 failing); after the fix, 0 runtime errors, 206/206.
+- New `tests/acceptance/frame_payload_alignment.c`: three encoders × 40 payload lengths, asserting params are 8-aligned and double values intact; the negative control (block_align back to 0) reports 40 FAILs. Full run 207/207.
+- Same shape as [[sibling-transports-must-be-diffed]]: all three encoders must be changed together, and missing any one leaves an unaligned path.
 
 
 ## Timeline
@@ -59,4 +59,10 @@ updated: "2026-11-25T09:39:08"
   kind: evidence
   summary: "start_frame(block_align=8) 后 params_off 36→40；generated_shapes UBSan 0 runtime error，新增 frame_payload_alignment 负控 40 FAIL，206→207 全绿"
   source: "2026-11-24 build-ubsan + build-grpc ctest"
+  affects: [nested-payload-needs-aligned-frame-start]
+
+- time: 2026-12-16T13:01:41
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [nested-payload-needs-aligned-frame-start]

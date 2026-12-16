@@ -5,39 +5,39 @@ category: decision
 status: active
 tags: [libuv, lifetime, async, callback, refcount]
 created: "2026-11-30T11:53:01"
-updated: "2026-12-16T08:54:08"
+updated: "2026-12-16T12:42:21"
 ---
 
 <!-- compiled_truth -->
-## 约束
+## Constraint
 
-await / 组合器发出的响应回调，可能在调用方已经因超时而释放 async ctx 之后才到达，也可能永远不到达。要在两种情况下都不崩溃、不泄漏。
+Response callbacks issued by await / combinators may arrive after the caller has already freed the async ctx because of a timeout, or they may never arrive. Must neither crash nor leak in either case.
 
-## 被推翻的做法：outstanding 延后释放
+## Overturned approach: outstanding-based deferred free
 
-先给 ctx 加 outstanding 计数，每个在途调用 +1，ctx_free 设 pending_free，等最后一个回调把计数减到 0 才真正释放。在 2026-11-30 的 CI 同款 ASan 构建下暴露两个死结：
+First add an outstanding counter to the ctx, +1 per in-flight call, and have ctx_free set pending_free, freeing only when the last callback drops the count to 0. Under the CI-equivalent ASan build on 2026-11-30 this exposed two deadlocks:
 
-- SAMELOOP / INPROC 是同步派发，回调在 `uvrpc_client_call()` 返回前就跑完；计数若在调用之后才加，就永久停在 1。
-- 更根本的：silent server 超时后回调永远不来，计数永不归零，ctx 泄漏（ASan 报 1352 字节）。
+- SAMELOOP / INPROC dispatch synchronously, so the callback completes before `uvrpc_client_call()` returns; if the count is incremented after the call, it stays at 1 forever.
+- More fundamental: after a silent server timeout the callback never comes, the count never reaches zero, and the ctx leaks (ASan reported 1352 bytes).
 
-两个尝试都失败，说明"等回调来释放"的前提本身不成立。
+Both attempts failed, which means the premise "wait for the callback to free" is itself wrong.
 
-## 现行做法：间接 token + pending 槽 release hook
+## Current approach: indirection token + pending-slot release hook
 
-- 回调不直接拿 `uvrpc_async_ctx_t*`，而是拿一个堆分配的 `async_call_token_t`，里面是 `ctx` 指针和 refs。
-- `uvrpc_async_ctx_free()` 先把 `token->ctx = NULL` 再释放 ctx：迟到的回调看到 NULL，安全无操作，不再碰已释放的 ctx。
-- token 的引用挂到 client 的 pending 槽上（`uvrpc_client_call_with_release()`，`src/uvrpc_client_internal.h`）：槽被释放时——响应到达、超时回收、或 client 销毁——调用一次 release hook。所以回调不来也有确定的释放点。
-- 组合器的 per-call slot 也改为堆分配，由 release hook 释放，避免 slot 作为 ctx 内嵌内存在 ctx_free 后变悬垂。
+- The callback does not receive `uvrpc_async_ctx_t*` directly but a heap-allocated `async_call_token_t` holding a `ctx` pointer and refs.
+- `uvrpc_async_ctx_free()` first sets `token->ctx = NULL` and then frees the ctx: a late callback sees NULL, safely does nothing, and never touches the freed ctx.
+- The token's reference hangs off the client's pending slot (`uvrpc_client_call_with_release()`, `src/uvrpc_client_internal.h`): when the slot is released — response arrived, timeout reclamation, or client destruction — the release hook is called once. So there is a definite release point even if the callback never comes.
+- The combinator's per-call slot is also heap-allocated and freed by the release hook, so the slot is not inline memory inside the ctx that would dangle after ctx_free.
 
-refs 与 pending 槽 release 互补：refs 管回调到来前的存活，release hook 管确定释放，缺一不可。
+refs and the pending-slot release are complementary: refs keep things alive until the callback arrives, the release hook guarantees a definite free; neither alone is enough.
 
-## 判据
+## Criterion
 
-CI 的 ASan job（system allocator + `-fsanitize=address`）才是门禁。mimalloc/Release 下释放块仍映射，这类 UAF 和泄漏都静默。generated_* 四个测试、await_span、Endpoint.Timeout* 在旧做法下全部泄漏，改后 203/203 通过。
+The CI ASan job (system allocator + `-fsanitize=address`) is the gate. Under mimalloc/Release freed blocks are still mapped, so this kind of UAF and leak is silent. The four generated_* tests, await_span, and Endpoint.Timeout* all leaked under the old approach; after the change 203/203 pass.
 
-## 下次
+## Next time
 
-任何"先取引用等回调还"的新代码，都要先回答：回调不来时谁还？把归还点收敛到拥有那次调用的槽上，而不是等回调。
+Any new code that "takes a reference first and waits for the callback to return it" must first answer: who returns it if the callback never comes? Concentrate the return point on the slot that owns that call, rather than waiting for the callback.
 
 
 ## Timeline
@@ -100,4 +100,10 @@ CI 的 ASan job（system allocator + `-fsanitize=address`）才是门禁。mimal
   kind: evidence
   summary: "2026-12-16: context_free 仅在 data 非 NULL 时调用 cleanup，且不拥有 data。223/223"
   source: "2026-12-16 Quadra 任务 / context docs"
+  affects: [async-callback-lifetime-token]
+
+- time: 2026-12-16T12:42:21
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [async-callback-lifetime-token]

@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [codegen, dsl, oneway, api]
 created: "2026-11-10T11:26:03"
-updated: "2026-11-10T11:26:03"
+updated: "2026-12-16T11:46:41"
 ---
 
 <!-- compiled_truth -->
@@ -26,4 +26,10 @@ oneway 的判据从"响应表名叫 EmptyResponse"改成方法声明上的 `(one
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: "tools/uvrpcc.py, schema/*.fbs"
+  affects: [oneway-is-declared-not-inferred]
+
+- time: 2026-12-16T11:46:41
+  kind: note
+  summary: Translated page to English
+  source: brain translation
   affects: [oneway-is-declared-not-inferred]

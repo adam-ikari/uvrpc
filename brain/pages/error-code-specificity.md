@@ -5,31 +5,31 @@ category: decision
 status: active
 tags: [diagnostics, api, error]
 created: "2026-11-25T15:51:39"
-updated: "2026-12-16T09:11:00"
+updated: "2026-12-16T12:55:31"
 ---
 
 <!-- compiled_truth -->
-## 问题与判据
+## Problem and criterion
 
-`src/` 里有 15 处裸 `return UVRPC_ERROR;`，调用方只能知道"出错了"，无法区分原因。而枚举里早有 `ALREADY_EXISTS` / `INVALID_STATE` / `INVALID_PARAM` / `IO` 等具体码，`uvrpc_strerror()` 也有对应文本。最明确的遗漏是 `uvrpc_server_register()` 的重复注册：`server.c:365` 同类情况已返回 `ALREADY_EXISTS`，`server.c:427` 却返回裸错误。
+`src/` had 15 bare `return UVRPC_ERROR;` sites, so callers could only know "something failed", not why. The enum already has specific codes like `ALREADY_EXISTS` / `INVALID_STATE` / `INVALID_PARAM` / `IO`, with matching text in `uvrpc_strerror()`. The clearest omission was duplicate registration in `uvrpc_server_register()`: `server.c:365` already returned `ALREADY_EXISTS` for the same situation, while `server.c:427` returned the bare error.
 
-判据：所有 15 处换成语义匹配的具体码；现有测试不得因依赖旧值而失败（真有消费者则停手报告）；新增测试必须能拦住"退回裸错误"的负控。
+Criterion: replace all 15 with semantically matching specific codes; existing tests must not fail because they relied on the old values (if a real consumer exists, stop and report); any new test must be able to catch "falling back to the bare error" as a negative control.
 
-## 映射
+## Mapping
 
-- `uvrpc_server.c` 重复注册 → `UVRPC_ERROR_ALREADY_EXISTS`
-- `uvrpc_async.c` 的 `!ctx->is_running` → `UVRPC_ERROR_INVALID_STATE`
-- `uvrpc_async.c` / `uvrpc_primitives.c` 的 `uv_timer_init` / `uv_async_init` 失败 → `UVRPC_ERROR_IO`（底层句柄资源失败）
-- `uvrpc_flatbuffers.c` 的 `start_frame()` 失败 → `UVRPC_ERROR_IO`；`verified_root()` 失败 → `UVRPC_ERROR_INVALID_PARAM`（收到的帧不是合法 flatbuffer）
-- `uvrpc_client.c` 三处编码失败 → **透传** `uvrpc_encode_request()` 的返回码，不再压平成通用错误
+- `uvrpc_server.c` duplicate registration → `UVRPC_ERROR_ALREADY_EXISTS`
+- `!ctx->is_running` in `uvrpc_async.c` → `UVRPC_ERROR_INVALID_STATE`
+- `uv_timer_init` / `uv_async_init` failures in `uvrpc_async.c` / `uvrpc_primitives.c` → `UVRPC_ERROR_IO` (underlying handle resource failure)
+- `start_frame()` failure in `uvrpc_flatbuffers.c` → `UVRPC_ERROR_IO`; `verified_root()` failure → `UVRPC_ERROR_INVALID_PARAM` (the received frame is not a valid flatbuffer)
+- The three encoding failures in `uvrpc_client.c` → **pass through** the return code of `uvrpc_encode_request()` instead of flattening it into a generic error
 
-只改 `src/` 返回码；不改枚举、线格式、公开 API、5 传输行为。错误码数值稳定，ABI 不变。
+Only return codes in `src/` change; the enum, wire format, public API and the behaviour of the 5 transports do not. Error code values are stable, so the ABI is unchanged.
 
-## 验证
+## Verification
 
-- 负控：把重复注册的 `ALREADY_EXISTS` 改回裸 `UVRPC_ERROR`，`failure_modes` 报 1 项 FAIL；恢复后通过。
-- `failure_modes.c` 新增 `case_local_error_codes()`：重复注册、未进入 async block 的调用、NULL client、坏帧解码四种具体码断言。
-- 全量 207/207 通过，无测试依赖旧返回码。
+- Negative control: revert duplicate registration's `ALREADY_EXISTS` to bare `UVRPC_ERROR` → `failure_modes` reports 1 FAIL; passes once restored.
+- `failure_modes.c` gains `case_local_error_codes()`: assertions on specific codes for duplicate registration, a call outside an async block, a NULL client, and bad-frame decoding.
+- Full run 207/207 pass; no test depended on the old return codes.
 
 
 ## Timeline
@@ -104,4 +104,10 @@ updated: "2026-12-16T09:11:00"
   kind: evidence
   summary: "2026-12-16: 并发配额满时 call 立即返回 RATE_LIMITED（不排队），过期请求先回收。223/223"
   source: "2026-12-16 Quadra 任务 / quota docs"
+  affects: [error-code-specificity]
+
+- time: 2026-12-16T12:55:31
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [error-code-specificity]

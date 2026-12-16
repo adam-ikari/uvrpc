@@ -5,15 +5,15 @@ category: decision
 status: active
 tags: [codegen, dsl, flatcc, testing]
 created: "2026-11-10T11:25:44"
-updated: "2026-11-10T11:25:55"
+updated: "2026-12-16T12:52:48"
 ---
 
 <!-- compiled_truth -->
-生成模板是按形状分支展开的（标量数组 / 字符串向量 / 表数组 × 请求 / 响应 × _sync / _all / _any / 批量），任何一支没有 schema 实例化，它就只是"写出来但从未编译过"的文本。真实的两次事故都是这个模式：`[Table]` 响应（元素结构体不发射、用 uint8 接表向量、访问器传 &item）和"宽度大于 1 字节的标量向量响应/请求"（请求用 flatbuffers_uint8_vec_create 只拷 N 字节、响应用裸指针强转只在小端成立），都在 200+ 测试全绿的情况下存在了很久，因为树里只有 kv.fbs（无数组）、strings.fbs（[string]）、table_arrays.fbs（[Table]）——没有一个非 ubyte 的标量向量。
+Generated templates branch by shape (scalar array / string vector / table array × request / response × _sync / _all / _any / batch); any branch that no schema instantiates is just text that was written but never compiled. Both real incidents followed this pattern: the `[Table]` response (element struct not emitted, table vector received as uint8, accessor passed &item) and the "scalar vector response/request wider than 1 byte" (request used flatbuffers_uint8_vec_create copying only N bytes, response cast a raw pointer which only works little-endian), both of which existed for a long time while 200+ tests were green, because the tree only had kv.fbs (no arrays), strings.fbs ([string]) and table_arrays.fbs ([Table]) — not one non-ubyte scalar vector.
 
-规则：每新增一种模板形状分支，就必须在同一 commit 里加一个能编译它的 schema + 测试；形状用 tests/schema/shapes.fbs 那张"矩阵表"扩充（一张表里同时放 int32/double/bool 标量向量、[string]、[Table]），测试用 SAMELOOP 覆盖 _sync/_all/_any 与 response_free/result_free/空向量。判定标准不是"测试通过"，而是"删掉这一支的实现，测试会红"。
+Rule: every new template shape branch must ship, in the same commit, a schema that compiles it plus a test; extend shapes via the "matrix table" in tests/schema/shapes.fbs (one table holding int32/double/bool scalar vectors, [string] and [Table] at once), and have the test cover _sync/_all/_any plus response_free/result_free/empty vectors on SAMELOOP. The criterion is not "the test passes" but "delete this branch's implementation and the test goes red".
 
-配套：flatcc 的命名由元素决定，模板必须用 parser 给出的字段元数据（flatcc_type / flatcc_vec_type）而不是硬编码：标量向量是 flatbuffers_<T>_vec_t + _vec_at + <Table>_<field>_create；表向量是 {ns}_{T}_vec_t；字符串向量是 flatbuffers_string_vec_t。派生元数据加在 RPCParser._parse_fields 里，schema 里出现的字段名/类型不要出现在模板字符串中。
+Supporting: flatcc naming is decided by the element, so templates must use the field metadata from the parser (flatcc_type / flatcc_vec_type) rather than hard-coding: scalar vectors are flatbuffers_<T>_vec_t + _vec_at + <Table>_<field>_create; table vectors are {ns}_{T}_vec_t; string vectors are flatbuffers_string_vec_t. Derived metadata is added in RPCParser._parse_fields; field names/types appearing in schemas must not appear in template strings.
 
 
 ## Timeline
@@ -28,4 +28,10 @@ updated: "2026-11-10T11:25:55"
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: "tools/uvrpcc.py, tools/templates/, tests/schema/shapes.fbs"
+  affects: [codegen-shape-matrix]
+
+- time: 2026-12-16T12:52:48
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [codegen-shape-matrix]

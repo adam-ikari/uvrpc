@@ -5,11 +5,11 @@ category: decision
 status: active
 tags: [benchmark, grpc, methodology]
 created: "2026-11-24T14:10:50"
-updated: "2026-11-26T13:54:12"
+updated: "2026-12-16T12:56:43"
 ---
 
 <!-- compiled_truth -->
-本页结论与口径已随 2026-11-25 的 v0.1.1 发布固定：tag `v0.1.1` 指向 `1b98fd0`，资产 `uvrpc-0.1.1-linux-x86_64.tar.gz` 的 sha256 为 `90f9c44357d2814c368ea9381f3de1eebe0e40d06a9af2b403241b063920e12f`。构建方式：`./build.sh clean && ./build.sh release mimalloc`；207/207 ctest；从 tarball 解压后静态与共享链接 smoke test 均通过，下载件 sha256 与本地一致。共享库 SONAME 仍为 `libuvrpc.so.0`，ABI 与 v0.1.0 兼容，仅版本化文件名变为 `libuvrpc.so.0.1.1`（CMakeLists `VERSION 0.1.1` 与 `SOVERSION 0`）。README 徽章同步指向 v0.1.1。
+The conclusions and methodology on this page were fixed with the v0.1.1 release on 2026-11-25: tag `v0.1.1` points at `1b98fd0`, and the asset `uvrpc-0.1.1-linux-x86_64.tar.gz` has sha256 `90f9c44357d2814c368ea9381f3de1eebe0e40d06a9af2b403241b063920e12f`. How it was built: `./build.sh clean && ./build.sh release mimalloc`; 207/207 ctest; after extracting the tarball, both static and shared linking smoke tests passed, and the downloaded file's sha256 matched the local one. The shared library SONAME is still `libuvrpc.so.0`, the ABI is compatible with v0.1.0, only the versioned file name became `libuvrpc.so.0.1.1` (CMakeLists `VERSION 0.1.1` and `SOVERSION 0`). The README badge now points at v0.1.1 as well.
 
 
 ## Timeline
@@ -84,4 +84,10 @@ updated: "2026-11-26T13:54:12"
   kind: decision
   summary: "v0.1.3 发布：tag f68e47b，sha256 e16709ed…；含 handler 大小写查重、共享构帧、CI-only 基线与 gRPC 信息性对比"
   source: "2026-11-26 gh release v0.1.3 + 207/207 ctest"
+  affects: [grpc-comparison-benchmark]
+
+- time: 2026-12-16T12:56:43
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [grpc-comparison-benchmark]

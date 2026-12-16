@@ -5,41 +5,34 @@ category: decision
 status: active
 tags: [protocol, schema, flatbuffers]
 created: "2026-09-28T17:09:45"
-updated: "2026-10-29T20:18:43"
+updated: "2026-12-16T13:01:07"
 ---
 
 <!-- compiled_truth -->
-UVRPC 的线格式刻意压到最小：`namespace uvrpc` 下**一个** `table RpcFrame`，四个字段，`root_type RpcFrame`。
+UVRPC's wire format is deliberately minimal: **one** `table RpcFrame` under `namespace uvrpc`, four fields, `root_type RpcFrame`.
 
 ```
-msgid:  uint32     // 路由键，环形缓冲数组用它取模（见 [[ring-buffer-over-uthash]]）
-type:   uint8      // 0=Request, 1=Response(最后一帧), 2=ResponseMore(流式，后续还有), 3=ResponseError
-method: string     // 仅 Request 使用
-data:   [ubyte]    // Request 的入参 / Response 的结果
+msgid:  uint32     // routing key; the ring buffer array is indexed by it modulo (see [[ring-buffer-over-uthash]])
+type:   uint8      // 0=Request, 1=Response(last frame), 2=ResponseMore(streaming, more follow), 3=ResponseError
+method: string     // used only by Request
+data:   [ubyte]    // Request arguments / Response result
 ```
 
-五个决策点：
+Five decision points:
 
-1. **一帧通吃**：普通 RPC、Oneway、Stream（多响应）、Broadcast 全部复用同一结构，靠 `type` 与 `method` 区分。没有 error frame 专用结构体，也没有 Unknown 类型（`d2cf72c` 删掉的）。
-2. **`data` 是不透明的 `[ubyte]`**：业务 payload 由 FlatCC 单独序列化后塞进 `data`。因此 handler 拿到的是原始字节指针，可以直接零拷贝读 —— 框架层不理解 payload，这正是换掉 msgpack 想要的语义（见 [[uvrpc-tech-stack-lineage]]）。代价：`method`/`data` 指针**只在 handler 回调期间有效**（`include/uvrpc.h:248` 明示），要跨回调使用必须自己拷贝。
-3. **`type=1` vs `type=2` 就是 Stream 的全部协议**：服务端对同一 msgid 连发多帧 `ResponseMore`，最后一帧用 `Response`。客户端不需要 session 状态机。
-4. **错误有自己的帧类型，而且必须用它**：`type=3`（`UVRPC_FRAME_TYPE_RESPONSE_ERROR`），payload 是 `int32` 状态码后跟消息字节（没有长度字）。`uvrpc_encode_error()` 是唯一的生产者，`uvrpc_request_send_response()` 的每条失败路径都走它。**不能**把错误码与消息当作 `type=1` 的 `data` 发出去：客户端按 `type` 解读，`resp->status` 就成了 `UVRPC_OK`，调用方拿到一段它以为是 payload 的 `[code, message]` —— 拒绝与应答从此不可区分，而可区分正是拒绝存在的唯一理由。服务端的 max_clients 拒绝分支曾正是这么写的（`5920642` 修，门禁 `tests/acceptance/refusals.c`）；同一文件里正确的那条兄弟路径早就用对了编码器：**同一文件内的 producer 漂移**，不是线格式变更。
-5. **Oneway 不是线格式概念，是客户端本地决定**（实测 `src/uvrpc_client.c:634-673`）：`uvrpc_client_call_oneway` 编码出与 regular 调用**完全相同**的 `type=0` Request 帧，唯一区别是不占用环形缓冲的回调槽位。**含义**：服务端与抓包都无法区分 oneway 与 regular；服务端若对 oneway 请求回了响应，该帧会因找不到槽位而被丢弃，而不是协议错误。设计新语义时不要指望线上能表达"不要回"。
+1. **One frame for everything**: regular RPC, Oneway, Stream (multiple responses) and Broadcast all reuse the same structure, distinguished by `type` and `method`. There is no error-frame-specific struct and no Unknown type (removed in `d2cf72c`).
+2. **`data` is opaque `[ubyte]`**: the business payload is serialized separately by FlatCC and stuffed into `data`. Handlers therefore get a raw byte pointer they can read zero-copy -- the framework layer does not understand the payload, which is exactly the semantics wanted when replacing msgpack (see [[uvrpc-tech-stack-lineage]]). Cost: the `method`/`data` pointers **are only valid during the handler callback** (stated in `include/uvrpc.h:248`); anything crossing a callback boundary must copy.
+3. **`type=1` vs `type=2` is the entire Stream protocol**: the server sends several `ResponseMore` frames for the same msgid and ends with `Response`. The client needs no session state machine.
+4. **Errors have their own frame type, and it must be used**: `type=3` (`UVRPC_FRAME_TYPE_RESPONSE_ERROR`), payload is an `int32` status code followed by the message bytes (no length word). `uvrpc_encode_error()` is the only producer, and every failure path of `uvrpc_request_send_response()` goes through it. Error codes and messages **must not** be sent as `type=1` `data`: the client interprets by `type`, so `resp->status` becomes `UVRPC_OK` and the caller receives a `[code, message]` blob it believes is a payload -- refusal and reply become indistinguishable, and distinguishability is the only reason refusal exists. The server's max_clients refusal branch was once written exactly that way (fixed in `5920642`, gate `tests/acceptance/refusals.c`); the correct sibling path in the same file had used the right encoder all along: **producer drift within one file**, not a wire-format change.
+5. **Oneway is not a wire-format concept, it is a local client decision** (measured in `src/uvrpc_client.c:634-673`): `uvrpc_client_call_oneway` encodes a `type=0` Request frame **identical** to a regular call; the only difference is that it does not occupy a ring-buffer callback slot. **Implication**: neither the server nor a packet capture can tell oneway from regular; if the server replies to a oneway request, the frame is dropped for lack of a slot rather than treated as a protocol error. Do not expect the wire to be able to express "do not reply" when designing new semantics.
 
-第六个决策点（2026-09-29 补）：**帧缓冲区的分配器归属属于 flatcc，不属于 uvrpc**。`uvrpc_encode_*()` 返回的字节来自 `flatcc_builder_finalize_buffer()`，而 flatcc 的 builder 用的是自己的分配器（`flatcc_builder_default_alloc`，默认即 malloc），没有接入 `uvrpc_alloc` 钩子。契约因此是：**任何 encode 输出只能用 `free()` 释放，绝不能交给 `uvrpc_free()`**。库内部统一走 `uvrpc_free_encoded()`（`src/uvrpc_flatbuffers.h` 里包一层的 `free()`，17 处调用点全走它）。这不是洁癖：system 分配器构建下两者同源、看不出差别，mimalloc 构建下就是跨堆释放（当时的 custom 构建实测每轮往返 8 次）。
+A sixth decision point (added 2026-09-29): **the frame buffer's allocator ownership belongs to flatcc, not uvrpc**. The bytes returned by `uvrpc_encode_*()` come from `flatcc_builder_finalize_buffer()`, and flatcc's builder uses its own allocator (`flatcc_builder_default_alloc`, malloc by default), not wired to the `uvrpc_alloc` hooks. The contract is therefore: **any encode output may only be freed with `free()`, never handed to `uvrpc_free()`**. The library itself always goes through `uvrpc_free_encoded()` (a `free()` wrapper in `src/uvrpc_flatbuffers.h`; all 17 call sites use it). This is not pedantry: under the system allocator both are the same source and the difference is invisible, but under mimalloc it is a cross-heap free (the custom build at the time measured 8 per round trip).
 
-**这条边界现在没有测试守着，而且加不出来**（2026-10-29 查证）。原本守它的
-`tests/allocator_ownership_test.c` 注册在 custom 构建下，而 CUSTOM 分配器路径已于 `687418f`
-整条删除，该条件永不可达，测试里那套 `pool_alloc/pool_free` 也从没有任何入口能装上 ——
-它是个不可能失败的检查，已删。现存两个配置都观测不到违规：system 构建下 `uvrpc_free()`
-本就是 `free()`（跨堆不存在）；mimalloc 构建下 **静默** —— 实测 `mi_free()` 作用在
-`malloc()` 返回的指针上不报错、退出码 0。所以这条契约靠结构维持：改释放点时认
-`uvrpc_free_encoded()`，别认 `uvrpc_free()`；`uvrpc_encode_*()` 不是公开 API（在 `src/`
-而非 `include/`），风险封闭在仓库内部。
+**Nothing guards this boundary now, and a guard cannot be added** (checked 2026-10-29). The former guard, `tests/allocator_ownership_test.c`, was registered for custom builds, but the CUSTOM allocator path was removed entirely in `687418f`, so that condition is unreachable, and the test's `pool_alloc/pool_free` could never be installed by any entry point -- an impossible-to-fail check, now deleted. Neither surviving configuration can observe a violation: under the system build `uvrpc_free()` is `free()` anyway (no cross heap); under mimalloc it is **silent** -- measured, `mi_free()` on a `malloc()`-returned pointer does not error and exits 0. So the contract is maintained structurally: when changing a free site, recognize `uvrpc_free_encoded()`, not `uvrpc_free()`; `uvrpc_encode_*()` is not public API (it lives in `src/`, not `include/`), so the risk is contained inside the repo.
 
-**为什么不让 flatcc 走 `uvrpc_alloc`**：flatcc 以静态库 `deps/flatcc/lib/libflatcc.a` 的形式预先编译（`scripts/setup_deps.sh`），改它的分配器只能 (a) 在 `setup_deps.sh` 里给整个 builder.c 加 `-DFLATCC_REALLOC=uvrpc_realloc`，那会让 libflatcc.a 反向依赖 libuvrpc.a，而 `uvrpc_merged` 又把两者 `ar x` 折叠进同一个 `libuvrpc_full.a` —— GNU ld 对单个归档内的循环引用不保证收敛；或 (b) 在 `src/uvrpc_flatbuffers.c` 里照抄一份 `flatcc_builder_default_alloc` 改用 `uvrpc_realloc`，40 行会随 flatcc 上游演进而失同步。两者都比"用 `free()`"贵，且会让已生成的 client.c 与仓库例子（它们都写 `free()`）集体变成错的。**含义**：切换分配器（`system` / `mimalloc`）的用户不必担心 —— 框架自己的内存走所选分配器，帧缓冲走 libc，两条路径各自闭合。
+**Why not route flatcc through `uvrpc_alloc`**: flatcc is precompiled as the static library `deps/flatcc/lib/libflatcc.a` (`scripts/setup_deps.sh`), so changing its allocator would mean either (a) adding `-DFLATCC_REALLOC=uvrpc_realloc` for the whole builder.c in `setup_deps.sh`, which makes libflatcc.a depend back on libuvrpc.a -- and `uvrpc_merged` folds both into one `libuvrpc_full.a` with `ar x`, and GNU ld does not guarantee convergence on circular references within a single archive; or (b) copying `flatcc_builder_default_alloc` into `src/uvrpc_flatbuffers.c` with `uvrpc_realloc`, 40 lines that would drift out of sync as flatcc upstream evolves. Both cost more than "just use `free()`", and would make the generated client.c and the repo examples (all of which write `free()`) collectively wrong. **Implication**: users switching allocators (`system` / `mimalloc`) need not worry -- the framework's own memory uses the selected allocator and frame buffers use libc, each path closed on its own.
 
-字段命名曾踩坑：`params` → `data`（`f77d728`），改的是 schema 字段名，生成的 reader/builder 符号跟着变，DSL 与手写代码要同步。
+A naming pitfall from the past: `params` → `data` (`f77d728`); changing a schema field name changes the generated reader/builder symbols, so the DSL and hand-written code must be updated together.
 
 
 ## Timeline
@@ -102,4 +95,10 @@ data:   [ubyte]    // Request 的入参 / Response 的结果
   kind: decision
   summary: "第六个决策点仍在讲「mimalloc 与 custom 构建下就是跨堆释放」并把 allocator_ownership_test 当现存守护，还留着一句「自定义分配器的用户不必担心」。更正为当前事实：CUSTOM 路径已随 687418f 删除，该测试不可能失败已删；跨堆释放在两个现存配置下都观测不到（system 下不存在跨堆，mimalloc 下 mi_free() 对 malloc 指针静默、退出码 0，实测），契约靠 uvrpc_free_encoded() 的结构维持，且 uvrpc_encode_*() 不是公开 API。"
   source: "2026-10-29 mi_free(malloc()) 实测 + 删除失效门禁"
+  affects: [minimal-rpcframe-schema]
+
+- time: 2026-12-16T13:01:07
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [minimal-rpcframe-schema]

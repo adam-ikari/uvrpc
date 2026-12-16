@@ -5,61 +5,61 @@ category: decision
 status: active
 tags: [libuv, transport, udp, lifetime, api-design, identity]
 created: "2026-10-12T06:46:53"
-updated: "2026-12-16T07:00:51"
+updated: "2026-12-16T12:48:09"
 ---
 
 <!-- compiled_truth -->
-## 约束
+## Constraint
 
-一个回调把指针交给上层时，**上层通常会把它存起来**：存进表、下一次比对、或者寄回去当目的地。所以那个指针的寿命必须覆盖上层的全部用法，而不是只覆盖回调返回前。
+When a callback hands a pointer up, **the layer above usually stores it**: in a table, for the next comparison, or sends it back as a destination. So the pointer's lifetime must cover every use above, not just until the callback returns.
 
-libuv 的 recv 回调尤其容易踩：`uv__udp_recvmsg()`（`deps/libuv/src/unix/udp.c:213`）里 `struct sockaddr_storage peer;` 是**栈上局部**，第 267 行把 `&peer` 交给 `recv_cb`。它在回调返回后即失效。
+libuv's recv callback is especially prone: in `uv__udp_recvmsg()` (`deps/libuv/src/unix/udp.c:213`) `struct sockaddr_storage peer;` is a **stack local**, and line 267 hands `&peer` to `recv_cb`. It is invalid the moment the callback returns.
 
-## 症状：同步路径永远是对的
+## Symptom: the synchronous path is always right
 
-这是本类缺陷最坑的地方。**如果上层在同一个调用链里就把事情做完，指针还活着，一切正常。**
+That is the most insidious part of this class of bug. **If the layer above finishes the work within the same call chain, the pointer is still alive and everything works.**
 
-UDP 服务端的典型链路是同步的：
-`uv__udp_recvmsg` → `on_server_recv` → `server_recv_callback` → handler → `uvrpc_request_send_response` → `uvbus_send_to` → `udp_send_to`，全程仍在 `peer` 的栈帧内。于是回包**准确无误**，`test_udp` / `span_invariance` 全绿，valgrind 也全绿（栈帧虽死但内存仍映射，读到的是被复用的栈，valgrind 认为合法）。
+The typical UDP server chain is synchronous:
+`uv__udp_recvmsg` → `on_server_recv` → `server_recv_callback` → handler → `uvrpc_request_send_response` → `uvbus_send_to` → `udp_send_to`, all still inside `peer`'s stack frame. So replies are **exactly right**, `test_udp` / `span_invariance` are green, and so is valgrind (the frame is dead but the memory is still mapped; what is read is reused stack, which valgrind considers legal).
 
-**唯一的受害者是身份**：每个数据报、每个对端都解析到同一个栈槽，于是每个对端都和第一个记下来的比较相等。`uvrpc_server_get_client_count()` 对任意数量的 UDP 客户端**恒返回 1**，而 `max_clients` 正是拿这个数字当闸门——闸门骑在一个只能是 1 的数上。
+**The only victim is identity**: every datagram and every peer resolve to the same stack slot, so every peer compares equal to the first one recorded. `uvrpc_server_get_client_count()` **always returns 1** for any number of UDP clients, and `max_clients` uses that number as its gate — a gate riding on a number that can only be 1.
 
-**结论：这类缺陷只能靠针对性断言测试抓。** valgrind / ASan 结构上都看不见（libuv 预编译未插桩，ASan 的 `detect_stack_use_after_return` 也插不进去）。`udp_client_identity` 修前修后是 187 个测试里**唯一**红的一个。
+**Conclusion: this class can only be caught by targeted assertion tests.** valgrind / ASan are structurally blind here (libuv is precompiled and uninstrumented, and ASan's `detect_stack_use_after_return` cannot be inserted either). Before and after the fix, `udp_client_identity` was the **only** red test of 187.
 
-## 现行做法
+## Current approach
 
-**不要交出临时存储，交出自己拥有的那一份。** UDP transport 本来就有一份稳定且按对端唯一的副本：`client_addrs[]`（为 broadcast 而建，正是那段扫描循环在填它）。所以把扫描得到的**槽位下标**留下来，交 `&client_addrs[peer_idx]`：
+**Don't hand out temporary storage; hand out the copy you own.** The UDP transport already has a stable copy that is unique per peer: `client_addrs[]` (built for broadcast, and it is exactly the scan loop that fills it). So keep the **slot index** the scan found and hand out `&client_addrs[peer_idx]`:
 
-- **稳定**：堆上，和 server 同寿。
-- **按对端唯一**：不同对端进不同槽。
-- **仍可当地址用**：`udp_send_to` 照旧把它 cast 成 `sockaddr*`。
+- **Stable**: on the heap, lives as long as the server.
+- **Unique per peer**: different peers go into different slots.
+- **Still usable as an address**: `udp_send_to` casts it to `sockaddr*` as before.
 
-槽满时**交 `NULL` 而不是退回 `addr`**——退回等于把悬垂指针重新塞进上层的表里。`uvrpc_response_send()` 判到 NULL 返回 `UVRPC_ERROR_INVALID_PARAM`，干净地失败。
+When the slots are full, hand out **`NULL` instead of falling back to `addr`** — a fallback would stuff the dangling pointer back into the upper layer's table. `uvrpc_response_send()` sees NULL and returns `UVRPC_ERROR_INVALID_PARAM`, a clean failure.
 
-分配侧的保证要一起看：`client_addrs` 按 `max_clients`（UDP 固定 1024）一次 `calloc`，而写入侧的上界是同一个 `max_clients`，所以**指针永不因 realloc 失效**。改这块时这两处必须保持一致，否则就是新的悬垂。
+Read the allocation side together: `client_addrs` is `calloc`ed once for `max_clients` (UDP fixes it at 1024), and the write side is bounded by the same `max_clients`, so **the pointers never go stale through realloc**. These two must stay consistent when this code changes, otherwise it is a new dangling pointer.
 
-## 与 [[server-client-accounting-needs-identity-removal]] 的关系
+## Relation to [[server-client-accounting-needs-identity-removal]]
 
-两页是同一件事的两半：
+Two pages, two halves of one thing:
 
-- 那页说**上层按身份记账，所以删除通知必须带身份**。
-- 这页说**身份本身必须是能被保存的那种东西**。
+- That page says **the layer above accounts by identity, so removal notifications must carry identity**.
+- This page says **identity itself must be the kind of thing that can be stored**.
 
-顺序上先有这页——如果 `client_ctx` 交上去的是临时存储，那么那页辛苦维护的台账表里存的全是悬垂指针，压缩、比对、通知都建立在沙上。
+This page comes first in order: if `client_ctx` handed up temporary storage, the ledger that page carefully maintains would be full of dangling pointers, and compaction, comparison and notification would all rest on sand.
 
-## 证据（2026-10-12）
+## Evidence (2026-10-12)
 
-门禁 `tests/acceptance/udp_client_identity.c`：单 loop 上一个 UDP 服务端 + 两个独立 UDP 客户端，各打一次 `ping`。修前唯一红的是 `FAIL: a second peer is counted apart from the first`，exit 1；两条连接、两次调用、两次回包、以及 `count == 1` 那半**全部通过**——和上面"同步路径是对的"完全吻合。修后全绿。
+Gate `tests/acceptance/udp_client_identity.c`: one UDP server and two independent UDP clients on a single loop, each sending one `ping`. Before the fix the only red was `FAIL: a second peer is counted apart from the first`, exit 1; both connections, both calls, both replies and the `count == 1` half **all passed** — exactly matching "the synchronous path is right" above. All green after the fix.
 
-回归：只把 `recv_cb` 的第 3 参数改回 `(void*)addr` → 187 个测试里**恰好这一个**红。
+Regression: change only `recv_cb`'s 3rd argument back to `(void*)addr` → **exactly that one** test is red out of 187.
 
-验证：187/187 ctest、ASan 183/183、UBSan 183/183、valgrind 于 `udp_client_identity` / `client_churn` / `client_teardown` 全 0。
+Verification: 187/187 ctest, ASan 183/183, UBSan 183/183, valgrind 0 on `udp_client_identity` / `client_churn` / `client_teardown`.
 
-## 空闲过期（2026-11-23）
+## Idle expiry (2026-11-23)
 
-UDP 的 `client_addrs` 不再只增不减。`uvbus_transport_udp.c` 用 `client_active[]` / `client_last_seen[]` 标记槽位与最后活跃时间，`uv_timer_t` 周期性过期；超时先经 `conn_close_cb` 通知上层删除 `client_ctx` 身份，再把槽位标为空闲。槽位地址本身从不移动或 realloc —— `&client_addrs[i]` 是上层存下的身份，压缩数组会静默改绑。`udp_send_to()` 现在拒绝不在活跃槽内的 target，`udp_broadcast()` 只发给活跃 peer。默认 60s，`UVRPC_UDP_PEER_IDLE_MS` 只为测试提供确定性。
+UDP's `client_addrs` no longer only grows. `uvbus_transport_udp.c` uses `client_active[]` / `client_last_seen[]` to mark slots and their last activity, and a `uv_timer_t` expires them periodically; on timeout the layer above is first notified through `conn_close_cb` to remove the `client_ctx` identity, and only then is the slot marked idle. The slot addresses themselves never move and are never realloc'd — `&client_addrs[i]` is an identity stored by the layer above, and compacting the array would silently rebind it. `udp_send_to()` now refuses targets not in an active slot, and `udp_broadcast()` only sends to active peers. Default 60s; `UVRPC_UDP_PEER_IDLE_MS` exists only for deterministic tests.
 
-门禁 `tests/acceptance/udp_peer_expiry.c`：`max_clients=1`，一个客户端发完便静默；过期后 `uvrpc_server_get_client_count()` 降到 0，第二个客户端拿到复用槽并成功回包。修正前计数永远停在 1，第二个客户端被 `max_clients` 拒绝。全量 206/206。
+Gate `tests/acceptance/udp_peer_expiry.c`: `max_clients=1`, one client sends and then goes silent; after expiry `uvrpc_server_get_client_count()` drops to 0, and a second client gets the reused slot and receives a successful reply. Before the fix the count stayed at 1 forever and the second client was refused by `max_clients`. Full run 206/206.
 
 
 ## Timeline
@@ -164,4 +164,10 @@ UDP 的 `client_addrs` 不再只增不减。`uvbus_transport_udp.c` 用 `client_
   kind: evidence
   summary: "2026-12-16: total_cancelled 无写入点（无取消 API）。头文件注明恒为 0，get_stats 显式置 0。220/220"
   source: "2026-12-16 Quadra 任务 / stats"
+  affects: [callback-must-not-lend-borrowed-storage]
+
+- time: 2026-12-16T12:48:09
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [callback-must-not-lend-borrowed-storage]

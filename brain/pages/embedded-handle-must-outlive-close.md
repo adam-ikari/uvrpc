@@ -5,54 +5,54 @@ category: decision
 status: active
 tags: [libuv, memory-safety, teardown, valgrind, transport]
 created: "2026-10-11T05:24:18"
-updated: "2026-10-17T18:24:03"
+updated: "2026-12-16T12:54:55"
 ---
 
 <!-- compiled_truth -->
-## 约束
+## Constraint
 
-堆上结构体**内嵌** `uv_*_t` handle 时，`uv_close()` 只把 close **入队**：libuv 会继续持有指向该 handle 的指针，直到后续某个 loop turn 真正执行它。因此这种结构体**不能在 `uv_close()` 之后立刻 `free()`**——释放必须挂到 close 回调上。
+When a heap struct **embeds** a `uv_*_t` handle, `uv_close()` only **queues** the close: libuv keeps holding a pointer to that handle until a later loop turn actually executes it. Such a struct **must not be `free()`d right after `uv_close()`** — the free must be attached to the close callback.
 
-`uv_close(..., NULL)` 就是放弃这个信号。全库扫过一次 `uv_close(.*NULL)`，共 14 处：**11 处后面紧跟 `uvrpc_free()`**（IPC 6 处 + TCP 5 处），全部是本缺陷；余下 3 处是 primitives（promise / semaphore / waitgroup），它们入队后并不释放宿主，且常规调用方在 `main()` 作用域、循环还会继续转，不在其列。**2026-10-11 修完后，src/ 里已无一处 `uv_close(..., NULL)` 伴随立即释放。**
+`uv_close(..., NULL)` throws that signal away. One sweep of `uv_close(.*NULL)` over the library found 14 sites: **11 followed by `uvrpc_free()`** (6 IPC + 5 TCP), all this defect; the other 3 are in primitives (promise / semaphore / waitgroup), which do not free their host after queueing, and whose normal callers live in `main()` scope where the loop keeps turning, so they are out of scope. **After the 2026-10-11 fix, src/ contains no `uv_close(..., NULL)` followed by an immediate free.**
 
-## 证据（2026-10-11）
+## Evidence (2026-10-11)
 
-两个新门禁（均 valgrind `--error-exitcode=9`）：
+Two new gates (both valgrind `--error-exitcode=9`):
 
-- `tests/acceptance/client_teardown.c` → `client_teardown_memcheck`，修前 **51 次 invalid access**，按块分三类：
-  - **344/352 字节** = `uvasync_scheduler_t`（semaphore + waitgroup 各嵌 `uv_async_t`）：`uvasync_scheduler_destroy()` 入队后立刻 `UVASYNC_FREE`。`uvrpc_client_free()` 之后**第一次** `uv_run()` 就读它——修前 `await_span` 单测就 88 次。
-  - **65,928 字节** = `uvbus_ipc_client_t`（内含 64KB `read_buffer`）：`ipc_disconnect()` 的 client 分支。
-  - **304 字节** = `uvbus_ipc_server_t`（内嵌 `listen_pipe`）：同函数的 server 分支。
-- `tests/acceptance/listen_failure.c` → `listen_failure_memcheck`，修前 **15 次**（296 字节 = `uvbus_tcp_server_t`）。只覆盖**错误路径**中的 bind 失败：TCP 用「两个 server 抢同一个端口」（EADDRINUSE），IPC 用「socket 路径的父目录不存在」。
+- `tests/acceptance/client_teardown.c` → `client_teardown_memcheck`, **51 invalid accesses** before the fix, in three classes by block:
+  - **344/352 bytes** = `uvasync_scheduler_t` (semaphore + waitgroup each embed a `uv_async_t`): `uvasync_scheduler_destroy()` queued the close then immediately `UVASYNC_FREE`d. The **first** `uv_run()` after `uvrpc_client_free()` reads it — the `await_span` unit test alone had 88 before the fix.
+  - **65,928 bytes** = `uvbus_ipc_client_t` (containing a 64KB `read_buffer`): the client branch of `ipc_disconnect()`.
+  - **304 bytes** = `uvbus_ipc_server_t` (embedding `listen_pipe`): the server branch of the same function.
+- `tests/acceptance/listen_failure.c` → `listen_failure_memcheck`, **15** before the fix (296 bytes = `uvbus_tcp_server_t`). It only covers the bind failure in the **error path**: TCP via "two servers fighting over one port" (EADDRINUSE), IPC via "the parent directory of the socket path does not exist".
 
-三类**行为上完全无症状**：块仍被映射、未被复用，读到的是陈旧但可读的内存。所以从来不会崩，只能靠 valgrind 抓——plain 跑两种状态都是 OK。ASan 在本仓库对这类缺陷是瞎的（libuv 是预编译未插桩的静态库），valgrind 才是门禁。
+All three classes are **completely symptom-free behaviourally**: the block is still mapped, not reused, and what is read is stale but readable memory. So it never crashes, and only valgrind catches it — plain runs are OK in both states. ASan is blind to this class in this repo (libuv is a precompiled, uninstrumented static library); valgrind is the gate.
 
-## 否决过的做法：在 teardown 里"排空 loop"
+## Rejected approach: "draining the loop" in teardown
 
 ```c
-uv_run(scheduler->ctx->loop, UV_RUN_NOWAIT);   /* 试过，错的 */
+uv_run(scheduler->ctx->loop, UV_RUN_NOWAIT);   /* tried, wrong */
 UVASYNC_FREE(scheduler);
 ```
 
-两条独立理由都让它不成立：
+Two independent reasons rule it out:
 
-1. `uv_run()` 在 `loop->stop_flag != 0` 时**整段 while 被跳过**，而该标志只在函数末尾才清零（`deps/libuv/src/unix/core.c`）。`uvrpc_await()` 经由 `uv_stop()` 把它留成 1，于是排空**恰好在最需要它的地方静默变成 no-op**；Release 下 `await_span` / `span_invariance` 直接 SIGSEGV，Debug 却通过。
-2. 标志为 0 时它真的会跑，于是驱动 uvbus 自己排队的 close，而 `uvbus_free()` 还没跑——等于在一个拆到一半的对象上重入 `client_destroy()`。
+1. When `loop->stop_flag != 0`, `uv_run()` **skips the whole while body**, and that flag is only cleared at the end of the function (`deps/libuv/src/unix/core.c`). `uvrpc_await()` leaves it at 1 via `uv_stop()`, so the drain **silently becomes a no-op exactly where it is most needed**; in Release `await_span` / `span_invariance` segfault directly, while Debug passes.
+2. When the flag is 0 it really runs, driving uvbus's own queued closes while `uvbus_free()` has not run yet — i.e. re-entering `client_destroy()` on a half-dismantled object.
 
-## 现行做法
+## Current approach
 
-**倒计时**：结构体加 `pending_closes`，先 `uv_close(handle, cb)` 再跑原有的 `*_cleanup()`（它们 `uv_is_closing()` 判到已关闭会跳过自己的入队，但记账照做），最后一个 close 回调释放整块。内嵌**两个** handle 就必须倒计时；只挂一个回调，会在第一个 fire 后仍留下第二个指向已释放块。
+**Countdown**: the struct gains `pending_closes`; `uv_close(handle, cb)` runs first, then the existing `*_cleanup()`s (they see `uv_is_closing()` and skip their own queueing, but the accounting is still done), and the last close callback frees the whole block. Embedding **two** handles forces a countdown; with only one callback, the second handle still points into a freed block after the first fires.
 
-**owner 怎么恢复：**
+**How to recover the owner:**
 
-- 默认用 **`offsetof`**，不碰 `handle->data`。`data` 指向 semaphore / transport，`semaphore_async_callback()`、`on_server_connection()` 要读它，而 `uv_close()` 到 close 实际执行之间，**已 signalled 的 async / accept 事件仍可能派发**——此时改 `data` 会把 scheduler 当 semaphore 交给回调。IPC 六处走的是这条。
-- **例外**：若能证明读 `data` 的那个回调已不可能再触发，就地 re-point 并复用既有回调更省代码。TCP 的 `tcp_disconnect` 早就是这么做的（还留了注释说明时机），本仓库 5 处错误路径沿用同一写法：bind 失败时压根没 listen，listen 失败时 `uv_listen` 已返回错、connection callback 没被 arm，两者都够不到 `on_server_connection()`。
+- By default use **`offsetof`** and leave `handle->data` alone. `data` points at the semaphore / transport and is read by `semaphore_async_callback()`, `on_server_connection()`; between `uv_close()` and the close actually executing, **already-signalled async / accept events can still be dispatched** — rewriting `data` then would hand the scheduler to a callback as if it were a semaphore. The six IPC sites take this route.
+- **Exception**: when it can be proven that the callback reading `data` can no longer fire, re-pointing in place and reusing the existing callback is less code. TCP's `tcp_disconnect` already did this (with a comment on the timing), and the 5 error paths in this repo follow the same pattern: on bind failure nothing was listening, and on listen failure `uv_listen` already returned an error and the connection callback was never armed, so neither can reach `on_server_connection()`.
 
-## 遗留
+## Leftover
 
-`listen_failure` 只能覆盖 5 个 TCP 错误路径里的 bind 一处；realloc / listen / read_start / accept 四条仍无测试可达，靠的是与 bind 同形的机械改动。
+`listen_failure` can only cover the bind case out of the 5 TCP error paths; realloc / listen / read_start / accept remain unreachable by tests and rely on mechanical changes identical in form to bind.
 
-调用方契约：`uvasync_scheduler_destroy()` 之后 `scheduler` 立即不可用，但**它所在的 loop 必须继续转**，否则那块内存永远不释放。
+Caller contract: after `uvasync_scheduler_destroy()` the `scheduler` is immediately unusable, but **the loop it lives on must keep turning**, otherwise that memory is never freed.
 
 
 ## Timeline
@@ -79,4 +79,10 @@ UVASYNC_FREE(scheduler);
   kind: evidence
   summary: "vtable 的 disconnect 从两个方向可达：总线 disconnect 一次、vtable free 出栈时再一次——uvrpc_client_free() 的常规路径两条都会走到（client_destroy 先 uvrpc_client_disconnect 再 uvbus_free）。所以第二遍必须按构造是 no-op。五个驱动都靠\"置空 impl 指针\"实现；TCP 的 client 分支还额外用 uv_is_closing() 兜一层，并有一个 else 分支就地释放。置空是承重的：拔掉 IPC 的置空，新门禁 teardown_orders 在第一行 IPC 就死（libuv 里同一个 pipe 二次 close）。"
   source: "2026-10-17 tests/acceptance/teardown_orders.c（20 行 = 5 传输 × 4 释放顺序）"
+  affects: [embedded-handle-must-outlive-close]
+
+- time: 2026-12-16T12:54:55
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [embedded-handle-must-outlive-close]

@@ -5,29 +5,29 @@ category: decision
 status: active
 tags: [server, routing, correctness]
 created: "2026-11-26T09:22:27"
-updated: "2026-11-26T09:22:27"
+updated: "2026-12-16T12:49:19"
 ---
 
 <!-- compiled_truth -->
-## 缺陷与判据
+## Defect and criterion
 
-方法名大小写不敏感这条契约，`server_recv_callback` 在查找时守住了（`uvrpc_server.c:201-215` 把入站名小写化后 `HASH_FIND_STR`），但 `uvrpc_server_register` 的查重用的是原始大小写（旧 `:425`），存储用小写（旧 `:445`）。判据：先注册 `echo` 再注册 `Echo` 必须返回 `UVRPC_ERROR_ALREADY_EXISTS`；否则第二次静默加入另一个比较相等的 key，路由被后注册的 handler 接管。
+The contract that method names are case-insensitive was honoured by `server_recv_callback` at lookup time (`uvrpc_server.c:201-215` lowercases the inbound name then `HASH_FIND_STR`), but `uvrpc_server_register`'s duplicate check used the original case (old `:425`) while storage used lowercase (old `:445`). Criterion: registering `echo` and then `Echo` must return `UVRPC_ERROR_ALREADY_EXISTS`; otherwise the second silently adds another key that compares equal, and routing is taken over by the later-registered handler.
 
-探针实测（修前）：`reg lowercase 'echo' first: 0` / `reg uppercase 'Echo' second: 0` —— 两次都成功。这是库自身正确性缺陷，与微服务/框架无关。
+Probe measurement (before fix): `reg lowercase 'echo' first: 0` / `reg uppercase 'Echo' second: 0` — both succeeded. This is a correctness defect of the library itself, unrelated to microservices/frameworks.
 
-## 修法
+## Fix
 
-`src/uvrpc_server.c` 把小写化提前，查重和插入共用同一份 `method_lower`；`HASH_FIND_STR(server->handlers, method_lower, entry)`。存储契约不变（仍是小写名）。任何分配失败都先释放 `method_lower`。
+In `src/uvrpc_server.c` the lowercasing is moved earlier, so the duplicate check and the insertion share the same `method_lower`; `HASH_FIND_STR(server->handlers, method_lower, entry)`. The storage contract is unchanged (still lowercase names). Any allocation failure frees `method_lower` first.
 
-## 验证
+## Verification
 
-- 探针（修后）：0 / -13（UVRPC_ERROR_ALREADY_EXISTS=-13）
-- `failure_modes.c` 的 `case_local_error_codes` 加三条断言：精确重复、先小写后大写、先大写后小写。
-- 负控：把查重改回原始 `method` → 两条 case-variant 断言 FAIL；恢复后 207/207 ctest 全绿。
+- Probe (after fix): 0 / -13 (UVRPC_ERROR_ALREADY_EXISTS=-13)
+- `failure_modes.c`'s `case_local_error_codes` gains three assertions: exact duplicate, lowercase then uppercase, uppercase then lowercase.
+- Negative control: revert the duplicate check to the original `method` → the two case-variant assertions FAIL; restored, 207/207 ctest all green.
 
-## 边界
+## Boundary
 
-只对服务端 method 注册生效。per-call timeout、重试语义、服务发现属框架/网关层 Non-goal（见 [[tls-auth-deferred]] 与 root `background`），本轮不动。
+Applies only to server method registration. Per-call timeout, retry semantics and service discovery are framework/gateway-layer Non-goals (see [[tls-auth-deferred]] and the root `background`), untouched this round.
 
 
 ## Timeline
@@ -48,4 +48,10 @@ updated: "2026-11-26T09:22:27"
   kind: evidence
   summary: "负控：查重改回原始大小写时两条大小写变体断言失败；探针修后 0/-13，全量 207/207"
   source: "2026-11-26 failure_modes + register_probe"
+  affects: [case-insensitive-handler-registration]
+
+- time: 2026-12-16T12:49:19
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [case-insensitive-handler-registration]

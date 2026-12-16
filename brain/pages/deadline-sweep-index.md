@@ -5,33 +5,36 @@ category: decision
 status: active
 tags: [client, timeout, performance]
 created: "2026-11-24T14:45:35"
-updated: "2026-12-16T09:18:44"
+updated: "2026-12-16T12:53:28"
 ---
 
 <!-- compiled_truth -->
-## 问题与判据
+## Problem and criterion
 
-`uvrpc_client_call_no_retry_internal()` 每次调用 `sweep_expired_pending()`，而默认
-`max_pending_callbacks = 1<<16`。即使没有到期项，也全扫 65,536 个槽。callgrind 显示该函数占
-**96.9% 指令**（200 次 tcp 请求，576M / 595M Ir）；把 sweep 关掉后同机 tcp 从约 70 us 降到约 24 us。
-失败判据写死为：同机 5×100k 交错 A/B 的中位数降幅 ≥ 20%（大于已记录的约 13% 主机漂移）。
+`uvrpc_client_call_no_retry_internal()` calls `sweep_expired_pending()` on every call, and the default
+`max_pending_callbacks = 1<<16`. Even with nothing expired it scans all 65,536 slots. callgrind showed the function
+accounting for **96.9% of instructions** (200 tcp requests, 576M / 595M Ir); with the sweep disabled, tcp on the same
+machine dropped from about 70 us to about 24 us. The failure criterion was fixed in advance: a median reduction
+of ≥ 20% in an interleaved A/B of 5×100k on the same machine (greater than the recorded ~13% host drift).
 
-## 修法（最小机制）
+## Fix (minimal mechanism)
 
-在 `uvrpc_client_t` 里加两个字段：`sweep_active_deadlines`（活期限数）与
-`sweep_min_deadline_ms`（最早期限；UINT64_MAX=无、0=未知待校验）。所有取/放槽路径统一走
-`pending_slot_take()` / `pending_slot_release()`，插入时 O(1) 更新索引，释放最早项时把最小值置 0
-强制下一次校验扫描。sweep 入口先查 `active==0` 或 `min>now`，不满足才做原来的全环扫描，并在扫描中重算最小值；
-批量满 32 提前退出时最小值置 0。语义不变：仍先全部摘链再调回调，支持回调重入。
+Add two fields to `uvrpc_client_t`: `sweep_active_deadlines` (number of live deadlines) and
+`sweep_min_deadline_ms` (earliest deadline; UINT64_MAX=none, 0=unknown, needs validation). All take/release slot
+paths go through `pending_slot_take()` / `pending_slot_release()`, updating the index in O(1) on insertion, and
+releasing the earliest entry sets the minimum to 0 to force a validation scan next time. The sweep entry point
+first checks `active==0` or `min>now`, and only otherwise does the original full-ring scan, recomputing the minimum
+during it; if a batch of 32 exits early, the minimum is set to 0. Semantics are unchanged: everything is still
+unlinked before callbacks run, and callback reentrancy is still supported.
 
-## 验证与证据等级
+## Verification and evidence grade
 
-- 负控：把 sweep 改成直接 return，`call_timeout_test` 报 4 项失败（正常版 OK）。这是"测试能拦住东西"的证据。
-- 回归：system allocator、Release、`UVRPC_BUILD_TESTS=ON`，ctest **206/206** 通过。
-- 实测（证据等级：本机实测，交错 A/B，非 CI）：old 75.03 us → new 27.76 us，中位数 -63%；
-  与 gRPC 同会话交错 27.98 vs 72.04 us（2.57x），峰值 RSS 3,180 vs 11,488 KiB（3.6x）。
-- 未采纳：`uv_try_write` 快路径单独测仅约 5%，增加部分写/所有权复杂度，按奥卡姆不叠加第二个机制。
-- 未跑：CI runner 数字；本机 sandbox-001 虚拟化共享，load 曾 16 且 gRPC spread 3.6x，那次不用。
+- Negative control: make the sweep simply return → `call_timeout_test` reports 4 failures (the normal version is OK). This is the evidence that "the test can catch something".
+- Regression: system allocator, Release, `UVRPC_BUILD_TESTS=ON`, ctest **206/206** pass.
+- Measured (evidence grade: measured on this machine, interleaved A/B, not CI): old 75.03 us → new 27.76 us, median -63%;
+  interleaved with gRPC in the same session, 27.98 vs 72.04 us (2.57x), peak RSS 3,180 vs 11,488 KiB (3.6x).
+- Not adopted: the `uv_try_write` fast path measured only about 5% on its own and adds partial-write/ownership complexity, so by Occam no second mechanism is stacked on.
+- Not run: CI runner numbers; this machine is a virtualized shared sandbox (load once reached 16 and gRPC spread was 3.6x), so that run was discarded.
 
 
 ## Timeline
@@ -70,4 +73,10 @@ updated: "2026-12-16T09:18:44"
   kind: evidence
   summary: "2026-12-16: get_pending_count 含已过期未回收的槽位，非存活信号；头文件已注明。223/223"
   source: "2026-12-16 Quadra 任务 / pending count docs"
+  affects: [deadline-sweep-index]
+
+- time: 2026-12-16T12:53:28
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [deadline-sweep-index]

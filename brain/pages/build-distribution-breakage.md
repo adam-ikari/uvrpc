@@ -5,80 +5,80 @@ category: decision
 status: active
 tags: [build, ci, submodules]
 created: "2026-09-28T16:50:36"
-updated: "2026-11-10T00:00:15"
+updated: "2026-12-16T12:44:50"
 ---
 
 <!-- compiled_truth -->
-## 断点根因（2026-09-28 切片1）
+## Root causes of the breakage (2026-09-28, slice 1)
 
-任何人（含 CI）克隆 uvrpc 后都无法按 README 构建，四条独立断点：
+After cloning uvrpc, nobody (CI included) could build it per the README. Four independent breakages:
 
-1. **`cmake/Dependencies.cmake` 从未入库** —— `CMakeLists.txt` 强制 `include()` 它，但 `.gitignore` 的裸 `*.cmake` 规则把它静默排除，`git log --all -- cmake/` 为空。CI 曾报"107/107 通过"，其实依赖作者机器上的未跟踪文件。修复同时需加 `!cmake/*.cmake` 例外，否则补了文件仍不被跟踪。
-2. **libuv/flatcc 的 gitlink 指向幽灵提交**（`d1f647d` 记录、上游从未 push），`git submodule update` 报 `not our ref`。重新钉到真实 tag：flatcc `v0.6.1`、libuv `v1.47.0`（选 1.47 而非 1.53，因 examples 依赖 `uv_loop_init` 旧语义）。
-3. **`deps/mimalloc` 的 gitlink 在 `d1f647d` 被误删**（`.gitmodules` 仍声明），而默认分配器是 mimalloc → 默认构建必挂。重新加回并钉 `v2.2.7-37`（`8ff03b63`，从 `main` 可达）。
-4. `build.sh`/`scripts/setup_deps.sh`/`tools/GENERATOR_QUICK.md`/`LICENSE` 被文档引用却不存在；`pyproject.toml` 的 `uvrpc-gen` entry 指向不存在的模块。
+1. **`cmake/Dependencies.cmake` was never committed** — `CMakeLists.txt` force-`include()`s it, but `.gitignore`'s bare `*.cmake` rule silently excluded it, and `git log --all -- cmake/` was empty. CI once reported "107/107 passed", actually against an untracked file on the author's machine. The fix also needs a `!cmake/*.cmake` exception, otherwise adding the file still leaves it untracked.
+2. **libuv/flatcc gitlinks pointed at ghost commits** (recorded in `d1f647d`, never pushed upstream), so `git submodule update` failed with `not our ref`. Re-pinned to real tags: flatcc `v0.6.1`, libuv `v1.47.0` (1.47 rather than 1.53 because the examples rely on the old semantics of `uv_loop_init`).
+3. **The `deps/mimalloc` gitlink was accidentally deleted in `d1f647d`** (while `.gitmodules` still declared it), and the default allocator is mimalloc → the default build was guaranteed to fail. Added back and pinned to `v2.2.7-37` (`8ff03b63`, reachable from `main`).
+4. `build.sh`/`scripts/setup_deps.sh`/`tools/GENERATOR_QUICK.md`/`LICENSE` were referenced by docs but did not exist; `pyproject.toml`'s `uvrpc-gen` entry pointed at a nonexistent module.
 
-## 依赖 pin 与构建契约（durable）
+## Dependency pins and build contract (durable)
 
-- **flatcc 必须 `-fPIC` 且安装到 `deps/flatcc/{bin,lib,include}`** —— `uvrpc_shared` 链它；非 PIC 会在 `uvrpc.so` 链接期报 `R_X86_64_PC32 ... recompile with -fPIC`。`find_program(FLATCC_COMPILER)` 优先 `deps/flatcc/bin`。
-- **mimalloc 只在 `UVRPC_ALLOCATOR_DEFAULT=mimalloc` 时查找**，vendored-only（历史契约如此）。
-- **子模块必须 `--force`**：被中断的操作会留下只有 `.git` 的空树，`git submodule update` 会跳过它们（HEAD 已匹配却无文件）——`deps/gtest`、`deps/uthash` 就是这样，需 `--force` 或 `git checkout -f`。
-- **本地 `git clone` 会复制 HEAD，不复制暂存内容**；验证未提交改动要用 `git diff HEAD --binary` 叠加到干净 `git worktree`，不能直接克隆。
-- **覆盖查找路径的缓存变量名是 `LIBUV_INSTALL_DIR` / `FLATCC_INSTALL_DIR` / `MIMALLOC_INSTALL_DIR`**（不是 `*_ROOT`）。文档若写错名字，读者会以为自己配好了依赖而 configure 仍在 flatcc 处失败。
+- **flatcc must be built `-fPIC` and installed to `deps/flatcc/{bin,lib,include}`** — `uvrpc_shared` links it; non-PIC gives `R_X86_64_PC32 ... recompile with -fPIC` at `uvrpc.so` link time. `find_program(FLATCC_COMPILER)` prefers `deps/flatcc/bin`.
+- **mimalloc is only searched when `UVRPC_ALLOCATOR_DEFAULT=mimalloc`**, vendored-only (a long-standing contract).
+- **Submodules must be updated with `--force`**: an interrupted operation can leave a tree containing only `.git`, and `git submodule update` skips those (HEAD matches yet there are no files) — this is how `deps/gtest` and `deps/uthash` were left, needing `--force` or `git checkout -f`.
+- **A local `git clone` copies HEAD, not the staging area**; to verify uncommitted changes, apply `git diff HEAD --binary` onto a clean `git worktree`, do not clone directly.
+- **The cache variable names that override the search paths are `LIBUV_INSTALL_DIR` / `FLATCC_INSTALL_DIR` / `MIMALLOC_INSTALL_DIR`** (not `*_ROOT`). If the docs use the wrong name, readers think dependencies are set up while configure still fails at flatcc.
 
-## 文档站点的同类断点（2026-09-29 已修）
+## The same kind of breakage in the docs site (fixed 2026-09-29)
 
-`docs/node_modules/` 曾有 1703 个被提交的文件，而 `.gitignore:3` 的裸 `dist/` 规则把每个 npm 包的可执行载荷排除在提交之外 —— **入库的 node_modules 只剩元数据**。实测 56 个包缺 `dist`，含 `vitepress`（缺 `dist/node/cli.js`）、`vite`、`vue`、全部 `@vue/*`、`@shikijs/*`。结果 `npm run docs:build` 在干净克隆上直接 `ERR_MODULE_NOT_FOUND`，而 `npm install` 因 lockfile 完整性校验通过会报 "up to date" 且不补齐 —— 极易被误判成环境坏了。诊断办法：对每个 `node_modules/*/package.json` 检查其 `main`/`module`/`exports` 里以 `./dist` 开头的目标是否存在。
+`docs/node_modules/` had 1703 committed files, while `.gitignore:3`'s bare `dist/` rule excluded every npm package's executable payload from the commit — **the committed node_modules was metadata only**. 56 packages were measured to lack `dist`, including `vitepress` (missing `dist/node/cli.js`), `vite`, `vue`, all `@vue/*`, all `@shikijs/*`. As a result `npm run docs:build` failed on a clean clone with `ERR_MODULE_NOT_FOUND`, while `npm install` reported "up to date" because the lockfile integrity check passed and never restored the files — easily misdiagnosed as a broken environment. Diagnostic: for each `node_modules/*/package.json`, check whether the targets starting with `./dist` in `main`/`module`/`exports` exist.
 
-已按"从版本控制移除"处理：`git rm -r --cached docs/node_modules`（本地文件保留），`.gitignore` 原本就有 `docs/node_modules/`（对已跟踪文件无效，现在生效）。`deploy-docs.yml` 一直用 `npm ci`，所以 CI 侧无需改动 —— 也就是说 GitHub Pages 上的站点从来不是从这个 node_modules 构建出来的。
+Handled by "remove from version control": `git rm -r --cached docs/node_modules` (local files kept); `.gitignore` already had `docs/node_modules/` (ineffective for tracked files, effective now). `deploy-docs.yml` always used `npm ci`, so nothing changed on the CI side — meaning the GitHub Pages site was never built from this node_modules.
 
-同批删除的还有 `docs/doxygen/`（579 个提交进仓库的生成 HTML，还在描述切片 1 前就删掉的死层）。`docs/Doxyfile` 保留，按需本地生成，`.gitignore` 加了 `docs/doxygen/`。
+Deleted in the same batch: `docs/doxygen/` (579 generated HTML files committed into the repo, describing a dead layer already removed before slice 1). `docs/Doxyfile` is kept and generated locally on demand; `docs/doxygen/` was added to `.gitignore`.
 
-**教训（适用于整个仓库）**：`.gitignore` 的 `dist/` 同时命中 C++ 侧产物目录与 npm 包载荷目录。凡是"入库路径里含 dist/ 的内容"都要怀疑被静默截断过；验证分发必须从干净克隆重跑，不能用工作区既有产物。
+**Lesson (applies to the whole repo)**: `.gitignore`'s `dist/` matches both the C++ artifact directory and npm package payload directories. Anything "committed under a path containing dist/" should be suspected of having been silently truncated; verifying a distribution must be re-run from a clean clone, never from existing workspace artifacts.
 
-## 工具链天花板会在 vendored 依赖下面移动（2026-10-28）
+## Toolchain ceilings move underneath vendored dependencies (2026-10-28)
 
-GitHub runner 镜像升到 CMake ≥ 4.0，删掉了对 `cmake_minimum_required(VERSION < 3.5)` 的兼容。flatcc v0.6.1 声明的是 2.8（`deps/flatcc/CMakeLists.txt:5`），于是 `scripts/setup_deps.sh` 的 flatcc 配置步骤硬失败，而**每一个 CI job 都调这个脚本**，整条流水线一起红 —— 10-25 那次 scheduled benchmark 只是最先撞上的。本地 cmake 3.31.10 对同一个下限**只警告不报错**，所以「家里绿、runner 红」是这一类的固定特征。
+GitHub runner images were upgraded to CMake ≥ 4.0, which dropped compatibility with `cmake_minimum_required(VERSION < 3.5)`. flatcc v0.6.1 declares 2.8 (`deps/flatcc/CMakeLists.txt:5`), so the flatcc configure step in `scripts/setup_deps.sh` failed hard, and since **every CI job calls that script**, the whole pipeline went red together — the scheduled benchmark run of 10-25 was merely the first to hit it. Local cmake 3.31.10 only **warns** at the same floor, so "green at home, red on the runner" is the signature of this class.
 
-规则：
+Rules:
 
-- **依赖的构建工具下限属于环境，不属于 pin。** 出问题时抬策略下限，不动 gitlink：在 flatcc 的配置里加 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`。换 flatcc 提交是 gitlink 变更，等于重新打开上面第 2 条那扇门（gitlink 指向从未 push 过的幽灵提交）。
-- **范围要逐个读出来，不能猜。** 五个 vendored 依赖里只有 flatcc 越界：libuv 3.9、mimalloc 3.18、gtest 3.16，项目自身 `CMakeLists.txt` 3.15。判据是对每个 `deps/*/CMakeLists.txt` 读 `cmake_minimum_required`。
-- **修复要在真版本上验。** 本地没有 CMake 4 就装一个临时副本（`pip install "cmake==4.*"` 到 venv），先复现原报错、再验修复；只靠 CI 复现等于把一次修复换成一轮红。
-- **CI 覆盖的是 origin，不是 HEAD。** 这次一起暴露的还有：main 领先 origin/main 33 个 commit（10-12 ~ 10-18 那一整批生命周期修复），最后一次 CI 运行停在 10-06。积压在本地的那些修复只有本机一份证据；推上去之前，别把它们当成"已验证"。
+- **A dependency's build-tool floor is environment, not pin.** When it breaks, raise the policy floor, don't touch the gitlink: add `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` to flatcc's configure. Changing the flatcc commit is a gitlink change, i.e. reopening the door from item 2 above (gitlink pointing at a never-pushed ghost commit).
+- **Determine the scope by reading each one, not guessing.** Of the five vendored dependencies only flatcc is out of range: libuv 3.9, mimalloc 3.18, gtest 3.16, and the project itself 3.15. The criterion is reading `cmake_minimum_required` in each `deps/*/CMakeLists.txt`.
+- **Verify fixes on the real version.** If CMake 4 isn't installed locally, install a temporary copy (`pip install "cmake==4.*"` into a venv), reproduce the original error first, then verify the fix; reproducing only via CI trades a fix for another red round.
+- **CI covers origin, not HEAD.** Also exposed here: main was 33 commits ahead of origin/main (the whole 10-12 ~ 10-18 lifecycle batch), and the last CI run was from 10-06. Those fixes backlogged locally had only local evidence; until pushed, do not treat them as "verified".
 
-顺带查清、**未修**的两个小事实（都在同一段配置里，读到会误判）：
+Two small facts checked along the way and **not fixed** (both in the same config section, easy to misread):
 
-- `setup_deps.sh` 传的 `-DBUILD_FLATCC_TESTS=OFF` 在 flatcc v0.6.1 里没有这个选项（真名是 `FLATCC_TEST`，默认 ON），所以 flatcc 自己的测试一直在被编译。
-- `FLATCC_INSTALL` 默认 OFF，使 `cmake --install ... --prefix deps/flatcc` 实际只复制头文件。真正的 `deps/flatcc/bin/flatcc` 与 `deps/flatcc/lib/libflatcc{,rt}.a` 是 flatcc 把 `dist_dir` 设成 `PROJECT_SOURCE_DIR`（`deps/flatcc/CMakeLists.txt:162`）、**编译期直接写进源码树**的。所以看到 `--install` 输出为空不代表构建坏了。
+- `setup_deps.sh` passes `-DBUILD_FLATCC_TESTS=OFF`, an option that does not exist in flatcc v0.6.1 (the real name is `FLATCC_TEST`, default ON), so flatcc's own tests were being compiled all along.
+- `FLATCC_INSTALL` defaults to OFF, so `cmake --install ... --prefix deps/flatcc` actually copies only headers. The real `deps/flatcc/bin/flatcc` and `deps/flatcc/lib/libflatcc{,rt}.a` are written **directly into the source tree at compile time**, because flatcc sets `dist_dir` to `PROJECT_SOURCE_DIR` (`deps/flatcc/CMakeLists.txt:162`). So empty `--install` output does not mean the build is broken.
 
-## 同一条链上的三层（2026-10-28 实测，一轮一层）
+## Three layers on the same chain (measured 2026-10-28, one layer per round)
 
-runner 更新不是破坏一处，而是三层，且**每层只有把上一层修好才现形** —— 这三轮 CI 每轮只暴露下一个：
+The runner update did not break one thing but three, and **each layer only appears once the previous one is fixed** — each of the three CI rounds exposed only the next:
 
-| 层 | 症状 | 破坏者 | 修法 |
+| Layer | Symptom | Breaker | Fix |
 |---|---|---|---|
-| 1 | flatcc configure 硬失败 | CMake ≥ 4.0 删掉 < 3.5 兼容（flatcc v0.6.1 声明 2.8） | `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` |
-| 2 | `libflatccrt` 编译失败 | GCC ≥ 12 的 `-Wunterminated-string-initialization`，撞上 flatcc 的 `-Werror`（它只对"相信干净的编译器版本"加，清单停在 11） | `-DFLATCC_ALLOW_WERROR=OFF` —— flatcc 自己的开关。`-Wno-error=...` **无效**：flatcc 把 `-Werror` 拼在传进去的 `CMAKE_C_FLAGS` 之后，后置覆盖前置 |
-| 3 | `uvrpc_client.c` / `tests/acceptance/connect_refund.c` 编译失败 | GCC ≥ 15 把 `-Wimplicit-function-declaration` 从警告升级为错误 | 补 include（见下） |
+| 1 | flatcc configure fails hard | CMake ≥ 4.0 dropped < 3.5 compatibility (flatcc v0.6.1 declares 2.8) | `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` |
+| 2 | `libflatccrt` fails to compile | GCC ≥ 12's `-Wunterminated-string-initialization` hitting flatcc's `-Werror` (only added for compiler versions it "believes clean"; its list stops at 11) | `-DFLATCC_ALLOW_WERROR=OFF` — flatcc's own switch. `-Wno-error=...` does **not** work: flatcc appends `-Werror` after the passed `CMAKE_C_FLAGS`, so the later flag wins |
+| 3 | `uvrpc_client.c` / `tests/acceptance/connect_refund.c` fail to compile | GCC ≥ 15 upgrading `-Wimplicit-function-declaration` from warning to error | add the missing includes (below) |
 
-第 3 层**不是工具链问题，是我们自己的缺陷**：`b1e0ca9` 给客户端加了 `uvbus_set_conn_close_handler()` 却没加 `#include "uvbus_internal.h"`（`uvrpc_server.c` 为同一个调用早就有），`connect_refund.c` 用 `_exit()` 却没 `<unistd.h>`（同批的 `client_sees_close.c` 有）。编译器升级只是把一直存在的形状变成硬错误 —— 隐式声明假设返回 `int`、参数未知，这里恰好能跑。
+Layer 3 is **not a toolchain problem, it is our own defect**: `b1e0ca9` added the `uvbus_set_conn_close_handler()` call to the client without `#include "uvbus_internal.h"` (`uvrpc_server.c` had it for the same call all along), and `connect_refund.c` uses `_exit()` without `<unistd.h>` (its sibling `client_sees_close.c` has it). The compiler upgrade only turned a long-existing shape into a hard error — an implicit declaration assumes `int` return and unknown parameters, which happened to work here.
 
-**规则：一次扫全仓，不要修一个推一个。** `gcc -fsyntax-only -Werror=implicit-function-declaration -I<项目 include 路径>` 跑遍 `src/ tests/ examples/ fuzz/` 每个 `.c`，几秒钟就能把同类缺陷一次问完。
+**Rule: sweep the whole repo at once, don't fix and push one at a time.** `gcc -fsyntax-only -Werror=implicit-function-declaration -I<project include paths>` over every `.c` in `src/ tests/ examples/ fuzz/` answers the whole class in seconds.
 
-## 警告闸门：grep 措辞已换成 configure 期 -Werror（2026-10-29）
+## Warning gate: the grep wording was replaced by configure-time -Werror (2026-10-29)
 
-旧闸门是 `make -C build 2>&1 | tee build.log` 再 `grep -iE "warning:|error:"`。三个洞，第一个本轮实际发生：
+The old gate was `make -C build 2>&1 | tee build.log` followed by `grep -iE "warning:|error:"`. Three holes, the first of which actually happened this round:
 
-1. **它 grep 的是编译器的措辞，不是代码的事实。** 同一段代码 GCC 11 叫 `warning:`、GCC 15 叫 `error:`；闸门检查的是"这台机器的编译器把它归为哪类"，于是它跟着工具链版本漂移。前一步 `Build` 已经把警告打出来了，但闸门不看那个日志。
-2. **增量 make 输出为空。** `Build` 刚编译完，闸门再 make 一次时一切都是最新的，`build.log` 里不会有任何诊断 → grep 无命中 → 绿灯。这一条使它结构性地不可能报警，不是"偶尔漏"。
-3. `grep ... | grep -qvE` 让管道丢掉 `make` 的退出码（workflow 没开 `pipefail`），构建失败本身也不会被这一步捕获。
+1. **It greps the compiler's wording, not the code's fact.** The same code is `warning:` under GCC 11 and `error:` under GCC 15; the gate checked which category this machine's compiler put it in, so it drifted with the toolchain. The preceding `Build` step had already printed the warning, but the gate did not look at that log.
+2. **Incremental make output is empty.** Right after `Build`, a second make finds everything up to date, so `build.log` has no diagnostics → grep matches nothing → green. This makes it structurally impossible for it to alert, not "occasionally misses".
+3. `grep ... | grep -qvE` made the pipeline discard `make`'s exit code (the workflow had no `pipefail`), so a failed build was not caught by this step either.
 
-现在是 `option(UVRPC_WERROR)`（默认 ON）给 `uvrpc` 与 `uvrpc_shared` 加 `-Werror`，CI 的两个 "Check warnings" 步骤删除，闸门就是编译本身。范围只有库目标 —— `-Wall -Wextra -Wpedantic` 本来也只在这两个目标上，tests/examples 不在门禁内。一处降级：`-Wno-error=misleading-indentation`，因为 `generated/flatbuffers_common_builder.h` 里 flatcc 自己的宏拼写触发 192 处，而该文件每次构建都由 flatcc 重写、无法就地修。链接期 glibc NSS 提示（`getpwuid_r`…）不是编译诊断，-Werror 不影响它 —— 旧闸门为此专门写了白名单，正是它在匹配措辞的证据。
+Now `option(UVRPC_WERROR)` (default ON) adds `-Werror` to `uvrpc` and `uvrpc_shared`, the two "Check warnings" steps in CI are deleted, and the gate is the compilation itself. The scope is only the library targets — `-Wall -Wextra -Wpedantic` were already only on those two; tests/examples are not gated. One downgrade: `-Wno-error=misleading-indentation`, because flatcc's own macro spelling in `generated/flatbuffers_common_builder.h` triggers 192 instances and that file is rewritten by flatcc on every build and cannot be fixed in place. Link-time glibc NSS notes (`getpwuid_r`…) are not compile diagnostics and -Werror does not affect them — the old gate had a whitelist just for them, which is evidence that it was matching wording.
 
-负控制（项目铁律：检查约束的测试必须先证明破坏时会失败）：在 `src/uvrpc_strerror.c` 注入一个未使用变量，同一棵树 `-DUVRPC_WERROR=ON` 构建 exit 2 并报 `[-Werror=unused-variable]`，改 OFF 构建 exit 0 并报同一处 `[-Wunused-variable]`。A/B 之后探针已撤回。
+Negative control (a project iron rule: a test that checks a constraint must first show it fails when the constraint is broken): inject an unused variable into `src/uvrpc_strerror.c`; the same tree built with `-DUVRPC_WERROR=ON` exits 2 reporting `[-Werror=unused-variable]`, while with OFF it exits 0 reporting `[-Wunused-variable]` at the same spot. The probe was reverted after the A/B.
 
-**本轮又踩到的测量纪律**：我用一份手拼的 `cc -fsyntax-only -Wall -Wextra -Wpedantic …` 扫全 `src/`，报"0 警告"，据此判断 -Werror 可以无脑打开；真实构建里同一批文件有 192 条。**重建编译命令行来测量，等于用另一份可能不同于构建契约的配置在测量** —— 缺的可能是 `-I` 顺序、某个 `-D`，或者优化级别。测量要用构建本身（`make` 后看日志，或读 `build/CMakeFiles/<tgt>.dir/flags.make` 原样取 FLAGS），别手写。这和 grep 闸门是同一个错误的两个版本：检查的东西不是被约束的那个对象。
+**Measurement discipline hit again this round**: I swept all of `src/` with a hand-assembled `cc -fsyntax-only -Wall -Wextra -Wpedantic …`, got "0 warnings", and concluded -Werror could be turned on blindly; the real build had 192 on the same files. **Reconstructing the compile command line to measure means measuring with another configuration that may differ from the build contract** — a missing `-I` order, a `-D`, or the optimization level. Measure with the build itself (read the log after `make`, or take FLAGS verbatim from `build/CMakeFiles/<tgt>.dir/flags.make`), don't hand-write it. This is the same mistake as the grep gate in two versions: what was checked was not the object being constrained.
 
 
 ## Timeline
@@ -231,4 +231,10 @@ runner 更新不是破坏一处，而是三层，且**每层只有把上一层�
   kind: reversal
   summary: "**更正上一条 reversal 的文字损坏（2026-11-09）**：上一条摘要里的反引号标识符被 shell 展开吞掉，完整语义如下。`rpc_common.c.j2` 只生成 `_all` 与 `_any`（**没有 race**，更正此前表述）。两者原先都把响应里的 string 按指针别名返回，而 `uvrpc_async_result_free()` 在函数返回前释放了来源缓冲，第一个调用者即拿到悬垂指针。修法：顶层 string 与 struct array 元素内 string 一律 `uvrpc_strdup()`；生成 `uvrpc_<svc>_<M>_result_free(struct*)`（只释放内容，`_any` 的结构体归调用方）与 `..._results_free(struct*, int)`（内容 + `_all` 分配的数组）；字符串用 `uvrpc_free()`、calloc 数组用 `free()`。另：`[string]` 向量模板不支持（会按指针 memcpy），现在由 `uvrpcc.py` 解析阶段报错退出。"
   source: "tools/templates/rpc_common.{c,h}.j2 + tools/uvrpcc.py（2026-11-09）"
+  affects: [build-distribution-breakage]
+
+- time: 2026-12-16T12:44:50
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [build-distribution-breakage]

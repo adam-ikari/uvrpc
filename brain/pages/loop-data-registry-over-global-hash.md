@@ -5,42 +5,42 @@ category: decision
 status: active
 tags: [registry, transport, inproc]
 created: "2026-09-28T17:08:39"
-updated: "2026-11-21T08:28:26"
+updated: "2026-12-16T12:58:03"
 ---
 
 <!-- compiled_truth -->
-INPROC 与 SAMELOOP 是"同进程内按名字找对端"的传输。name→endpoint 状态现在放在**调用方创建并显式传入的 `uvbus_loop_registry_t`** 里（`uvbus_loop_registry_new()` / `uvbus_config_set_loop_registry()` / `uvrpc_config_set_loop_registry()`），框架不读写 `uv_loop_t::data`。这份对象是 server 与 client 两份独立 config 唯一需要共享的东西，因此不需要进程全局表，也不需要锁，仍满足 [[zero-threads-locks-globals]]。
+INPROC and SAMELOOP are the transports that find a peer by name within one process. The name→endpoint state now lives in a **`uvbus_loop_registry_t` created and explicitly passed in by the caller** (`uvbus_loop_registry_new()` / `uvbus_config_set_loop_registry()` / `uvrpc_config_set_loop_registry()`), and the framework neither reads nor writes `uv_loop_t::data`. This object is the only thing the server's and client's separate configs need to share, so no process-global table and no lock are needed, still satisfying [[zero-threads-locks-globals]].
 
-## 当前契约
+## Current contract
 
-调用方建一份 registry，传给所有需要互相发现的 server/client config，并在 transport 全部释放后调用 `uvbus_loop_registry_free()`。未传 registry 时，INPROC / SAMELOOP 的 `listen()` 直接报错并指名创建方法；没有隐藏的 per-loop 或进程级回退。TCP / UDP / IPC 不需要 registry。
+The caller creates one registry, passes it to every server/client config that must discover each other, and calls `uvbus_loop_registry_free()` after all transports are released. Without a registry, INPROC / SAMELOOP `listen()` fails directly, naming the creation function; there is no hidden per-loop or process-level fallback. TCP / UDP / IPC do not need a registry.
 
-## 为什么不再挂 loop->data
+## Why not on loop->data anymore
 
-早期版本把 registry 挂在 `loop->data`（libuv 唯一的 per-loop 用户字段），用 magic tag 区分自己的对象与用户数据。问题是判断 magic **必须解引用这个用户指针**：libuv 1.47 的 `uv_loop_init()` 会保存并写回 `loop->data`（`deps/libuv/src/unix/loop.c:30-38`），所以按 libuv 文档写的 `uv_loop_t loop; uv_loop_init(&loop);` 会把栈残留留在该字段；实测约五次里有一次在读 magic 时段错误，而不是干净地返回错误。2026-09-29 反转：`tests/loop_data_contract_test.c` 被 `tests/loop_registry_test.c` 取代，14 个示例、benchmark 与 5 个测试全部迁移。详见时间线里的 reversal 条目；`docs/guide/design-philosophy.md` 与 `docs/architecture/index.md` 已是当前契约。
+Early versions hung the registry off `loop->data` (libuv's only per-loop user field), using a magic tag to tell its own object from user data. The problem is that checking the magic **requires dereferencing that user pointer**: libuv 1.47's `uv_loop_init()` saves and writes back `loop->data` (`deps/libuv/src/unix/loop.c:30-38`), so `uv_loop_t loop; uv_loop_init(&loop);` as written in libuv's docs leaves stack garbage in that field; measured, about one run in five segfaulted while reading the magic instead of returning a clean error. Reversed 2026-09-29: `tests/loop_data_contract_test.c` was replaced by `tests/loop_registry_test.c`, and 14 examples, the benchmark and 5 tests were all migrated. See the reversal entries in the timeline; `docs/guide/design-philosophy.md` and `docs/architecture/index.md` have been updated.
 
-## 结构与生命周期
+## Structure and lifetime
 
 ```c
-#define UVBUS_LOOP_REGISTRY_MAGIC 0x55524300u  /* 'URC\0' —— src/uvbus_loop_registry.h */
+#define UVBUS_LOOP_REGISTRY_MAGIC 0x55524300u  /* 'URC\0' -- src/uvbus_loop_registry.h */
 
 struct uvbus_loop_registry {
     uint32_t magic;
     int      refcount;
-    void*    inproc_endpoints;   /* inproc_endpoint_t* 链表头 */
-    void*    sameloop_servers;   /* sameloop_server_t* 链表头 */
+    void*    inproc_endpoints;   /* inproc_endpoint_t* list head */
+    void*    sameloop_servers;   /* sameloop_server_t* list head */
 };
 ```
 
-magic 放在首字段，是为了让 `uvbus_loop_registry_is_valid()` 在**调用方已经拥有的指针**上做校验，不再解引用野地址。transport 在 `listen()` / `connect()` 各 retain 一次，`free()` 时 release；refcount 归零时释放 inproc 桶数组并释放 registry 本身。sameloop 链表由 transport 自己在 disconnect/free 时摘掉条目，registry 只存链表头。`release()` 对无效指针直接返回。
+The magic is the first field so `uvbus_loop_registry_is_valid()` validates a pointer **the caller already owns**, without dereferencing wild addresses. A transport retains once in `listen()` and once in `connect()`, and releases in `free()`; when refcount hits zero the inproc bucket array and the registry itself are freed. The sameloop list is unlinked by the transports themselves on disconnect/free; the registry only holds the head. `release()` returns immediately for an invalid pointer.
 
-## 两种容器
+## Two containers
 
-- **INPROC**：256 桶哈希 + 每桶链表（`UVBUS_INPROC_HASH_SIZE = 256`），djb2 `hash_string`，桶数组惰性分配。查找/增删都接收 `reg` 参数，无全局操作。
-- **SAMELOOP**：一条单链表，头插、查找 O(服务器数)。同 loop 内服务数量通常很小，未做规模化。
-- `endpoint->ref_count` 与 `inproc_client_t` 的连接数组属于**端点级**引用与容量管理，和 registry 的 transport 级 refcount 是两套东西，不要混。
+- **INPROC**: 256-bucket hash + per-bucket list (`UVBUS_INPROC_HASH_SIZE = 256`), djb2 `hash_string`, bucket array allocated lazily. Lookup/insert/remove all take a `reg` parameter; no global operations.
+- **SAMELOOP**: one singly linked list, head insertion, O(number of servers) lookup. The number of services in one loop is usually tiny, no scaling work was done.
+- `endpoint->ref_count` and `inproc_client_t`'s connection array are **endpoint-level** reference and capacity management, a different set of things from the registry's transport-level refcount; do not mix them.
 
-registry 让"找对端"无锁；发送队列满时的拒绝在 RPC 层，见 [[pending-buffer-as-concurrency-control]]。
+The registry makes "find the peer" lock-free; rejection when the send queue is full happens at the RPC layer, see [[pending-buffer-as-concurrency-control]].
 
 
 ## Timeline
@@ -109,4 +109,10 @@ registry 让"找对端"无锁；发送队列满时的拒绝在 RPC 层，见 [[p
   kind: decision
   summary: "反转后事实：注册表由调用方创建并传入 config，框架不读写 loop->data；保留反转理由、结构与生命周期"
   source: "src/uvbus_loop_registry.h + include/uvbus.h + commit 9e6d8a6"
+  affects: [loop-data-registry-over-global-hash]
+
+- time: 2026-12-16T12:58:03
+  kind: decision
+  summary: Rewrote compiled_truth to the new best understanding
+  source: brain update-truth
   affects: [loop-data-registry-over-global-hash]
