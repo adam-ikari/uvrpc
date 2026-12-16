@@ -960,7 +960,11 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
         return UVRPC_ERROR_INVALID_PARAM;
     }
 
-    /* Check concurrency limit */
+    /* Check concurrency limit. Expired slots are reclaimed first, exactly as
+     * the single-call path does: without the sweep an expired request still
+     * counted against the quota and the whole batch was refused with
+     * RATE_LIMITED even though nothing was actually in flight. */
+    if (client->timeout_ms > 0) sweep_expired_pending(client);
     if (client->max_concurrent > 0 &&
         (client->current_concurrent + count) > client->max_concurrent) {
         return UVRPC_ERROR_RATE_LIMITED;

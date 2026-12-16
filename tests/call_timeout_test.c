@@ -216,6 +216,41 @@ int main(void) {
     check(cb_status[0] == UVRPC_OK,
           "no timeout is reported when the deadline is disabled");
 
+    /* --- 6. A batch reclaims expired slots too ---
+     * The single-call path sweeps before checking the quota; the batch path
+     * used to check the quota alone, so a full-but-expired client refused the
+     * whole batch with RATE_LIMITED even though nothing was in flight.
+     * The silent call from step 5 still holds a slot (deadline disabled), and
+     * two fresh calls fill the quota of 3 exactly; both then expire. */
+    check(uvrpc_client_set_timeout(client, TIMEOUT_MS) == UVRPC_OK,
+          "timeout re-enabled for the batch");
+    check(uvrpc_client_set_max_concurrent(client, 3) == UVRPC_OK,
+          "quota set to 3");
+    reset_cb();
+    check(uvrpc_client_call(client, "silent", payload, sizeof(payload),
+                            on_response, NULL) == UVRPC_OK,
+          "first silent call accepted");
+    check(uvrpc_client_call(client, "silent", payload, sizeof(payload),
+                            on_response, NULL) == UVRPC_OK,
+          "second silent call accepted");
+    pump(&loop, &timer, PUMP_TIMEOUT_MS);
+    {
+        const char* methods[1] = {"echo"};
+        const uint8_t* params[1] = {payload};
+        size_t sizes[1] = {sizeof(payload)};
+        uvrpc_callback_t callbacks[1] = {on_response};
+        void* contexts[1] = {NULL};
+        check(uvrpc_client_call_batch(client, methods, params, sizes, callbacks,
+                                      contexts, 1) == UVRPC_OK,
+              "a batch is not refused by slots that already expired");
+        pump(&loop, &timer, PUMP_TIMEOUT_MS);
+        int batch_timeouts = 0;
+        for (int i = 0; i < cb_count && i < RECORD_MAX; i++) {
+            if (cb_status[i] == UVRPC_ERROR_TIMEOUT) batch_timeouts++;
+        }
+        check(batch_timeouts == 2, "both expired slots were reported");
+    }
+
     uvrpc_client_free(client);
     uvrpc_server_stop(server);
     uvrpc_server_free(server);
