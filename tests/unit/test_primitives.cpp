@@ -341,6 +341,30 @@ TEST_F(Promises, RaceForwardsTheFirstResultAndSurvivesTheRest) {
     uvrpc_promise_destroy(b);
 }
 
+/* An empty fulfilled payload is a valid race winner: it must be forwarded as
+ * fulfilled with size 0, not rejected for lack of a copy buffer. */
+TEST_F(Promises, RaceForwardsAnEmptyFulfilledPayload) {
+    auto* a = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+
+    InitCombined();
+
+    uvrpc_promise_t* promises[] = {a};
+    ASSERT_EQ(uvrpc_promise_race(promises, 1, &combined, &loop), UVRPC_OK);
+
+    uvrpc_promise_resolve(a, (const uint8_t*)"", 0);
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_fulfilled(&combined); }));
+    EXPECT_EQ(uvrpc_promise_is_fulfilled(&combined), 1);
+
+    uint8_t* result = nullptr;
+    size_t size = 1;
+    ASSERT_EQ(uvrpc_promise_get_result(&combined, &result, &size), UVRPC_OK);
+    EXPECT_EQ(size, 0u);
+
+    FinishCombined();
+    uvrpc_promise_destroy(a);
+}
+
 TEST_F(Promises, AllCombinesEveryResult) {
     auto* a = uvrpc_promise_create(&loop);
     auto* b = uvrpc_promise_create(&loop);
@@ -388,6 +412,39 @@ TEST_F(Promises, AllCombinesEveryResult) {
     FinishCombined();
     uvrpc_promise_destroy(a);
     uvrpc_promise_destroy(b);
+}
+
+/* An empty fulfilled payload still contributes its size field to the packed
+ * blob. There are no bytes to copy, and get_result legitimately hands back a
+ * NULL buffer for them -- copying from it with a zero length is still a
+ * memcpy() from NULL, which UBSan rejects. */
+TEST_F(Promises, AllRecordsAnEmptyFulfilledPayload) {
+    auto* a = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+
+    InitCombined();
+
+    uvrpc_promise_t* promises[] = {a};
+    ASSERT_EQ(uvrpc_promise_all(promises, 1, &combined, &loop), UVRPC_OK);
+
+    uvrpc_promise_resolve(a, (const uint8_t*)"", 0);
+    EXPECT_EQ(uvrpc_promise_wait(&combined), UVRPC_OK);
+
+    uint8_t* result = nullptr;
+    size_t size = 0;
+    ASSERT_EQ(uvrpc_promise_get_result(&combined, &result, &size), UVRPC_OK);
+    ASSERT_NE(result, nullptr);
+
+    ASSERT_EQ(size, sizeof(int) + sizeof(size_t));
+    int count = 0;
+    memcpy(&count, result, sizeof(count));
+    EXPECT_EQ(count, 1);
+    size_t entry_size = 1;
+    memcpy(&entry_size, result + sizeof(int), sizeof(entry_size));
+    EXPECT_EQ(entry_size, 0u);
+
+    FinishCombined();
+    uvrpc_promise_destroy(a);
 }
 
 TEST_F(Promises, AllRejectsWhenAnyPromiseRejects) {

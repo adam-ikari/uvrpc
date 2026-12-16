@@ -780,8 +780,14 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
          * next free slot: libuv dispatches callbacks in handle order, which is
          * creation order, not the caller's array order. */
         ctx->results[index] = UVRPC_MALLOC(result_size);
-        if (ctx->results[index]) {
-            memcpy(ctx->results[index], result, result_size);
+        /* An empty payload has no buffer to copy from: get_result returns NULL
+         * for it, and memcpy(dst, NULL, 0) is still undefined behaviour. The
+         * size is recorded regardless, so the packed blob keeps its size_t
+         * field and a reader sees 0 rather than a missing entry. */
+        if (result_size == 0 || ctx->results[index]) {
+            if (result_size > 0) {
+                memcpy(ctx->results[index], result, result_size);
+            }
             ctx->result_sizes[index] = result_size;
         }
     }
@@ -895,14 +901,20 @@ static void on_promise_race_callback(uvrpc_promise_t* promise, void* user_data) 
             size_t result_size = 0;
             int ret = uvrpc_promise_get_result(promise, &result, &result_size);
             if (ret == UVRPC_OK) {
-                uint8_t* result_copy = UVRPC_MALLOC(result_size);
-                if (result_copy) {
-                    memcpy(result_copy, result, result_size);
-
-                    uvrpc_promise_resolve(ctx->combined, result_copy, result_size);
-                    UVRPC_FREE(result_copy);
+                /* An empty payload has no buffer, and memcpy(dst, NULL, 0) is
+                 * undefined: forward it as fulfilled with size 0 directly. */
+                if (result_size == 0) {
+                    uvrpc_promise_resolve(ctx->combined, NULL, 0);
                 } else {
-                    uvrpc_promise_reject(ctx->combined, UVRPC_ERROR_NO_MEMORY, "Failed to allocate result copy");
+                    uint8_t* result_copy = UVRPC_MALLOC(result_size);
+                    if (result_copy) {
+                        memcpy(result_copy, result, result_size);
+
+                        uvrpc_promise_resolve(ctx->combined, result_copy, result_size);
+                        UVRPC_FREE(result_copy);
+                    } else {
+                        uvrpc_promise_reject(ctx->combined, UVRPC_ERROR_NO_MEMORY, "Failed to allocate result copy");
+                    }
                 }
             } else {
                 uvrpc_promise_reject(ctx->combined, ret, "Failed to get result");
@@ -1002,8 +1014,13 @@ static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user
         int ret = uvrpc_promise_get_result(promise, &result, &result_size);
         if (ret == UVRPC_OK) {
             ctx->results[index] = UVRPC_MALLOC(result_size);
-            if (ctx->results[index]) {
-                memcpy(ctx->results[index], result, result_size);
+            /* Same empty-payload case as all(): get_result returns NULL for a
+             * zero-size result, so only copy when there is something to copy.
+             * The size is still recorded for the packed blob. */
+            if (result_size == 0 || ctx->results[index]) {
+                if (result_size > 0) {
+                    memcpy(ctx->results[index], result, result_size);
+                }
                 ctx->result_sizes[index] = result_size;
             }
             ctx->errors[index] = NULL;
