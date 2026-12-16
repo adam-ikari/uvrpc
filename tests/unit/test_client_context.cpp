@@ -29,6 +29,14 @@ protected:
     }
 };
 
+/* The loop getter is how an embedder drives a client it did not create the
+ * loop for: it must return exactly the loop the client was built on, and NULL
+ * for a NULL client instead of dereferencing. */
+TEST_F(UVRPCClientContextTest, GetLoopReturnsTheClientsLoop) {
+    EXPECT_EQ(uvrpc_client_get_loop(client), &loop);
+    EXPECT_EQ(uvrpc_client_get_loop(nullptr), nullptr);
+}
+
 TEST_F(UVRPCClientContextTest, SetContext) {
     void* data = malloc(100);
     uvrpc_context_t* ctx = uvrpc_context_new(data);

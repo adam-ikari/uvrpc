@@ -840,6 +840,61 @@ TEST_F(Promises, SyncCombinatorsRejectBadArguments) {
               UVRPC_ERROR_INVALID_PARAM);
 }
 
+/* then() and its alias set_callback() were never exercised: the callback
+ * path (stored on the promise, scheduled by settlement, run from the loop
+ * with the caller's user_data) had no test at all. */
+TEST_F(Promises, ThenRunsTheCallbackOnceWithUserData) {
+    auto* promise = uvrpc_promise_create(&loop);
+    ASSERT_NE(promise, nullptr);
+
+    int calls = 0;
+    auto count_call = [](uvrpc_promise_t*, void* user_data) {
+        (*static_cast<int*>(user_data))++;
+    };
+    ASSERT_EQ(uvrpc_promise_then(promise, count_call, &calls), UVRPC_OK);
+
+    uint8_t payload[] = {1, 2, 3};
+    ASSERT_EQ(uvrpc_promise_resolve(promise, payload, sizeof(payload)), UVRPC_OK);
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return calls == 1; }));
+
+    /* One settlement, one callback: later iterations must not repeat it. */
+    for (int i = 0; i < 5; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    EXPECT_EQ(calls, 1);
+
+    /* Attaching after settlement still schedules the callback. The pump is
+     * NOWAIT on purpose: if the callback were scheduled but its handle never
+     * unreferenced, UV_RUN_ONCE would block instead of failing the test. */
+    int late_calls = 0;
+    ASSERT_EQ(uvrpc_promise_then(promise, count_call, &late_calls), UVRPC_OK);
+    for (int i = 0; i < 200 && late_calls == 0; i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+    }
+    EXPECT_EQ(late_calls, 1);
+    EXPECT_EQ(calls, 1);
+
+    uvrpc_promise_destroy(promise);
+}
+
+TEST_F(Promises, SetCallbackIsAnAliasForThen) {
+    auto* promise = uvrpc_promise_create(&loop);
+    ASSERT_NE(promise, nullptr);
+
+    int calls = 0;
+    ASSERT_EQ(uvrpc_promise_set_callback(
+                  promise,
+                  [](uvrpc_promise_t*, void* user_data) {
+                      (*static_cast<int*>(user_data))++;
+                  },
+                  &calls),
+              UVRPC_OK);
+
+    uint8_t payload[] = {0};
+    ASSERT_EQ(uvrpc_promise_resolve(promise, payload, sizeof(payload)), UVRPC_OK);
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return calls == 1; }));
+
+    uvrpc_promise_destroy(promise);
+}
+
 /* ------------------------------------------------------------ semaphore */
 
 TEST_F(Promises, SemaphoreHandsOutPermitsAndGivesThemBack) {
