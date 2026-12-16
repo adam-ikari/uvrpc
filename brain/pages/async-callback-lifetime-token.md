@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [libuv, lifetime, async, callback, refcount]
 created: "2026-11-30T11:53:01"
-updated: "2026-12-16T08:26:27"
+updated: "2026-12-16T08:33:20"
 ---
 
 <!-- compiled_truth -->
@@ -82,4 +82,10 @@ CI 的 ASan job（system allocator + `-fsanitize=address`）才是门禁。mimal
   kind: evidence
   summary: "2026-12-16: 新增用例：allSettled 对空载荷 fulfilled 项记录 status=1、size=0。221/221"
   source: "2026-12-16 Quadra 任务 / settled empty"
+  affects: [async-callback-lifetime-token]
+
+- time: 2026-12-16T08:33:20
+  kind: evidence
+  summary: "2026-12-16: 新增用例：waitgroup 完成 promise 只属于取得它的那一轮，跨轮不复用。222/222"
+  source: "2026-12-16 Quadra 任务 / waitgroup cycle"
   affects: [async-callback-lifetime-token]
