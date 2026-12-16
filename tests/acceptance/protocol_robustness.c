@@ -31,6 +31,7 @@
 /* Internal, on purpose: building a genuine frame to corrupt is the point. The
  * test asserts on what the server does with it, not on the encoder. */
 #include "../../src/uvrpc_flatbuffers.h"
+#include "rpc_builder.h"  /* to leave a field out of an otherwise genuine frame */
 
 /* From the OS, not fixed: a hard-coded port fails for reasons that have nothing
  * to do with what this scenario is about. */
@@ -187,6 +188,33 @@ static int send_empty_method(void) {
     return 0;
 }
 
+/* A genuine frame with the method field left out entirely -- not an empty
+ * string, absent. It decodes fine, and there is then nothing to dispatch on:
+ * the server must take its not-found path instead of running strcmp() on a
+ * NULL key. Built with the same builder calls the encoder uses, minus the
+ * method. */
+static int send_no_method(void) {
+    flatcc_builder_t builder;
+    flatcc_builder_init(&builder);
+    if (flatcc_builder_start_buffer(&builder, 0, 8, 0) != 0) {
+        flatcc_builder_clear(&builder);
+        return 0;
+    }
+    uvrpc_RpcFrame_start(&builder);
+    uvrpc_RpcFrame_type_add(&builder, 0);
+    uvrpc_RpcFrame_msgid_add(&builder, 7);
+    uvrpc_RpcFrame_end_as_root(&builder);
+
+    size_t size = 0;
+    void* buf = flatcc_builder_finalize_buffer(&builder, &size);
+    flatcc_builder_clear(&builder);
+    if (buf) {
+        send_payload((const uint8_t*)buf, size);
+        free(buf);
+    }
+    return 0;
+}
+
 static int send_forged_huge(void) {
     send_lying_length((const uint8_t*)"12345678", 8, 0x40000000u);
     return 0;
@@ -236,6 +264,7 @@ int main(void) {
         {"all-0xff payload",                send_ones},
         {"genuine frame cut in half",       send_truncated},
         {"empty method name",               send_empty_method},
+        {"method field absent",             send_no_method},
         {"length prefix claiming 1 GB",     send_forged_huge},
     };
     const int case_count = (int)(sizeof(cases) / sizeof(cases[0]));
