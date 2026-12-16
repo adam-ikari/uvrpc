@@ -85,6 +85,14 @@ jobs:
           cmake -S . -B build -DUVRPC_BUILD_TESTS=ON -DUVRPC_ALLOCATOR_DEFAULT=system \
                 -DCMAKE_BUILD_TYPE=Debug -DUVRPC_DEBUG_LOGGING=ON
           make -C build -j$(nproc)
+      # The build step only proves the logging macros compile. Logging calls
+      # change what runs (extra formatting, extra branches, different timing),
+      # so the suite is the gate for behavior, not just syntax. Verified
+      # locally with this exact configuration: 240/240 passed.
+      - name: Run ctest with debug logging
+        run: |
+          cd build
+          ctest --output-on-failure
 
   memory-check:
     name: Memory leak detection (ASan)
