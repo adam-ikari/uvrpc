@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [concurrency, backpressure, client]
 created: "2026-09-28T17:15:24"
-updated: "2026-12-16T02:27:39"
+updated: "2026-12-16T10:28:10"
 ---
 
 <!-- compiled_truth -->
@@ -120,4 +120,10 @@ updated: "2026-12-16T02:27:39"
   kind: evidence
   summary: "2026-12-16: 流式响应两个谓词现已钉住（中间片 more=1/end=0，末片反之），变异为恒 0 时变红；改成 ==1 的变异在 Release 下因编译器合并比较而不可见。build-verify 220/220"
   source: "2026-12-16 Quadra 任务 / review_wire_regressions"
+  affects: [pending-buffer-as-concurrency-control]
+
+- time: 2026-12-16T10:28:10
+  kind: note
+  summary: "批次路径也必须先 sweep 过期槽位再查配额：只查配额时，已过期但仍占额度的请求会让整批被 RATE_LIMITED 拒绝，而实际没有在途请求（单次路径早已如此）。call_timeout 场景 6 钉住。"
+  source: "src/uvrpc_client.c uvrpc_client_call_batch + tests/call_timeout_test.c"
   affects: [pending-buffer-as-concurrency-control]
