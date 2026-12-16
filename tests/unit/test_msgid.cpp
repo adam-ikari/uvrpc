@@ -136,8 +136,8 @@ TEST_F(MsgIDTest, ThreadSafetySimulated) {
         last_id = id;
     }
 }
-/* 32 位回绕：next_seq 到 UINT32_MAX 时下一个 ID 是 UINT32_MAX，
- * 之后必须跳到 1（0 保留为「无 ID」），不能回绕成 0。 */
+/* 32-bit wrap: when next_seq reaches UINT32_MAX the next ID is UINT32_MAX,
+ * and after that it must jump to 1 (0 is reserved for "no ID") instead of wrapping to 0. */
 TEST_F(MsgIDTest, WrapsToNonZeroAfterUint32Max) {
     uvrpc_msgid_ctx_set_start(ctx, UINT32_MAX);
 

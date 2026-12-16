@@ -1,6 +1,6 @@
 /**
  * UVRPC Memory Allocator Demo
- * 演示编译期配置的内存分配器
+ * Demonstrates the compile-time configured memory allocator
  */
 
 #include "../include/uvrpc.h"
@@ -11,11 +11,11 @@
 int main(void) {
     printf("=== UVRPC Memory Allocator Demo ===\n\n");
     
-    /* 获取当前分配器名称 */
+    /* Get the current allocator name */
     const char* allocator_name = uvrpc_allocator_get_name();
     printf("Current allocator: %s\n", allocator_name);
     
-    /* 测试分配器 */
+    /* Test the allocator */
     printf("\nTesting allocator...\n");
     void* ptr1 = uvrpc_alloc(100);
     void* ptr2 = uvrpc_alloc(200);
@@ -30,7 +30,7 @@ int main(void) {
         return 1;
     }
     
-    /* 说明 */
+    /* Notes */
     printf("\n=== Notes ===\n");
     printf("UVRPC uses compile-time allocator configuration:\n");
     printf("  - Compile with: cmake -DUVRPC_ALLOCATOR_DEFAULT=mimalloc .\n");

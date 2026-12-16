@@ -1,30 +1,30 @@
-# UVRPC 迁移指南
+# UVRPC Migration Guide
 
-## 从旧版本迁移
+## Migrating from an older version
 
-### 架构变更
+### Architecture changes
 
-旧版本使用以下技术栈：
+The old version used this stack:
 - ZeroMQ (via uvzmq)
 - msgpack (via mpack)
-- 自定义 DSL 代码生成
+- Custom DSL code generation
 
-新版本使用：
-- libuv 原生传输
+The new version uses:
+- Native libuv transports
 - FlatBuffers (via FlatCC)
-- 简化的 API
+- A simplified API
 
-### API 变更
+### API changes
 
-#### 配置
+#### Configuration
 
-**旧版本**：
+**Old version**:
 ```c
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 ```
 
-**新版本**（需要指定传输类型）：
+**New version** (the transport type must be specified):
 ```c
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_loop(config, &loop);
@@ -32,73 +32,73 @@ uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);
 ```
 
-#### 服务端创建
+#### Server creation
 
-**旧版本**：
+**Old version**:
 ```c
 uvrpc_server_t* server = uvrpc_server_create(config);
 ```
 
-**新版本**（相同）：
+**New version** (same):
 ```c
 uvrpc_server_t* server = uvrpc_server_create(config);
 ```
 
-#### 客户端连接
+#### Client connection
 
-**旧版本**：
+**Old version**:
 ```c
 uvrpc_client_t* client = uvrpc_client_create(config);
 uvrpc_client_connect(client);
 ```
 
-**新版本**（相同）：
+**New version** (same):
 ```c
 uvrpc_client_t* client = uvrpc_client_create(config);
 uvrpc_client_connect(client);
 ```
 
-#### 处理器函数
+#### Handler functions
 
-**旧版本**：
+**Old version**:
 ```c
 void handler(uvrpc_request_t* req, void* ctx) {
-    // req->params 是 msgpack 格式
+    // req->params is msgpack-encoded
 }
 ```
 
-**新版本**：
+**New version**:
 ```c
 void handler(uvrpc_request_t* req, void* ctx) {
-    // req->params 是原始字节数据（FlatBuffers）
-    // 可以直接访问，无需额外解析
+    // req->params is raw bytes (FlatBuffers)
+    // accessible directly, no extra parsing needed
 }
 ```
 
-#### 回调函数
+#### Callback functions
 
-**旧版本**：
+**Old version**:
 ```c
 void callback(uvrpc_response_t* resp, void* ctx) {
-    // resp->result 是 msgpack 格式
+    // resp->result is msgpack-encoded
 }
 ```
 
-**新版本**：
+**New version**:
 ```c
 void callback(uvrpc_response_t* resp, void* ctx) {
-    // resp->result 是原始字节数据（FlatBuffers）
-    // 可以直接访问，无需额外解析
+    // resp->result is raw bytes (FlatBuffers)
+    // accessible directly, no extra parsing needed
 }
 ```
 
-### 序列化变更
+### Serialization changes
 
 #### msgpack → FlatBuffers
 
-**旧版本（msgpack）**：
+**Old version (msgpack)**:
 ```c
-// 编码
+// Encode
 mpack_writer_t writer;
 mpack_writer_init(&writer, buffer, buffer_size);
 mpack_write_str(&writer, "method");
@@ -106,15 +106,15 @@ mpack_start_array(&writer);
 mpack_write_bin(&writer, data, data_size);
 mpack_finish_array(&writer);
 
-// 解码
+// Decode
 mpack_reader_t reader;
 mpack_reader_init(&reader, data, size);
 char* method = mpack_read_str(&reader, &len);
 ```
 
-**新版本（FlatBuffers）**：
+**New version (FlatBuffers)**:
 ```c
-// 编码
+// Encode
 flatcc_builder_t builder;
 flatcc_builder_init(&builder);
 flatbuffers_string_ref_t method_ref = flatbuffers_string_create_str(&builder, method);
@@ -124,112 +124,112 @@ uvrpc_RpcFrame_method_add(&builder, method_ref);
 uvrpc_RpcFrame_params_add(&builder, data_ref);
 uvrpc_RpcFrame_end_as_root(&builder);
 
-// 解码
+// Decode
 uvrpc_RpcFrame_table_t frame = uvrpc_RpcFrame_as_root(buffer);
 const char* method = uvrpc_RpcFrame_method(frame);
 flatbuffers_uint8_vec_t data = uvrpc_RpcFrame_params(frame);
 ```
 
-### 传输层变更
+### Transport layer changes
 
 #### ZeroMQ → libuv
 
-**旧版本（ZeroMQ）**：
-- 使用 uvzmq 封装 ZeroMQ
-- 自动处理连接管理
-- 内置消息队列
+**Old version (ZeroMQ)**:
+- ZeroMQ wrapped by uvzmq
+- Connection management handled for you
+- Built-in message queues
 
-**新版本（libuv）**：
-- 直接使用 libuv 原生传输
-- 需要显式指定传输类型
-- 更低的延迟，更高的性能
+**New version (libuv)**:
+- Native libuv transports used directly
+- The transport type must be specified explicitly
+- Lower latency and higher performance
 
-#### INPROC/SAMELOOP：注册表改为调用方传入（2026-09-30）
+#### INPROC/SAMELOOP: the registry is now passed in by the caller (2026-09-30)
 
-这两个传输曾把端点注册表挂在 `uv_loop_t::data` 上，也就是 libuv 唯一的每-loop
-用户字段。判断"这个指针是不是我们的"必须解引用它，而 libuv 1.47 的
-`uv_loop_init()` 会原样保留该字段，于是 `uv_loop_t loop; uv_loop_init(&loop);`
-（libuv 官方文档示范的写法）会把栈上残留留在那里，实测约五次里崩一次。
+These two transports used to hang the endpoint registry on `uv_loop_t::data`, libuv's only per-loop
+user field. Deciding "is this pointer ours" required dereferencing it, and libuv 1.47's
+`uv_loop_init()` preserves that field as-is, so `uv_loop_t loop; uv_loop_init(&loop);`
+(the pattern libuv's own documentation shows) left stack garbage there, crashing roughly once in five runs in testing.
 
-现在注册表由调用方创建并传给每个需要互相通信的 config，框架不再碰 loop：
+The registry is now created by the caller and passed to every config that needs to talk to each other, and the framework no longer touches the loop:
 
-**旧版本**：
+**Old version**:
 ```c
-/* 无需注册表，框架自己挂在 loop->data 上 */
+/* No registry needed, the framework hung itself on loop->data */
 uvrpc_config_set_loop(server_config, &loop);
 uvrpc_config_set_loop(client_config, &loop);
 ```
 
-**新版本**：
+**New version**:
 ```c
 uvbus_loop_registry_t* reg = uvbus_loop_registry_new();
 uvrpc_config_set_loop(server_config, &loop);
 uvrpc_config_set_loop_registry(server_config, reg);
 uvrpc_config_set_loop(client_config, &loop);
 uvrpc_config_set_loop_registry(client_config, reg);
-/* ... 释放 server 与 client 之后： */
+/* ... after freeing the server and client: */
 uvbus_loop_registry_free(reg);
 ```
 
-TCP/UDP/IPC 不需要注册表，传了会被忽略。INPROC/SAMELOOP 不传会在创建 transport
-时报错——框架没有任何隐藏的 per-loop 或进程级状态可以退回，所以两个无关的端点
-不可能"碰巧"连到一起。
+TCP/UDP/IPC do not need a registry; one passed in is ignored. INPROC/SAMELOOP without one report an error
+when the transport is created: the framework has no hidden per-loop or process-level state to fall back on, so
+two unrelated endpoints cannot "accidentally" connect.
 
-这是有意的破坏性变更，没有保留兼容层：留着旧的兜底等于把原来的坑继续留着。
+This is a deliberate breaking change with no compatibility layer kept: keeping the old fallback would keep the original trap.
 
-### 内存分配变更
+### Memory allocation changes
 
-#### 内存分配器
+#### Allocator
 
-分配器在**编译期**选定，构建时用 `-DUVRPC_ALLOCATOR_DEFAULT=system|mimalloc`。
-运行期没有可插拔的分配器：`uvrpc_custom_allocator_t` 与 `UVRPC_ALLOCATOR_CUSTOM`
-已删除，因为可插拔需要一个全局函数指针表，与"零可变全局"这一原则冲突。
-`uvrpc_allocator_init()` 保留，签名改为只收类型；传入非编译期类型时记日志并忽略。
+The allocator is chosen at **compile time** with `-DUVRPC_ALLOCATOR_DEFAULT=system|mimalloc`.
+There is no pluggable allocator at runtime: `uvrpc_custom_allocator_t` and `UVRPC_ALLOCATOR_CUSTOM`
+were removed, because pluggability needs a global function pointer table, which conflicts with the "zero mutable globals" principle.
+`uvrpc_allocator_init()` is kept with a signature that takes only a type; passing a non-compile-time type is logged and ignored.
 
-### 迁移步骤
+### Migration steps
 
-1. **更新依赖**
-   - 移除 ZeroMQ 和 msgpack
-   - 添加 FlatCC 和 mimalloc
-   - 运行 `./scripts/setup_deps.sh`
+1. **Update dependencies**
+   - Remove ZeroMQ and msgpack
+   - Add FlatCC and mimalloc
+   - Run `./scripts/setup_deps.sh`
 
-2. **更新配置**
-   - 为所有配置添加传输类型
-   - 为所有配置添加通信类型
+2. **Update configuration**
+   - Add the transport type to every config
+   - Add the communication type to every config
 
-3. **更新序列化**
-   - 将 msgpack 编码/解码替换为 FlatBuffers
-   - 更新数据访问模式
+3. **Update serialization**
+   - Replace msgpack encode/decode with FlatBuffers
+   - Update data access patterns
 
-4. **更新测试**
-   - 更新单元测试以使用新的 API
-   - 更新集成测试以使用新的传输层
+4. **Update tests**
+   - Update unit tests to the new API
+   - Update integration tests to the new transport layer
 
-5. **测试验证**
-   - 运行单元测试：`./dist/bin/uvrpc_tests`
-   - 运行集成测试：`./dist/bin/test_tcp`
-   - 运行性能测试：`./dist/bin/perf_benchmark 100000 inproc`
+5. **Verify**
+   - Run unit tests: `./dist/bin/uvrpc_tests`
+   - Run integration tests: `./dist/bin/test_tcp`
+   - Run performance tests: `./dist/bin/perf_benchmark 100000 inproc`
 
-### 兼容性说明
+### Compatibility notes
 
-- **不兼容**：新版本与旧版本不兼容
-- **数据格式**：FlatBuffers 与 msgpack 不兼容
-- **网络协议**：libuv 原生传输与 ZeroMQ 不兼容
+- **Incompatible**: the new version is not compatible with the old version
+- **Data format**: FlatBuffers is not compatible with msgpack
+- **Wire protocol**: native libuv transports are not compatible with ZeroMQ
 
-### 性能对比
+### Performance comparison
 
-| 指标 | 旧版本 (ZeroMQ + msgpack) | 新版本 (libuv + FlatBuffers) |
+| Metric | Old version (ZeroMQ + msgpack) | New version (libuv + FlatBuffers) |
 |-----|--------------------------|------------------------------|
-| 吞吐量 | ~80k ops/s | ~100k+ ops/s |
-| 平均延迟 | ~3ms | ~2ms |
-| 内存使用 | 较高 | 较低 |
-| 序列化开销 | 中等 | 较低 |
+| Throughput | ~80k ops/s | ~100k+ ops/s |
+| Average latency | ~3ms | ~2ms |
+| Memory usage | Higher | Lower |
+| Serialization overhead | Medium | Lower |
 
-### 示例对比
+### Example comparison
 
-#### 服务端
+#### Server
 
-**旧版本**：
+**Old version**:
 ```c
 uv_loop_t loop;
 uv_loop_init(&loop);
@@ -244,7 +244,7 @@ uvrpc_server_start(server);
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-**新版本**：
+**New version**:
 ```c
 uv_loop_t loop;
 uv_loop_init(&loop);
@@ -261,9 +261,9 @@ uvrpc_server_start(server);
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-#### 客户端
+#### Client
 
-**旧版本**：
+**Old version**:
 ```c
 uv_loop_t loop;
 uv_loop_init(&loop);
@@ -280,7 +280,7 @@ uvrpc_client_call(client, "method", data, sizeof(data), callback, NULL);
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-**新版本**：
+**New version**:
 ```c
 uv_loop_t loop;
 uv_loop_init(&loop);
@@ -299,33 +299,33 @@ uvrpc_client_call(client, "method", data, sizeof(data), callback, NULL);
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-### 常见问题
+### FAQ
 
-#### Q: 为什么移除 ZeroMQ？
+#### Q: Why was ZeroMQ removed?
 
-A: libuv 原生传输提供更低的延迟和更好的性能，同时减少了依赖。
+A: Native libuv transports give lower latency and better performance while reducing dependencies.
 
-#### Q: 为什么使用 FlatBuffers 而不是 msgpack？
+#### Q: Why use FlatBuffers instead of msgpack?
 
-A: FlatBuffers 提供更好的性能和更强的类型安全，同时支持零拷贝访问。
+A: FlatBuffers give better performance and stronger type safety, and support zero-copy access.
 
-#### Q: 我需要重写所有代码吗？
+#### Q: Do I need to rewrite all my code?
 
-A: 大部分 API 保持不变，主要是配置和序列化部分需要更新。
+A: Most of the API is unchanged; mainly the configuration and serialization parts need updating.
 
-#### Q: 性能提升了多少？
+#### Q: How much faster is it?
 
-A: 新版本吞吐量提升约 25%，延迟降低约 33%。
+A: The new version is about 25% higher in throughput and about 33% lower in latency.
 
-#### Q: 支持哪些传输协议？
+#### Q: Which transports are supported?
 
-A: 支持 TCP、UDP、IPC 和 INPROC，比旧版本更多。
+A: TCP, UDP, IPC, and INPROC, more than the old version.
 
-### 获取帮助
+### Getting help
 
-如果您在迁移过程中遇到问题：
+If you run into problems while migrating:
 
-1. 查看 [API 参考文档](/api/)
-2. 查看 [设计哲学文档](/guide/design-philosophy)
-3. 运行示例程序：`./dist/bin/simple_server` 和 `./dist/bin/simple_client`
-4. 提交 Issue：https://github.com/adam-ikari/uvrpc/issues
+1. See the [API reference](/api/)
+2. See the [design philosophy document](/guide/design-philosophy)
+3. Run the example programs: `./dist/bin/simple_server` and `./dist/bin/simple_client`
+4. File an issue: https://github.com/adam-ikari/uvrpc/issues

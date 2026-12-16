@@ -1,5 +1,5 @@
 #!/bin/bash
-# 一键示例：从 schema 到可运行程序
+# One-shot example: from schema to a runnable program
 
 set -e
 
@@ -9,28 +9,28 @@ BLUE='\033[0;34m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
-echo -e "${GREEN}=== UVRPC 一键示例 ===${NC}"
+echo -e "${GREEN}=== UVRPC One-Shot Example ===${NC}"
 echo ""
 
-# 检查生成器
+# Check the generator
 if [ ! -f "tools/dist/uvrpc-gen" ]; then
-    echo -e "${YELLOW}代码生成器未找到，正在构建...${NC}"
+    echo -e "${YELLOW}Code generator not found, building...${NC}"
     make generator-with-flatcc
 fi
 
-# 清理旧的生成文件
-echo -e "${BLUE}清理旧的生成文件...${NC}"
+# Clean up old generated files
+echo -e "${BLUE}Cleaning up old generated files...${NC}"
 rm -rf generated/rpc_example*
 
-# 生成代码
-echo -e "${BLUE}生成代码...${NC}"
+# Generate code
+echo -e "${BLUE}Generating code...${NC}"
 ./tools/dist/uvrpc-gen schema/rpc_example.fbs -o generated
 
-echo -e "${GREEN}✓ 代码生成完成${NC}"
+echo -e "${GREEN}✓ Code generation complete${NC}"
 echo ""
 
-# 编译示例
-echo -e "${BLUE}编译示例程序...${NC}"
+# Compile the example
+echo -e "${BLUE}Compiling the example program...${NC}"
 gcc -o dist/bin/example_server \
     generated/rpc_math_server_stub.c \
     generated/rpc_math_rpc_common.c \
@@ -54,18 +54,18 @@ gcc -o dist/bin/example_client \
     -luvrpc -luv -lmimalloc \
     -pthread
 
-echo -e "${GREEN}✓ 编译完成${NC}"
+echo -e "${GREEN}✓ Compilation complete${NC}"
 echo ""
 
-echo -e "${GREEN}=== 示例程序已就绪 ===${NC}"
+echo -e "${GREEN}=== Example program ready ===${NC}"
 echo ""
-echo "终端 1 - 运行服务端："
+echo "Terminal 1 - run the server:"
 echo "  ./dist/bin/example_server"
 echo ""
-echo "终端 2 - 运行客户端："
+echo "Terminal 2 - run the client:"
 echo "  ./dist/bin/example_client"
 echo ""
-echo "生成的文件位置："
+echo "Generated files are in:"
 echo "  - generated/rpc_math_api.h"
 echo "  - generated/rpc_math_server_stub.c"
 echo "  - generated/rpc_math_client.c"
@@ -73,5 +73,5 @@ echo "  - generated/rpc_math_rpc_common.c"
 echo "  - generated/rpc_builder.h"
 echo "  - generated/rpc_reader.h"
 echo ""
-echo "查看完整文档："
+echo "Full documentation:"
 echo "  cat tools/GENERATOR_QUICK.md"

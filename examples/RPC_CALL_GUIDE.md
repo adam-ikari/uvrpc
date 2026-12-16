@@ -1,241 +1,241 @@
-# UVRPC 调用方式选择指南
+# UVRPC Call Style Selection Guide
 
-## 快速决策树
+## Quick decision tree
 
 ```
-需要发送响应吗？
-├─ 否 → 使用 Oneway RPC (NULL callback)
-│   - 日志记录
-│   - 事件通知
-│   - 心跳检测
-│   └─ 示例: scenario_3_oneway_logging.c
+Do you need to send a response?
+├─ No → use Oneway RPC (NULL callback)
+│   - Logging
+│   - Event notification
+│   - Heartbeat
+│   └─ Example: scenario_3_oneway_logging.c
 │
-└─ 是 → 需要多个响应吗？
-    ├─ 否 → 使用 Request-Response (uvrpc_request_send_response)
-    │   - 查询操作
-    │   - 计算操作
-    │   - 状态查询
-    │   └─ 示例: scenario_1_simple_request_response.c
+└─ Yes → do you need multiple responses?
+    ├─ No → use Request-Response (uvrpc_request_send_response)
+    │   - Query operations
+    │   - Computation
+    │   - Status checks
+    │   └─ Example: scenario_1_simple_request_response.c
     │
-    └─ 是 → 使用 Streaming (uvrpc_request_send_response_more + uvrpc_request_send_response)
-        - 大文件传输
-        - 实时数据流
-        - 分页查询
-        - └─ 示例: scenario_2_streaming_data_transfer.c
+    └─ Yes → use Streaming (uvrpc_request_send_response_more + uvrpc_request_send_response)
+        - Large file transfer
+        - Real-time data streams
+        - Paginated queries
+        - └─ Example: scenario_2_streaming_data_transfer.c
 ```
 
-## 详细场景对比
+## Detailed scenario comparison
 
-### 1. 请求-响应 (Request-Response)
+### 1. Request-Response
 
-**使用场景**：
-- ✅ 查询用户信息
-- ✅ 执行计算操作
-- ✅ 检查服务状态
-- ✅ 获取配置数据
+**Use cases**:
+- ✅ Query user information
+- ✅ Perform computations
+- ✅ Check service status
+- ✅ Fetch configuration data
 
-**API 使用**：
+**API usage**:
 ```c
-// 服务器端
+// Server side
 uvrpc_request_send_response(req, UVRPC_OK, result, result_size);
 
-// 客户端
+// Client
 uvrpc_client_call(client, "Method", params, params_size, callback, ctx);
 ```
 
-**特点**：
-- 单个请求 → 单个响应
-- 最常用模式
-- 简单直接
-- 同步语义（请求发送后等待响应）
+**Characteristics**:
+- One request → one response
+- The most common pattern
+- Simple and direct
+- Synchronous semantics (wait for the response after sending the request)
 
 ---
 
-### 2. 流式响应 (Streaming Response)
+### 2. Streaming Response
 
-**使用场景**：
-- ✅ 大文件传输（分块）
-- ✅ 实时数据流（日志、传感器）
-- ✅ 分页查询结果
-- ✅ 批量数据处理
+**Use cases**:
+- ✅ Large file transfer (chunked)
+- ✅ Real-time data streams (logs, sensors)
+- ✅ Paginated query results
+- ✅ Batch data processing
 
-**API 使用**：
+**API usage**:
 ```c
-// 服务器端
+// Server side
 for (int i = 0; i < num_chunks - 1; i++) {
     uvrpc_request_send_response_more(req, chunk, chunk_size);  // type=2
 }
 uvrpc_request_send_response(req, UVRPC_OK, last_chunk, last_size);  // type=1
 
-// 客户端
+// Client
 void callback(uvrpc_response_t* resp, void* ctx) {
     if (uvrpc_response_is_stream_more(resp)) {
-        // 处理中间响应
+        // handle an intermediate response
     } else if (uvrpc_response_is_stream_end(resp)) {
-        // 处理最后响应
+        // handle the final response
     }
 }
 ```
 
-**特点**：
-- 单个请求 → 多个响应
-- 客户端需要检测流结束
-- 适合大数据量传输
-- 异步语义（请求发送后陆续接收多个响应）
+**Characteristics**:
+- One request → many responses
+- The client must detect the end of the stream
+- Suited to large data transfers
+- Asynchronous semantics (receive responses one after another after sending the request)
 
-**关键点**：
-- 服务器端：前 N-1 个响应使用 `uvrpc_request_send_response_more()`
-- 服务器端：最后一个响应使用 `uvpc_request_send_response()`
-- 客户端：使用 `uvrpc_response_is_stream_more()` 检测中间响应
-- 客户端：使用 `uvrpc_response_is_stream_end()` 检测最后响应
+**Key points**:
+- Server side: the first N-1 responses use `uvrpc_request_send_response_more()`
+- Server side: the final response uses `uvpc_request_send_response()`
+- Client: use `uvrpc_response_is_stream_more()` to detect intermediate responses
+- Client: use `uvrpc_response_is_stream_end()` to detect the final response
 
 ---
 
-### 3. 单向 RPC (Oneway RPC)
+### 3. Oneway RPC
 
-**使用场景**：
-- ✅ 日志记录
-- ✅ 事件通知
-- ✅ 心跳检测
-- ✅ 指标上报
-- ✅ 性能监控数据上报
+**Use cases**:
+- ✅ Logging
+- ✅ Event notification
+- ✅ Heartbeat
+- ✅ Metrics reporting
+- ✅ Performance monitoring data reporting
 
-**API 使用**：
+**API usage**:
 ```c
-// 服务器端
+// Server side
 void handler(uvrpc_request_t* req, void* ctx) {
-    // 处理请求
-    // 注意：不发送响应
+    // handle the request
+    // note: no response is sent
 }
 
-// 客户端
+// Client
 uvrpc_client_call(client, "Method", params, params_size, NULL, NULL);  // NULL callback
 ```
 
-**特点**：
-- 只发送请求，不等待响应
-- 最高吞吐量
-- 最低延迟
-- 不保证送达（UDP 特性）
-- 适合高频率调用
+**Characteristics**:
+- Sends the request only, never waits for a response
+- Highest throughput
+- Lowest latency
+- No delivery guarantee (a UDP trait)
+- Suited to high-frequency calls
 
-**关键点**：
-- 客户端：回调参数为 NULL 表示 oneway 模式
-- 服务器端：不要调用任何 `uvrpc_request_send_response*()` 函数
-- 推荐使用 UDP 传输层
+**Key points**:
+- Client: a NULL callback argument means oneway mode
+- Server side: do not call any `uvrpc_request_send_response*()` function
+- The UDP transport is recommended
 
 ---
 
-### 4. 广播模式 (Broadcast Mode)
+### 4. Broadcast Mode
 
-**使用场景**：
-- ✅ 消息推送
-- ✅ 事件广播
-- ✅ 实时状态更新
-- ✅ 多订阅者系统
+**Use cases**:
+- ✅ Message push
+- ✅ Event broadcast
+- ✅ Real-time status updates
+- ✅ Multi-subscriber systems
 
-**API 使用**：
+**API usage**:
 ```c
-// 发布者
+// Publisher
 uvrpc_server_publish(server, "Broadcast", message, message_size);
 
-// 订阅者
+// Subscriber
 uvrpc_client_call(client, "Broadcast", params, params_size, callback, ctx);
 ```
 
-**特点**：
-- 一对多通信
-- 发布者不关心订阅者数量
-- 订阅者可以随时加入/离开
-- 推荐使用 UDP 传输层
+**Characteristics**:
+- One-to-many communication
+- The publisher does not care how many subscribers there are
+- Subscribers can join/leave at any time
+- The UDP transport is recommended
 
-**关键点**：
-- 使用地址格式：`udp://224.0.0.1:6000`（组播地址）
-- 所有订阅者监听同一个地址
-- 发布者发送一次，所有订阅者都能收到
-
----
-
-## 传输层选择建议
-
-### TCP 传输
-- **适用场景**：请求-响应、流式响应
-- **特点**：可靠、有序、面向连接
-- **性能**：中等
-
-### UDP 传输
-- **适用场景**：单向 RPC、广播模式
-- **特点**：不可靠、无序、无连接
-- **性能**：最高
-
-### IPC 传输
-- **适用场景**：本地进程间通信
-- **特点**：高效、本地优化
-- **性能**：高
-
-### INPROC 传输
-- **适用场景**：同进程内模块通信
-- **特点**：最快、零拷贝
-- **性能**：最高
+**Key points**:
+- Use the address format: `udp://224.0.0.1:6000` (multicast address)
+- All subscribers listen on the same address
+- The publisher sends once and every subscriber receives it
 
 ---
 
-## 性能对比
+## Transport selection advice
 
-| 模式 | 吞吐量 | 延迟 | 可靠性 | 适用场景 |
+### TCP transport
+- **Use cases**: request-response, streaming responses
+- **Characteristics**: reliable, ordered, connection-oriented
+- **Performance**: medium
+
+### UDP transport
+- **Use cases**: oneway RPC, broadcast mode
+- **Characteristics**: unreliable, unordered, connectionless
+- **Performance**: highest
+
+### IPC transport
+- **Use cases**: local inter-process communication
+- **Characteristics**: efficient, locally optimized
+- **Performance**: high
+
+### INPROC transport
+- **Use cases**: inter-module communication within one process
+- **Characteristics**: fastest, zero-copy
+- **Performance**: highest
+
+---
+
+## Performance comparison
+
+| Mode | Throughput | Latency | Reliability | Use cases |
 |------|--------|------|--------|----------|
-| Request-Response | 高 | 中等 | 高 | 查询、计算 |
-| Streaming | 中高 | 低 | 高 | 文件传输、数据流 |
-| Oneway | 极高 | 极低 | 低 | 日志、监控 |
-| Broadcast | 高 | 低 | 低 | 推送、通知 |
+| Request-Response | High | Medium | High | Queries, computation |
+| Streaming | Medium-high | Low | High | File transfer, data streams |
+| Oneway | Very high | Very low | Low | Logging, monitoring |
+| Broadcast | High | Low | Low | Push, notification |
 
 ---
 
-## 常见错误
+## Common mistakes
 
-### 错误 1：在流式场景中使用普通回调
+### Mistake 1: using an ordinary callback in a streaming scenario
 ```c
-// ❌ 错误：无法接收多个响应
+// ❌ Wrong: cannot receive multiple responses
 void callback(uvrpc_response_t* resp, void* ctx) {
-    // 只会收到第一个响应
+    // only the first response arrives
 }
 
-// ✅ 正确：检测流结束
+// ✅ Correct: detect the end of the stream
 void callback(uvrpc_response_t* resp, void* ctx) {
     if (uvrpc_response_is_stream_more(resp)) {
-        // 处理中间响应
+        // handle an intermediate response
     } else if (uvrpc_response_is_stream_end(resp)) {
-        // 处理最后响应
+        // handle the final response
     }
 }
 ```
 
-### 错误 2：在 Oneway 场景发送响应
+### Mistake 2: sending a response in a Oneway scenario
 ```c
-// ❌ 错误：Oneway 不应该发送响应
+// ❌ Wrong: Oneway should not send a response
 void handler(uvrpc_request_t* req, void* ctx) {
     process_request(req);
-    uvrpc_request_send_response(req, UVRPC_OK, NULL, 0);  // 错误！
+    uvrpc_request_send_response(req, UVRPC_OK, NULL, 0);  // wrong!
 }
 
-// ✅ 正确：只处理，不发送响应
+// ✅ Correct: just handle it, send no response
 void handler(uvrpc_request_t* req, void* ctx) {
     process_request(req);
-    // 不发送任何响应
+    // send no response
 }
 ```
 
-### 错误 3：忘记发送流结束标记
+### Mistake 3: forgetting to send the end-of-stream marker
 ```c
-// ❌ 错误：客户端永远不会收到流结束
+// ❌ Wrong: the client never sees the end of the stream
 void stream_handler(uvrpc_request_t* req, void* ctx) {
     for (int i = 0; i < 5; i++) {
-        uvrpc_request_send_response_more(req, chunk, size);  // 全部是 type=2
+        uvrpc_request_send_response_more(req, chunk, size);  // all type=2
     }
-    // 忘记发送最后一个响应
+    // forgot the final response
 }
 
-// ✅ 正确：发送流结束标记
+// ✅ Correct: send the end-of-stream marker
 void stream_handler(uvrpc_request_t* req, void* ctx) {
     for (int  i= 0; i < 4; i++) {
         uvrpc_request_send_response_more(req, chunk, size);  // type=2
@@ -246,43 +246,43 @@ void stream_handler(uvrpc_request_t* req, void* ctx) {
 
 ---
 
-## 示例程序索引
+## Example program index
 
-| 示例 | 文件名 | 场景 | 模式 |
+| Example | File name | Scenario | Mode |
 |------|--------|------|------|
-| 1 | scenario_1_simple_request_response.c | 加法运算 | Request-Response |
-| 2 | scenario_2_streaming_data_transfer.c | 文件传输 | Streaming |
-| 3 | scenario_3_oneway_logging.c | 日志记录 | Oneway |
-| 4 | scenario_4_broadcast_mode.c | 消息推送 | Broadcast |
+| 1 | scenario_1_simple_request_response.c | Addition | Request-Response |
+| 2 | scenario_2_streaming_data_transfer.c | File transfer | Streaming |
+| 3 | scenario_3_oneway_logging.c | Logging | Oneway |
+| 4 | scenario_4_broadcast_mode.c | Message push | Broadcast |
 | 5 | scenario_5_mixed_mode_api.c | RESTful API | Mixed |
 
 ---
 
-## 选择建议
+## Selection advice
 
-根据业务需求选择：
+Choose according to your business needs:
 
-**需要可靠通信？**
-- 是 → 使用 Request-Response 或 Streaming
-- 否 → 考虑 Oneway 或 Broadcast
+**Need reliable communication?**
+- Yes → use Request-Response or Streaming
+- No → consider Oneway or Broadcast
 
-**需要高吞吐量？**
-- 是 → 使用 Oneway 或 Broadcast
-- 否 → 使用 Request-Response 或 Streaming
+**Need high throughput?**
+- Yes → use Oneway or Broadcast
+- No → use Request-Response or Streaming
 
-**需要多个响应？**
-- 是 → 使用 Streaming
-- 否 → 使用 Request-Response
+**Need multiple responses?**
+- Yes → use Streaming
+- No → use Request-Response
 
-**一对多通信？**
-- 是 → 使用 Broadcast
-- 否 → 使用 Request-Response 或 Streaming 或 Oneway
+**One-to-many communication?**
+- Yes → use Broadcast
+- No → use Request-Response or Streaming or Oneway
 
-**本地通信？**
-- 同进程 → 使用 INPROC
-- 不同进程 → 使用 IPC
-- 远程 → 使用 TCP 或 UDP
+**Local communication?**
+- Same process → use INPROC
+- Different process → use IPC
+- Remote → use TCP or UDP
 
-**需要保证送达？**
-- 是 → 使用 TCP
-- 否 → 可以使用 UDP
+**Need guaranteed delivery?**
+- Yes → use TCP
+- No → UDP is fine

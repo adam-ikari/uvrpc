@@ -1,15 +1,15 @@
 /**
- * Scenario 5: 混合模式 (Mixed Mode)
+ * Scenario 5: Mixed Mode
  * 
- * 适用场景：
- * - 需要多种 RPC 模式的复杂应用
- * - RESTful API 风格的服务
- * - 微服务架构
+ * When to use:
+ * - Complex applications that need several RPC patterns
+ * - RESTful API style services
+ * - Microservice architectures
  * 
- * 特点：
- * - 同时使用请求-响应、流式、单向、广播
- * - 根据业务需求选择合适的模式
- * - 灵活的架构设计
+ * Characteristics:
+ * - Uses request-response, streaming, oneway and broadcast together
+ * - Pick the pattern that fits each business need
+ * - Flexible architecture design
  */
 
 #include <uvrpc.h>
@@ -17,7 +17,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* 处理 1: 用户查询（请求-响应） */
+/* Handler 1: user query (request-response) */
 static void get_user_handler(uvrpc_request_t* req, void* ctx) {
     (void)ctx;
     
@@ -29,23 +29,23 @@ static void get_user_handler(uvrpc_request_t* req, void* ctx) {
     uvrpc_request_send_response(req, UVRPC_OK, (uint8_t*)user_info, strlen(user_info) + 1);
 }
 
-/* 处理 2: 日志记录（单向） */
+/* Handler 2: logging (oneway) */
 static void log_handler(uvrpc_request_t* req, void* ctx) {
     (void)ctx;
     
     if (req->params_size > 0) {
         printf("[API] POST /log: %s\n", (char*)req->params);
-        // oneway：不发送响应
+        // oneway: no response is sent
     }
 }
 
-/* 处理 3: 数据流式下载（流式） */
+/* Handler 3: streaming data download (streaming) */
 static void download_handler(uvrpc_request_t* req, void* ctx) {
     (void)ctx;
     
     printf("[API] GET /download (streaming)\n");
     
-    /* 模拟 5MB 文件，分 50 块发送 */
+    /* Simulate a 5MB file sent in 50 chunks */
     int total_chunks = 50;
     for (int i = 0; i < total_chunks; i++) {
         char chunk[128];
@@ -57,13 +57,13 @@ static void download_handler(uvrpc_request_t* req, void* ctx) {
             uvrpc_request_send_response(req, UVRPC_OK, (uint8_t*)chunk, strlen(chunk) + 1);
         }
         
-        usleep(5000);  // 5ms 延迟
+        usleep(5000);  // 5ms delay
     }
     
     printf("[API] Download complete: 50 chunks sent\n");
 }
 
-/* 处理 4: 系统通知（广播） */
+/* Handler 4: system notification (broadcast) */
 static void notify_handler(uvrpc_request_t* req, void* ctx) {
     (void)ctx;
     
@@ -74,13 +74,13 @@ static void notify_handler(uvrpc_request_t* req, void* ctx) {
     }
 }
 
-/* 客户端上下文 */
+/* Client context */
 typedef struct {
     int test_count;
     uv_loop_t* loop;
 } client_context_t;
 
-/* 连接回调 */
+/* Connect callback */
 static void on_connect(int status, void* ctx) {
     (void)ctx;
     if (status == 0) {
@@ -92,7 +92,7 @@ fflush(stdout);
     }
 }
 
-/* 测试回调 */
+/* Test callback */
 static void test_callback(uvrpc_response_t* resp, void* ctx) {
     client_context_t* context = (client_context_t*)ctx;
     context->test_count++;
@@ -102,7 +102,7 @@ static void test_callback(uvrpc_response_t* resp, void* ctx) {
 fflush(stdout);
     }
     
-    /* 所有测试完成后停止 */
+    /* Stop once all tests are done */
     if (context->test_count >= 4) {
         uv_stop(context->loop);
     }
@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     
-    /* 创建 API 服务器 */
+    /* Create the API server */
     uvrpc_config_t* server_config = uvrpc_config_new();
     uvrpc_config_set_loop(server_config, &loop);
     uvrpc_config_set_address(server_config, address);
@@ -142,55 +142,55 @@ int main(int argc, char** argv) {
     printf("[SETUP] API server started\n\n");
 fflush(stdout);
     
-    /* 创建客户端 */
+    /* Create the client */
     uvrpc_config_t* client_config = uvrpc_config_new();
     uvrpc_config_set_loop(client_config, &loop);
     uvrpc_config_set_address(client_config, address);
     
     uvrpc_client_t* client = uvrpc_client_create(client_config);
     
-    /* 客户端上下文 */
+    /* Client context */
     client_context_t ctx = {0, &loop};
     
     uvrpc_client_connect_with_callback(client, on_connect, NULL);
     printf("[SETUP] Client connected\n\n");
     
-    /* 测试 1: 用户查询（请求-响应） */
+    /* Test 1: user query (request-response) */
     printf("[TEST 1] User query (Request-Response)\n");
     const char* user_id = "user123";
     uvrpc_client_call(client, "GET:/user", (uint8_t*)user_id, strlen(user_id) + 1,
                      test_callback, &ctx);
     pump(&loop, 20);
     
-    /* 测试 2: 日志记录（单向） */
+    /* Test 2: logging (oneway) */
     printf("\n[TEST 2] Log submission (Oneway)\n");
     const char* log_msg = "User performed action at timestamp 1234567890";
     uvrpc_client_call(client, "POST:/log", (uint8_t*)log_msg, strlen(log_msg) + 1,
                      test_callback, &ctx);
     pump(&loop, 20);
     
-    /* 测试 3: 文件下载（流式） */
+    /* Test 3: file download (streaming) */
     printf("\n[TEST 3] File download (Streaming)\n");
     const char* file_path = "/path/to/large_file.zip";
     uvrpc_client_call(client, "GET:/download", (uint8_t*)file_path, strlen(file_path) + 1,
                      test_callback, &ctx);
     pump(&loop, 20);
     
-    /* 测试 4: 系统通知（广播） */
+    /* Test 4: system notification (broadcast) */
     printf("\n[TEST 4] System notification (Broadcast)\n");
     const char* notification = "System maintenance scheduled at 02:00 UTC";
     uvrpc_client_call(client, "POST:/notify", (uint8_t*)notification, strlen(notification) + 1,
                      test_callback, &ctx);
     pump(&loop, 20);
     
-    /* 运行事件循环，所有测试完成后通过 uv_stop 退出 */
+    /* Run the event loop; exit via uv_stop once all tests are done */
     int iterations = 0;
     while (ctx.test_count < 4 && iterations < 200) {
         pump(&loop, 1);
         iterations++;
     }
     
-    /* 清理 */
+    /* Cleanup */
     uvrpc_client_free(client);
     uvrpc_config_free(client_config);
     uvrpc_server_free(server);

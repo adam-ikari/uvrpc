@@ -123,7 +123,7 @@ uvrpc_shopauditservice_History_response_free(&history);
   over cores or processes. An instance is one loop on one thread; the
   application scales by starting more instances -- more processes, or one loop
   per thread -- and routing between them itself. See
-  [Single Thread Model](/guide/single-thread-model#扩展模型-没有-自动-scale).
+  [Single Thread Model](/guide/single-thread-model#extension-model-no-automatic-scaling).
 
 ## The smallest version
 

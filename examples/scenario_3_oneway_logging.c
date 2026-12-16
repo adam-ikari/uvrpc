@@ -1,17 +1,17 @@
 /**
- * Scenario 3: 单向 RPC (Oneway RPC)
+ * Scenario 3: Oneway RPC
  * 
- * 适用场景：
- * - 日志记录（不需要响应）
- * - 事件通知（fire-and-forget）
- * - 心跳检测（只需发送，无需确认）
- * - 指标上报（异步发送）
+ * When to use:
+ * - Logging (no response needed)
+ * - Event notification (fire-and-forget)
+ * - Heartbeat (send only, no acknowledgement)
+ * - Metrics reporting (sent asynchronously)
  * 
- * 特点：
- * - 只发送请求，不等待响应
- * - 服务器端不发送响应
- * - 高吞吐量，低延迟
- * - 使用 oneway 模式
+ * Characteristics:
+ * - Sends the request without waiting for a response
+ * - The server sends no response
+ * - High throughput, low latency
+ * - Uses oneway mode
  */
 
 #include <uvrpc.h>
@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-/* 服务器端：日志记录 */
+/* Server side: logging */
 static void log_handler(uvrpc_request_t* req, void* ctx) {
     (void)ctx;
     
@@ -41,18 +41,18 @@ static void log_handler(uvrpc_request_t* req, void* ctx) {
         printf("[%s] [%s] %s\n", timestamp, level_str, message ? message : "(empty)");
     }
     
-    /* 注意：oneway 模式不发送响应 */
+    /* Note: oneway mode sends no response */
 }
 
-/* 客户端：不需要回调 */
+/* Client: no callback needed */
 
-/* 客户端上下文 */
+/* Client context */
 typedef struct {
     int requests_sent;
     uv_loop_t* loop;
 } client_context_t;
 
-/* 连接回调 */
+/* Connect callback */
 static void on_connect(int status, void* ctx) {
     client_context_t* context = (client_context_t*)ctx;
     if (status == 0) {
@@ -83,7 +83,7 @@ int main(int argc, char** argv) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     
-    /* 创建服务器 */
+    /* Create the server */
     uvrpc_config_t* server_config = uvrpc_config_new();
     uvrpc_config_set_loop(server_config, &loop);
     uvrpc_config_set_address(server_config, address);
@@ -92,19 +92,19 @@ int main(int argc, char** argv) {
     uvrpc_server_register(server, "Log", log_handler, NULL);
     uvrpc_server_start(server);
     
-    /* 创建客户端 */
+    /* Create the client */
     uvrpc_config_t* client_config = uvrpc_config_new();
     uvrpc_config_set_loop(client_config, &loop);
     uvrpc_config_set_address(client_config, address);
     
     uvrpc_client_t* client = uvrpc_client_create(client_config);
     
-    /* 客户端上下文 */
+    /* Client context */
     client_context_t ctx = {0, &loop};
     
     uvrpc_client_connect_with_callback(client, on_connect, &ctx);
     
-    /* 发送多个日志请求（不需要回调） */
+    /* Send several log requests (no callback needed) */
     printf("[CLIENT] Sending 5 log messages (no waiting for response)...\n");
     for (int i = 0; i < 5; i++) {
         char log_msg[128];
@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
         
         int32_t level = 1;  // INFO level
         
-        // 构建 oneway 请求：[level (4 bytes)] + [message]
+        // Build the oneway request: [level (4 bytes)] + [message]
         char oneway_req[256];
         memcpy(oneway_req, &level, sizeof(level));
         strcpy(oneway_req + 4, log_msg);
@@ -124,14 +124,14 @@ int main(int argc, char** argv) {
         ctx.requests_sent++;
     }
     
-    /* 运行事件循环，短暂运行后退出 */
+    /* Run the event loop briefly, then exit */
     int iterations = 0;
     while (iterations < 100) {
         pump(&loop, 1);
         iterations++;
     }
     
-    /* 清理 */
+    /* Cleanup */
     uvrpc_client_free(client);
     uvrpc_server_free(server);
     uvrpc_config_free(server_config);

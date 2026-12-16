@@ -1,17 +1,17 @@
 /**
- * Scenario 4: 广播模式 (Broadcast Mode)
+ * Scenario 4: Broadcast Mode
  * 
- * 适用场景：
- * - 消息推送（如新闻、通知）
- * - 事件广播（如系统告警）
- * - 实时状态更新（如股票价格）
- * - 多订阅者系统
+ * When to use:
+ * - Message push (e.g. news, notifications)
+ * - Event broadcast (e.g. system alerts)
+ * - Real-time status updates (e.g. stock prices)
+ * - Multi-subscriber systems
  * 
- * 特点：
- * - 一个发布者，多个订阅者
- * - 发布者不关心有多少订阅者
- * - 订阅者可以随时加入/离开
- * - 使用 UDP 传输层
+ * Characteristics:
+ * - One publisher, many subscribers
+ * - The publisher does not care how many subscribers there are
+ * - Subscribers can join/leave at any time
+ * - Uses the UDP transport
  */
 
 #include <uvrpc.h>
@@ -19,7 +19,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* 服务器端：消息发布者 */
+/* Server side: message publisher */
 static void publish_handler(uvrpc_request_t* req, void* ctx) {
     (void)ctx;
     
@@ -27,19 +27,19 @@ static void publish_handler(uvrpc_request_t* req, void* ctx) {
         char* message = (char*)req->params;
         printf("[PUBLISHER] Broadcasting: %s\n", message);
         
-        // 广播模式：只发送一次，所有订阅者都会收到
+        // Broadcast mode: send once, every subscriber receives it
         uvrpc_request_send_response(req, UVRPC_OK, (uint8_t*)message, strlen(message) + 1);
     }
 }
 
-/* 订阅者上下文 */
+/* Subscriber context */
 typedef struct {
     const char* subscriber_id;
     int messages_received;
     uv_loop_t* loop;
 } subscriber_context_t;
 
-/* 订阅者回调 */
+/* Subscriber callback */
 static void subscriber_callback(uvrpc_response_t* resp, void* ctx) {
     subscriber_context_t* context = (subscriber_context_t*)ctx;
     
@@ -50,14 +50,14 @@ static void subscriber_callback(uvrpc_response_t* resp, void* ctx) {
         fflush(stdout);
         context->messages_received++;
         
-        /* 每个订阅者收到 3 条消息后停止 */
+        /* Stop after each subscriber has received 3 messages */
         if (context->messages_received >= 3) {
             uv_stop(context->loop);
         }
     }
 }
 
-/* 连接回调 */
+/* Connect callback */
 static void on_connect(int status, void* ctx) {
     (void)ctx;
     if (status == 0) {
@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     
-    /* 创建发布者服务器 */
+    /* Create the publisher server */
     uvrpc_config_t* publisher_config = uvrpc_config_new();
     uvrpc_config_set_loop(publisher_config, &loop);
     uvrpc_config_set_address(publisher_config, address);
@@ -98,12 +98,12 @@ int main(int argc, char** argv) {
     uvrpc_server_start(publisher);
     printf("[SETUP] Publisher started on %s\n\n", address);
     
-    /* 创建订阅者 1 */
+    /* Create subscriber 1 */
     uvrpc_config_t* sub1_config = uvrpc_config_new();
     uvrpc_config_set_loop(sub1_config, &loop);
     uvrpc_config_set_address(sub1_config, address);
     
-    /* 订阅者上下文 */
+    /* Subscriber context */
     subscriber_context_t sub1_ctx = {"Subscriber1", 0, &loop};
     subscriber_context_t sub2_ctx = {"Subscriber2", 0, &loop};
     
@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
     uvrpc_client_connect_with_callback(sub1, on_connect, "Subscriber1");
     printf("[SETUP] Subscriber 1 connected\n");
     
-    /* 创建订阅者 2 */
+    /* Create subscriber 2 */
     uvrpc_config_t* sub2_config = uvrpc_config_new();
     uvrpc_config_set_loop(sub2_config, &loop);
     uvrpc_config_set_address(sub2_config, address);
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
     uvrpc_client_connect_with_callback(sub2, on_connect, "Subscriber2");
     printf("[SETUP] Subscriber 2 connected\n\n");
     
-    /* 发布消息 */
+    /* Publish a message */
     printf("[PUBLISHER] Broadcasting 3 messages...\n");
     for (int i = 0; i < 3; i++) {
         char message[128];
@@ -135,14 +135,14 @@ int main(int argc, char** argv) {
         sleep(1);
     }
     
-    /* 运行事件循环，收到所有广播后通过 uv_stop 退出 */
+    /* Run the event loop; exit via uv_stop once all broadcasts arrive */
     int iterations = 0;
     while ((sub1_ctx.messages_received < 3 || sub2_ctx.messages_received < 3) && iterations < 200) {
         pump(&loop, 1);
         iterations++;
     }
     
-    /* 清理 */
+    /* Cleanup */
     uvrpc_client_free(sub2);
     uvrpc_config_free(sub2_config);
     uvrpc_client_free(sub1);

@@ -1,61 +1,61 @@
 # UVRPC Design Philosophy
 
-## 核心原则
+## Core principles
 
-### 1. 极简设计 (Minimalist Design)
+### 1. Minimalist design
 
-UVRPC 追求极致的简洁性，每个设计决策都遵循"少即是多"的原则：
+UVRPC pursues extreme simplicity; every design decision follows "less is more":
 
-#### 单一职责原则
-- **最小化 API**：仅提供必要的函数，每个函数只做一件事
-- **零冗余**：不提供重复或替代的功能
-- **清晰接口**：每个函数的参数和返回值都清晰明确
+#### Single responsibility
+- **Minimal API**: only essential functions, each doing one thing
+- **Zero redundancy**: no duplicate or alternative functionality
+- **Clear interfaces**: every function's parameters and return values are unambiguous
 
-#### 统一的编程模型
-- **一致的命名**：`uvrpc_module_action` 格式，直观易懂
-- **统一的错误处理**：所有函数返回相同风格的错误码
-- **统一的回调模式**：所有异步操作使用一致的回调签名
+#### One programming model
+- **Consistent naming**: the `uvrpc_module_action` pattern, intuitive and readable
+- **Uniform error handling**: all functions return error codes in the same style
+- **Uniform callback pattern**: all asynchronous operations use the same callback signature
 
-#### 直观的使用流程
-**服务端（代码生成模式）**：
+#### An intuitive workflow
+**Server (code-generation mode)**:
 ```c
-// 1. 创建配置
+// 1. Create the config
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_loop(config, &loop);
 uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);
 
-// 2. 创建服务器（自动生成服务端代码，包含处理器注册）
+// 2. Create the server (generated server code, including handler registration)
 Calculator_server_t* server = Calculator_server_create(config);
 
-// 3. 启动并运行
+// 3. Start and run
 Calculator_server_start(server);
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-**服务端（通用模式，利于 loop 复用）**：
+**Server (generic mode, good for loop reuse)**:
 ```c
-// 1. 创建配置
+// 1. Create the config
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_loop(config, &loop);
 uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);
 
-// 2. 创建服务器（通用 API，支持多服务复用 loop）
+// 2. Create the server (generic API, several services can share a loop)
 uvrpc_server_t* server = uvrpc_server_create(config);
 
-// 3. 注册处理器
+// 3. Register handlers
 uvrpc_server_register(server, "Calculator.Add", calculator_add_handler, NULL);
 uvrpc_server_register(server, "Calculator.Subtract", calculator_subtract_handler, NULL);
 
-// 4. 启动并运行
+// 4. Start and run
 uvrpc_server_start(server);
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-**处理器自动生成**：
+**Handler auto-generation**:
 ```flatbuffers
-// 在 FlatBuffers schema 中声明服务
+// Declare the service in the FlatBuffers schema
 namespace Example;
 
 table AddRequest {
@@ -73,97 +73,88 @@ rpc_service Calculator {
 ```
 
 ```c
-// 自动生成的代码（无需手写）
+// Generated code (nothing to write by hand)
 Calculator_Add(client, request, response_callback, ctx);
 ```
 
-**客户端（代码生成模式）**：
+**Client (code-generation mode)**:
 ```c
-// 1. 创建配置
+// 1. Create the config
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_loop(config, &loop);
 uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);
 
-// 2. 创建客户端（自动生成客户端代码）
+// 2. Create the client (generated client code)
 Calculator_client_t* client = Calculator_client_create(config);
 
-// 3. 调用 RPC（自动生成的类型安全函数）
+// 3. Call RPC (generated type-safe function)
 Calculator_Add(client, request, response_callback, ctx);
 
-// 4. 运行事件循环
+// 4. Run the event loop
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-**客户端（通用模式，利于 loop 复用）**：
+**Client (generic mode, good for loop reuse)**:
 ```c
-// 1. 创建配置
+// 1. Create the config
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_loop(config, &loop);
 uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);
 
-// 2. 创建客户端（通用 API，支持多服务复用 loop）
+// 2. Create the client (generic API, several services can share a loop)
 uvrpc_client_t* client = uvrpc_client_create(config);
 
-// 3. 连接并调用
+// 3. Connect and call
 uvrpc_client_connect(client);
 uvrpc_client_call(client, "Calculator.Add", params, size, callback, NULL);
 
-// 4. 运行事件循环
+// 4. Run the event loop
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-#### 低学习成本
-- **单头文件**：只需包含 `uvrpc.h` 即可使用所有功能
-- **代码生成**：使用 FlatBuffers DSL 声明服务，自动生成类型安全的 API
-- **自动生成处理器**：服务端处理器和客户端调用代码自动生成，无需手写
-- **类型安全**：生成的代码提供编译时类型检查，避免运行时错误
+#### Low learning cost
+- **Single header**: include `uvrpc.h` and every feature is available
+- **Code generation**: declare services in the FlatBuffers DSL and get a type-safe API
+- **Generated handlers**: server handlers and client call code are generated, nothing to write by hand
+- **Type safety**: generated code provides compile-time type checking, avoiding runtime errors
 
-### 2. 零线程，零锁，零可变全局
+### 2. Zero threads, zero locks, zero mutable globals
 
-UVRPC 基于 libuv 事件循环，所有 I/O 操作都在单线程中异步执行：
+UVRPC is built on the libuv event loop; all I/O runs asynchronously on a single thread:
 
-- **零线程**：不创建额外线程，所有操作在事件循环中完成
-- **零锁**：单线程模型，无需锁机制
-- **零文件作用域可变全局**：所有状态通过上下文传递，支持多实例
+- **Zero threads**: no extra threads are created, everything happens in the event loop
+- **Zero locks**: the single-threaded model needs no locking
+- **Zero file-scope mutable globals**: all state is passed through contexts, enabling multiple instances
 
-#### 可变全局策略
+#### Mutable-globals policy
 
-准确的说法是"零**可变**全局"，不是"零全局"。区分点是：编译期常量、函数指针表、
-只读元数据可以存在；会被请求改写的文件作用域变量不行。
+The precise claim is "zero **mutable** globals", not "zero globals". The distinction: compile-time constants, function pointer tables, and read-only metadata are fine; file-scope variables rewritten by requests are not.
 
-**用户层面**：
-- **多实例支持**：同一进程可以创建多个独立的 UVRPC 实例
-- **灵活的事件循环**：多个实例可以在多个 loop 中独立运行，也可以共享同一个 loop
-- **单线程无竞争**：每个实例在自己的事件循环中运行；框架不创建线程，因此不共享可变状态
-- **一处需要你动手**：INPROC/SAMELOOP 需要你创建一个端点注册表并传给要互相通信的
-  每个 config（见下）。TCP/UDP/IPC 不需要
+**At the user level**:
+- **Multiple instances**: one process can create several independent UVRPC instances
+- **Flexible event loops**: instances can run in separate loops or share one loop
+- **Single-threaded, no contention**: each instance runs in its own event loop; the framework creates no threads, so no mutable state is shared
+- **One thing you must do**: INPROC/SAMELOOP require you to create an endpoint registry and pass it to every config that must see each other (see below). TCP/UDP/IPC do not
 
-**实现层面**：
-- **INPROC/SAMELOOP 传输**：端点表放在**调用方创建并传入的注册表**里，既不是进程全局，
-  也不占用 loop 的字段
-- **内存分配器**：编译期二选一（system / mimalloc），**没有任何分配器状态**。
-  曾存在过一个可插拔的自定义分配器，它需要一个全局函数指针表，与本原则冲突；
-  它没有任何使用者、测试或 CI 覆盖，因此已删除，而不是用条件编译把它藏起来
-- **vtable 是常量**：5 个传输的 `static const uvbus_transport_vtable_t` 落在
-  `.data.rel.ro.local`，运行时只读
-- **设计原则**：优先"把状态挂到本来就该拥有它的对象上"（`loop`、`client`、`server`），
-  全局只在无处安放时才考虑
+**At the implementation level**:
+- **INPROC/SAMELOOP transports**: the endpoint table lives in a **registry created and passed in by the caller**, so it is neither process-global nor occupying a field of the loop
+- **Memory allocator**: a compile-time choice between two (system / mimalloc), with **no allocator state at all**. There used to be a pluggable custom allocator that needed a global function pointer table, conflicting with this principle; nothing used it, tested it, or covered it in CI, so it was deleted rather than hidden behind conditional compilation
+- **The vtable is constant**: the five transports' `static const uvbus_transport_vtable_t` land in `.data.rel.ro.local` and are read-only at runtime
+- **Design rule**: prefer "attach state to the object that should own it" (`loop`, `client`, `server`); consider a global only when there is nowhere else to put it
 
-**INPROC/SAMELOOP 的实际做法**：
+**How INPROC/SAMELOOP actually does it**:
 
-server 与 client 由两份独立 config 创建，它们需要共享的只有端点表。于是由**调用方**创建
-这张表，并把它传给需要互相看得见的每一个 config——从而实现**零可变全局 + 零锁**，
-同时框架不在用户的 loop 上留任何东西：
+Server and client are created from two separate configs; the only thing they must share is the endpoint table. So the **caller** creates that table and passes it to every config that must see each other, which gives **zero mutable globals + zero locks**, while the framework leaves nothing on the user's loop:
 
 ```c
-/* src/uvbus_loop_registry.h —— 真实实现 */
+/* src/uvbus_loop_registry.h -- the real implementation */
 typedef struct uvbus_loop_registry {
-    uint32_t magic;          /* 用来识别这个指针是不是我们的 */
+    uint32_t magic;          /* identifies whether this pointer is ours */
     int      refcount;       /* retain on listen/connect, release on free */
-    void*    inproc_endpoints;   /* 256 桶哈希表 */
-    void*    sameloop_servers;   /* 单链表 */
+    void*    inproc_endpoints;   /* 256-bucket hash table */
+    void*    sameloop_servers;   /* singly linked list */
 } uvbus_loop_registry_t;
 
 uvbus_loop_registry_t* reg = uvbus_loop_registry_new();
@@ -171,16 +162,18 @@ uvrpc_config_set_loop_registry(server_config, reg);
 uvrpc_config_set_loop_registry(client_config, reg);
 ```
 
-**为什么是这个 API**：曾经把注册表挂在 `loop->data` 上——libuv 唯一的 per-loop 用户字段。
-但判断"这个指针是不是我们的"必须**解引用**它，而 libuv 1.47 的 `uv_loop_init()` 刻意保留
-该字段，于是 `uv_loop_t loop; uv_loop_init(&loop);`（libuv 官方文档的写法）会把栈上残留
-留在那里，实测约五次里崩一次。改由调用方传入之后，调用方对自己的 loop 做什么都碰不到它。
-详见 [架构文档](/architecture/)。
+**Why this API**: the registry used to hang off `loop->data`, libuv's only per-loop user field.
+But deciding "is this pointer ours" requires **dereferencing** it, and libuv 1.47's `uv_loop_init()`
+deliberately preserves that field, so `uv_loop_t loop; uv_loop_init(&loop);` (the pattern libuv's
+own docs show) leaves stack garbage there: measured, it crashed about one time in five. Once the
+caller passes the registry in, nothing the caller does to its own loop can touch it.
+See the [architecture docs](/architecture/).
 
-两个注册表互不可见——这正是原来"按 loop 分区"的语义，现在由调用方显式表达：
+Two registries cannot see each other, which is exactly the old "partitioned by loop" semantics,
+now expressed explicitly by the caller:
 
 ```c
-/* 两组互不相关的端点：各用各的注册表 */
+/* Two unrelated endpoint sets: one registry each */
 uvbus_loop_registry_t* reg_a = uvbus_loop_registry_new();
 uvbus_loop_registry_t* reg_b = uvbus_loop_registry_new();
 
@@ -188,28 +181,28 @@ uvrpc_config_set_loop_registry(config_a, reg_a);
 uvrpc_config_set_loop_registry(config_b, reg_b);
 ```
 
-这也意味着一个语义后果：**`inproc://name` 的作用域是单个 loop，不是整个进程**。
-跨 loop 用同名端点是找不到的。
+This has a semantic consequence: **`inproc://name` is scoped to a single loop, not the whole process**.
+The same endpoint name on another loop will not be found.
 
-### 3. 性能驱动
+### 3. Performance-driven
 
-- **零拷贝**：FlatBuffers 序列化，数据直接访问；INPROC/SAMELOOP 传指针
-- **高效分配**：默认使用 mimalloc 分配器
-- **批量提交**：`uvrpc_client_call_batch()` 一次调用发 N 帧（注意：自动攒批 +
-  定时 flush 的那条路径目前只是字段，见[单线程模型](/guide/single-thread-model)）
-- **事件驱动**：非阻塞 I/O，满则拒绝而非等待
+- **Zero-copy**: FlatBuffers serialization with direct data access; INPROC/SAMELOOP pass pointers
+- **Efficient allocation**: mimalloc is the default allocator
+- **Batch submission**: `uvrpc_client_call_batch()` sends N frames in one call (note: the automatic
+  batching + timed flush path is currently just fields, see the [single-threaded model](/guide/single-thread-model))
+- **Event-driven**: non-blocking I/O, reject when full instead of waiting
 
-### 4. 透明度优先
+### 4. Transparency first
 
-- **公开结构体**：所有结构体定义公开，用户可直接访问
-- **无隐藏魔法**：没有内部状态或隐藏逻辑
-- **完全控制**：用户可完全控制对象生命周期
+- **Public structs**: every struct definition is public and directly accessible
+- **No hidden magic**: no internal state or hidden logic
+- **Full control**: the user fully controls object lifetimes
 
-### 5. 循环注入与 Loop 复用
+### 5. Loop injection and loop reuse
 
-支持自定义 libuv event loop，提供灵活的多实例部署：
+Supports a custom libuv event loop for flexible multi-instance deployment:
 
-#### 循环注入模式
+#### Loop injection pattern
 ```c
 uv_loop_t custom_loop;
 uv_loop_init(&custom_loop);
@@ -223,54 +216,54 @@ uvrpc_server_start(server);
 uv_run(&custom_loop, UV_RUN_DEFAULT);
 ```
 
-#### Loop 复用策略
+#### Loop reuse strategy
 
-**代码生成模式的改进**：
-- 每个服务生成独立的函数前缀（如 `uvrpc_MathService_create_server`）
-- 不同服务可以共享同一个 loop，无函数签名冲突
-- 支持动态注册多个服务到同一个 loop
-- 适合多服务场景和 loop 复用
+**Improvements from code-generation mode**:
+- Each service generates its own function prefix (e.g. `uvrpc_MathService_create_server`)
+- Different services can share one loop without signature clashes
+- Multiple services can be registered dynamically on one loop
+- Suits multi-service setups and loop reuse
 
-**通用 API 模式的优势**：
-- 使用通用的 `uvrpc_server_t` 和 `uvrpc_client_t` 类型
-- 多个服务可以共享同一个 loop
-- 支持动态注册和注销处理器
-- 适合需要精细控制的多服务场景
+**Advantages of the generic API mode**:
+- Uses the generic `uvrpc_server_t` and `uvrpc_client_t` types
+- Several services can share one loop
+- Handlers can be registered and unregistered dynamically
+- Suits multi-service setups needing fine control
 
-**Loop 复用示例（代码生成模式）**：
+**Loop reuse example (code-generation mode)**:
 ```c
-/* 多服务共享同一个 loop */
+/* Several services sharing one loop */
 uv_loop_t loop;
 uv_loop_init(&loop);
 
-/* 服务 1：Calculator */
+/* Service 1: Calculator */
 uvrpc_server_t* math_server = uvrpc_mathservice_create_server(&loop, "tcp://127.0.0.1:5555");
 uvrpc_mathservice_start_server(math_server);
 
-/* 服务 2：Echo */
+/* Service 2: Echo */
 uvrpc_server_t* echo_server = uvrpc_echoservice_create_server(&loop, "tcp://127.0.0.1:5556");
 uvrpc_echoservice_start_server(echo_server);
 
-/* 服务 3：User */
+/* Service 3: User */
 uvrpc_server_t* user_server = uvrpc_userservice_create_server(&loop, "tcp://127.0.0.1:5557");
 uvrpc_userservice_start_server(user_server);
 
-/* 所有服务在同一个 loop 中运行 */
+/* All services run in the same loop */
 uv_run(&loop, UV_RUN_DEFAULT);
 
-/* 清理 */
+/* Cleanup */
 uvrpc_mathservice_free_server(math_server);
 uvrpc_echoservice_free_server(echo_server);
 uvrpc_userservice_free_server(user_server);
 ```
 
-**Loop 复用示例（通用 API 模式）**：
+**Loop reuse example (generic API mode)**:
 ```c
-/* 多服务共享同一个 loop */
+/* Several services sharing one loop */
 uv_loop_t loop;
 uv_loop_init(&loop);
 
-/* 服务 1：Calculator */
+/* Service 1: Calculator */
 uvrpc_config_t* config1 = uvrpc_config_new();
 uvrpc_config_set_loop(config1, &loop);
 uvrpc_config_set_address(config1, "tcp://127.0.0.1:5555");
@@ -279,7 +272,7 @@ uvrpc_server_register(server1, "Calculator.Add", calc_add_handler, NULL);
 uvrpc_server_register(server1, "Calculator.Subtract", calc_subtract_handler, NULL);
 uvrpc_server_start(server1);
 
-/* 服务 2：Echo */
+/* Service 2: Echo */
 uvrpc_config_t* config2 = uvrpc_config_new();
 uvrpc_config_set_loop(config2, &loop);
 uvrpc_config_set_address(config2, "tcp://127.0.0.1:5556");
@@ -287,85 +280,85 @@ uvrpc_server_t* server2 = uvrpc_server_create(config2);
 uvrpc_server_register(server2, "Echo.EchoString", echo_handler, NULL);
 uvrpc_server_start(server2);
 
-/* 所有服务在同一个 loop 中运行 */
+/* All services run in the same loop */
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-**优势**：
-- **多实例支持**：同一进程可创建多个独立 UVRPC 实例
-- **灵活部署**：可选择独立运行或共享事件循环
-- **单元测试友好**：每个测试可使用独立的事件循环
-- **云原生兼容**：适合容器化部署和微服务架构
-- **资源优化**：多服务共享 loop，减少线程创建开销
+**Advantages**:
+- **Multiple instances**: several independent UVRPC instances per process
+- **Flexible deployment**: run separately or share an event loop
+- **Unit-test friendly**: each test can use its own event loop
+- **Cloud-native**: suits containerized deployment and microservices
+- **Resource efficiency**: services share a loop, cutting thread-creation overhead
 
-### 6. 异步统一
+### 6. Unified asynchrony
 
-所有操作都是异步的：
+Every operation is asynchronous:
 
-- 服务端：通过回调处理请求
-- 客户端：通过回调接收响应
-- 连接：异步建立，通过回调通知
+- Server: requests handled through callbacks
+- Client: responses received through callbacks
+- Connection: established asynchronously, reported through a callback
 
-### 7. 多协议支持与统一抽象
+### 7. Multi-protocol support with a unified abstraction
 
-支持多种传输协议，使用统一的抽象接口，使用方式完全相同：
+Multiple transport protocols behind one abstract interface, used identically:
 
 ```c
-/* TCP 传输 */
+/* TCP transport */
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);
 
-/* UDP 传输 */
+/* UDP transport */
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_address(config, "udp://127.0.0.1:5555");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_UDP);
 
-/* IPC 传输 */
+/* IPC transport */
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_address(config, "ipc:///tmp/uvrpc.sock");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_IPC);
 
-/* INPROC 传输 */
+/* INPROC transport */
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_address(config, "inproc://my_service");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_INPROC);
 ```
 
-**统一的调用方式**：
-- 所有传输协议使用相同的 API 调用
-- 服务端：`uvrpc_server_create()`, `uvrpc_server_start()`
-- 客户端：`uvrpc_client_create()`, `uvrpc_client_connect()`, `Calculator_Add()`（自动生成）
-- 回调模式：连接回调、接收回调、响应回调
-- **仅需修改 URL**：更换传输协议只需修改地址前缀
+**Identical call style**:
+- Every transport uses the same API calls
+- Server: `uvrpc_server_create()`, `uvrpc_server_start()`
+- Client: `uvrpc_client_create()`, `uvrpc_client_connect()`, `Calculator_Add()` (generated)
+- Callback pattern: connect callback, receive callback, response callback
+- **Change only the URL**: switching transports means changing the address prefix
 
-**代码生成带来的便利**：
-- **无需手写处理器注册**：自动生成服务端处理器代码
-- **无需手写客户端调用**：自动生成类型安全的客户端调用函数
-- **编译时类型检查**：参数类型、返回类型自动验证
-- **减少样板代码**：自动生成序列化/反序列化代码
+**What code generation gives you**:
+- **No hand-written handler registration**: server handler code is generated
+- **No hand-written client calls**: type-safe client call functions are generated
+- **Compile-time type checking**: parameter and return types are checked automatically
+- **Less boilerplate**: serialization/deserialization code is generated
 
-## 极简设计的体现
+## Minimalist design in practice
 
-### 两种使用模式
+### Two usage modes
 
-UVRPC 提供两种使用模式，满足不同场景需求：
+UVRPC offers two usage modes for different needs:
 
-**模式一：代码生成模式（快速开发）**
-- 服务端：`<Service>_server_create()` 自动生成完整的服务端代码
-- 客户端：`<Service>_client_create()` 自动生成完整的客户端代码
-- 优势：快速开发，类型安全，减少样板代码
-- 场景：单服务项目，快速原型开发
+**Mode 1: code generation (fast development)**
+- Server: `<Service>_server_create()` generates the complete server code
+- Client: `<Service>_client_create()` generates the complete client code
+- Strengths: fast development, type safety, less boilerplate
+- Fits: single-service projects, quick prototyping
 
-**模式二：通用 API 模式（灵活复用）**
-- 服务端：`uvrpc_server_create()` + `uvrpc_server_register()` 手动注册处理器
-- 客户端：`uvrpc_client_create()` + `uvrpc_client_call()` 手动指定方法名
-- 优势：loop 复用，多服务共享，灵活控制
-- 场景：多服务项目，loop 复用，精细控制
+**Mode 2: generic API (flexible reuse)**
+- Server: `uvrpc_server_create()` + `uvrpc_server_register()` to register handlers manually
+- Client: `uvrpc_client_create()` + `uvrpc_client_call()` with the method name given manually
+- Strengths: loop reuse, sharing across services, flexible control
+- Fits: multi-service projects, loop reuse, fine-grained control
 
-### API 最小化
+### Minimal API
 
-**通用 API（约 10 个函数）**：
+**Generic API (about 10 functions)**:
 - `uvrpc_config_new()`, `uvrpc_config_free()`
 - `uvrpc_config_set_loop()`, `uvrpc_config_set_address()`
 - `uvrpc_config_set_transport()`
@@ -374,107 +367,99 @@ UVRPC 提供两种使用模式，满足不同场景需求：
 - `uvrpc_client_create()`, `uvrpc_client_connect()`, `uvrpc_client_free()`
 - `uvrpc_client_call()`
 
-**代码生成 API（自动生成）**：
-- 每个服务自动生成：`<Service>_server_create()`, `<Service>_server_start()`, `<Service>_client_create()`
-- 自动生成类型安全的调用函数：`<Service>_<Method>()`
-- 无需手动注册处理器和指定方法名
+**Generated API (auto-generated)**:
+- Per service: `<Service>_server_create()`, `<Service>_server_start()`, `<Service>_client_create()`
+- Type-safe call functions: `<Service>_<Method>()`
+- No manual handler registration or method names
 
-### 数据结构最小化
+### Minimal data structures
 
-所有数据结构都只包含必要的字段：
+Every data structure holds only the fields it needs:
 
 ```c
-// 配置结构体（include/uvrpc.h:215-223，真实字段）
+// Config struct (include/uvrpc.h:215-223, real fields)
 struct uvrpc_config {
     uv_loop_t* loop;
     char* address;
-    uvbus_transport_type_t transport;   // 就是 UVBus 的枚举，没有第二层类型
+    uvbus_transport_type_t transport;   // the UVBus enum itself, no second-level type
     int max_concurrent;
     int max_pending_callbacks;
     uint32_t msgid_offset;
     int max_clients;
 };
 
-// 请求结构体（include/uvrpc.h:231-239，真实字段）
+// Request struct (include/uvrpc.h:231-239, real fields)
 struct uvrpc_request {
     uvrpc_server_t* server;
     uint32_t msgid;
-    char* method;             // 仅回调期间有效
-    uint8_t* params;          // 仅回调期间有效
+    char* method;             // valid only during the callback
+    uint8_t* params;          // valid only during the callback
     size_t params_size;
-    void* client_ctx;         // 回包时用：uvbus_send_to(..., client_ctx)
+    void* client_ctx;         // for replying: uvbus_send_to(..., client_ctx)
     void* user_data;
 };
 ```
 
-`transport` 字段直接用 `uvbus_transport_type_t` —— RPC 层与传输层**共用同一个枚举**，
-没有 `uvrpc_transport_type` / `uvrpc_comm_type_t` 这层中间类型，也没有映射函数。
-"是 server 还是 client"由创建哪个对象决定（`uvrpc_server_create` vs
-`uvrpc_client_create`），不占字段。
+The `transport` field is `uvbus_transport_type_t` directly: the RPC layer and the transport layer **share one enum**, with no `uvrpc_transport_type` / `uvrpc_comm_type_t` intermediate type and no mapping function. Whether it is a server or a client is decided by which object you create (`uvrpc_server_create` vs `uvrpc_client_create`), not by a field.
 
-### 依赖最小化
+### Minimal dependencies
 
-UVRPC 的运行期依赖只有 3 个库：
+UVRPC has only 3 runtime dependencies:
 
-1. **libuv**：事件循环（必需）
-2. **FlatCC**：FlatBuffers 编解码（必需，且需要源码构建 —— 发行版没有现成包）
-3. **mimalloc**：默认分配器（可切 `-DUVRPC_ALLOCATOR_DEFAULT=system`）
+1. **libuv**: event loop (required)
+2. **FlatCC**: FlatBuffers encoding/decoding (required, and must be built from source: no distro package exists)
+3. **mimalloc**: default allocator (switchable with `-DUVRPC_ALLOCATOR_DEFAULT=system`)
 
-**uthash** 是编译期头文件依赖，用在两处：服务端 `method name → handler` 表
-（`src/uvrpc_server.c`）与网关 ID 映射（`src/uvrpc_idmap.c`）。它不是"项目回避哈希表"
-的反例 —— 客户端在途回调路由刻意改成了数组直接寻址，理由见
-[单线程模型](/guide/single-thread-model)。
+**uthash** is a build-time header dependency used in two places: the server's `method name → handler` table (`src/uvrpc_server.c`) and the gateway ID map (`src/uvrpc_idmap.c`). It is not a counterexample to "the project avoids hash tables": in-flight callback routing on the client was deliberately changed to direct array indexing, for the reasons in the [single-threaded model](/guide/single-thread-model).
 
-**GoogleTest** 只在 `-DUVRPC_BUILD_TESTS=ON` 时才需要，库使用者不需要。
+**GoogleTest** is needed only with `-DUVRPC_BUILD_TESTS=ON`, not by library users.
 
-### 编译最小化
+### Minimal build
 
 ```bash
-# 依赖必须先构建（libuv/flatcc/mimalloc/uthash/gtest 走子模块）
+# Dependencies must be built first (libuv/flatcc/mimalloc/uthash/gtest come from submodules)
 git clone https://github.com/adam-ikari/uvrpc.git && cd uvrpc
 ./scripts/setup_deps.sh
 ./build.sh release
 
-# 或直接用 CMake
+# or use CMake directly
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-`./build.sh` 接受 `[clean|debug|release|system|mimalloc]`；产物固定落在
-`dist/lib/libuvrpc.a` 与 `dist/bin/`。跳过 `setup_deps.sh` 会在
-`cmake/Dependencies.cmake` 处直接失败并提示原因。
+`./build.sh` accepts `[clean|debug|release|system|mimalloc]`; artifacts always land in `dist/lib/libuvrpc.a` and `dist/bin/`. Skipping `setup_deps.sh` fails right at `cmake/Dependencies.cmake` with the reason spelled out.
 
-### 配置最小化
+### Minimal configuration
 
-无需复杂的配置文件，所有配置通过代码完成：
+No complex config files: everything is configured in code:
 
 ```c
-// 无需配置文件，无需环境变量
+// No config file, no environment variables
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 ```
 
-## 架构设计
+## Architecture
 
-### 分层架构
+### Layered architecture
 
 ```mermaid
 graph TB
-    subgraph Layer3["Layer 3: 应用层"]
-        A1[服务处理器]
-        A2[客户端回调]
-        A3[用户逻辑]
+    subgraph Layer3["Layer 3: Application"]
+        A1[service handlers]
+        A2[client callbacks]
+        A3[user logic]
     end
 
-    subgraph Layer2["Layer 2: RPC 层"]
+    subgraph Layer2["Layer 2: RPC layer"]
         B1[uvrpc_server_t]
         B2[uvrpc_client_t]
         B3[uvrpc_context_t]
     end
 
-    subgraph Layer1["Layer 1: UVBus 传输层"]
-        C1[uvbus_t<br/>统一句柄]
-        C1v[uvbus_transport_vtable_t<br/>7 槽]
+    subgraph Layer1["Layer 1: UVBus transport layer"]
+        C1[uvbus_t<br/>unified handle]
+        C1v[uvbus_transport_vtable_t<br/>7 slots]
         C2[uvbus_transport_tcp.c]
         C3[uvbus_transport_udp.c]
         C4[uvbus_transport_ipc.c]
@@ -482,7 +467,7 @@ graph TB
         C7[uvbus_transport_sameloop.c]
     end
 
-    subgraph Layer0["Layer 0: 依赖库"]
+    subgraph Layer0["Layer 0: dependencies"]
         D1[libuv]
         D2[FlatCC]
         D3[mimalloc]
@@ -514,9 +499,9 @@ graph TB
     style Layer0 fill:#f9f9f9
 ```
 
-### 统一的传输抽象
+### Unified transport abstraction
 
-**传输接口（`include/uvbus.h:129-137`，真实定义）**：
+**Transport interface (`include/uvbus.h:129-137`, real definition)**:
 
 ```c
 typedef struct uvbus_transport_vtable {
@@ -530,76 +515,70 @@ typedef struct uvbus_transport_vtable {
 } uvbus_transport_vtable_t;
 ```
 
-三个要点：
+Three key points:
 
-- **7 个槽，回调不在槽里**。回调挂在 `uvbus_config` 上，创建实例时一次性拷进传输对象；
-  vtable 只描述"对这个传输能做什么"，不描述"谁接收结果"。
-- **每个槽的第一个参数都是 `void* impl`**。传输专有状态（`uv_tcp_t` / `uv_pipe_t` /
-  socket / sameloop server 条目）藏在 impl 结构里，总线层只见指针。新增一个传输因此
-  不需要动总线、RPC 层或任何调用点。
-- **没有 `set_timeout` 这种可选槽**。传输层不需要超时能力位，总线配置里也没有超时
-  字段（曾经有 `timeout_ms` / `enable_timeout`，无人读取，已删除）。超时属于调用方
-  语义：`uvrpc_async_*` 用显式入参自己起 `uv_timer`。
+- **7 slots, callbacks are not among them**. Callbacks live on `uvbus_config` and are copied into the transport object once at creation; the vtable describes "what this transport can do", not "who receives the result".
+- **Every slot's first parameter is `void* impl`**. Transport-specific state (`uv_tcp_t` / `uv_pipe_t` / socket / sameloop server entry) hides inside the impl struct, and the bus layer sees only a pointer. Adding a transport therefore touches neither the bus, the RPC layer, nor any call site.
+- **No optional slots like `set_timeout`**. The transport layer needs no timeout capability flag, and the bus config has no timeout fields either (there used to be `timeout_ms` / `enable_timeout`, read by nobody, now deleted). Timeout is caller semantics: `uvrpc_async_*` takes an explicit argument and starts its own `uv_timer`.
 
-vtable 本身是 `static const`，实例创建时单次赋值 —— 实测落在 `.data.rel.ro.local`
-（PIE 下的只读数据），这属于"零可变全局"允许的范畴。
+The vtable itself is `static const`, assigned once at instance creation; measured, it lands in `.data.rel.ro.local` (read-only data under PIE), which is allowed by "zero mutable globals".
 
-**统一的使用方式**：
+**One way to use it**:
 ```c
-/* 无论使用哪种传输协议，API 调用完全相同 */
+/* The API calls are identical no matter which transport is used */
 
-/* 1. 创建配置 */
+/* 1. Create the config */
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_loop(config, &loop);
 
-/* 2. 设置传输类型和地址（仅此处不同） */
-uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);    // 或 UDP/IPC/INPROC
-uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");   // 或 udp:// /ipc:// /inproc://
+/* 2. Set the transport type and address (the only difference) */
+uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);    // or UDP/IPC/INPROC
+uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");   // or udp:// /ipc:// /inproc://
 
-/* 3. 创建服务器/客户端（完全相同） */
+/* 3. Create the server/client (identical) */
 uvrpc_server_t* server = uvrpc_server_create(config);
 uvrpc_client_t* client = uvrpc_client_create(config);
 
-/* 4. 注册处理器/连接（完全相同） */
+/* 4. Register handlers / connect (identical) */
 uvrpc_server_register(server, "method", handler, NULL);
 uvrpc_client_connect(client);
 
-/* 5. 调用 RPC（完全相同） */
+/* 5. Call RPC (identical) */
 uvrpc_client_call(client, "method", params, size, callback, NULL);
 ```
 
-**传输协议切换**：
+**Switching transports**:
 ```c
-/* 只需修改这两行，其他代码无需改变 */
+/* Change only these two lines; the rest of the code stays the same */
 
-/* 从 TCP 切换到 UDP */
+/* TCP to UDP */
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_UDP);
 uvrpc_config_set_address(config, "udp://127.0.0.1:5555");
 
-/* 从 UDP 切换到 INPROC */
+/* UDP to INPROC */
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_INPROC);
 uvrpc_config_set_address(config, "inproc://my_service");
 ```
 
-#### 奥卡姆原则：重复的不变量只留一份
+#### Occam's razor: a repeated invariant gets one home
 
-5 个传输实现同一份 vtable，但**语义相同的东西不该因为分属不同驱动而各写一遍**。判断标准不是"代码长得像"，而是这条不变量属于谁：
+The five transports implement one vtable, but **things with the same meaning should not be written once per driver just because they belong to different drivers**. The test is not "the code looks alike" but "whose invariant is this":
 
-- **跨传输的不变量 → 提到公共层，只写一次。** 最典型的是线格式：TCP / IPC / UDP 都在帧前放 4 字节大端长度，再原样跟 payload。这曾是 9 处重复的移位加 `memcpy`（每个 socket 驱动的 send / send_to / broadcast 各一处），现在统一由 `src/uvbus_frame.h` 的 `uvbus_frame_write()` 生成。同样道理，payload 是否可读的校验放在 `uvbus.c` 三个入口各一次，而不是在 5 个驱动的 15 个槽位各写一遍。收益不只是省代码：**新增传输自动继承公共守卫**，而散落在各驱动的副本会随新传输再次漏掉（见项目记忆 `sibling-transports-must-be-diffed` 页里六次"只在一个传输里修对了"的经过）。
-- **传输特有的不变量 → 留在各自驱动。** `send_to` 的目标校验就不能合并：四条传输上 `target` 是客户端句柄，UDP 上是 `sockaddr`，INPROC 还多一层 `is_active`，判据不同。把它们硬塞进一个公共函数只会让判据变弱。
+- **Cross-transport invariants → hoist to the common layer, written once.** The clearest case is the wire format: TCP / IPC / UDP all put a 4-byte big-endian length before the frame, then the payload verbatim. This used to be 9 copies of a shift plus `memcpy` (one each in send / send_to / broadcast of every socket driver); now it is generated by `uvbus_frame_write()` in `src/uvbus_frame.h`. Likewise, the check that a payload is readable sits once at each of the three entry points in `uvbus.c`, not once per slot across 15 slots in 5 drivers. The gain is not just fewer lines: **a new transport inherits the common guards automatically**, whereas copies scattered across drivers get missed again with each new transport (see the six "fixed it right in only one transport" episodes in the project memory page `sibling-transports-must-be-diffed`).
+- **Transport-specific invariants → stay in each driver.** The target check in `send_to` cannot be merged: on four transports `target` is a client handle, on UDP it is a `sockaddr`, and INPROC adds an `is_active` layer, so the criteria differ. Cramming them into one common function only weakens the criteria.
 
-"奥卡姆"在这里是可操作的删减检查：**同一条格式规则出现第二遍时，问它属于哪一层**。属于跨传输层就删到只剩一份；属于某个传输的状态机就保留。不要为了追求代码行数下降而合并语义不同的东西，那是用错误换来表面简洁。
+"Occam" here is an actionable cut check: **when a format rule appears a second time, ask which layer it belongs to**. If it belongs to the cross-transport layer, cut it down to one copy; if it belongs to one transport's state machine, keep it. Do not merge things with different semantics just to shrink the line count: that trades correctness for surface simplicity.
 
-公共 helpers 的边界也要克制：`uvbus_frame_write()` 只写字节，不分配内存。分配失败要经每个槽位自己的错误码上报，那是传输特有的语义，不能一起藏进 helper。
+The boundary of common helpers must stay tight too: `uvbus_frame_write()` writes bytes only, it allocates nothing. Allocation failure must be reported through each slot's own error code; that is transport-specific semantics and cannot be hidden inside the helper.
 
-负控是这条原则的验收方式：把公共实现故意改错（例如前缀最高字节位移错一位），必须有测试变红（`boundary_values` 抓到了版本），否则这份"唯一真相"没有 guardian。
+Negative controls are how this principle gets accepted: deliberately break the common implementation (say, shift the prefix's top byte one bit off), and a test must go red (`boundary_values` caught the version field). Otherwise this "single source of truth" has no guardian.
 
-### 数据流
+### Data flow
 
-#### 请求-响应流程
+#### Request-response flow
 
 ```
-客户端                              服务端
+client                              server
   │                                   │
   │  1. uvrpc_client_call()           │
   │     ↓                              │
@@ -624,24 +603,23 @@ uvrpc_config_set_address(config, "inproc://my_service");
   │                                   │
 ```
 
-### INPROC 与 SAMELOOP 传输架构
+### INPROC and SAMELOOP transport architecture
 
-#### 设计目标
+#### Goals
 
-进程内通信有两个传输，差别在"要不要出栈"：
+There are two in-process transports, differing in whether they leave the stack:
 
-- **INPROC**：同进程、同 loop 家族，按名字找端点，数据指针直接传递（零拷贝）。
-- **SAMELOOP**：要求 server 与 client 在**同一个 `uv_loop_t` 实例**上，走 `uv_async`
-  交接，延迟最低，且有 vtable 短路。
+- **INPROC**: same process, same loop family, endpoints found by name, data pointers passed directly (zero-copy).
+- **SAMELOOP**: requires server and client on the **same `uv_loop_t` instance**, hands off through `uv_async`, has the lowest latency, and short-circuits the vtable.
 
-两者都**不需要网络栈、不需要锁、不需要进程全局**。
+Neither needs **a network stack, locks, or process globals**.
 
-#### 架构实现
+#### Architecture
 
 ```mermaid
 graph TB
-    subgraph L["同一个 uv_loop_t"]
-        R[调用方创建的<br/>uvbus_loop_registry_t<br/>magic + refcount]
+    subgraph L["same uv_loop_t"]
+        R[uvbus_loop_registry_t<br/>created by the caller<br/>magic + refcount]
         subgraph SV["uvrpc_server_t → uvbus_t"]
             S1[uvbus_transport_inproc.c<br/>inproc_vtable: static const]
             E[inproc_endpoint_t<br/>name / server_transport / clients[]]
@@ -651,19 +629,18 @@ graph TB
         end
         R --> E
         S1 --> E
-        C1 -->|按名字查找| E
+        C1 -->|lookup by name| E
     end
     style R fill:#fff4e6
     style E fill:#e1f5ff
 ```
 
-**注册表不是全局的**，由调用方创建并传给 config（`src/uvbus_loop_registry.h`）：
-magic `0x55524300`（`'URC\0'`）+ refcount + 两个容器头。因此
-`inproc://name` 的作用域是**单个注册表**，不是整个进程；两个注册表上的同名端点互不可见。
+**The registry is not global**: the caller creates it and passes it to the configs (`src/uvbus_loop_registry.h`):
+magic `0x55524300` (`'URC\0'`) + refcount + two container heads. So `inproc://name` is scoped to a **single registry**, not the whole process; the same endpoint name on two registries is invisible to each other.
 
-#### 端点管理
+#### Endpoint management
 
-**端点结构**（`src/uvbus_transport_inproc.c:13-24`，真实字段）：
+**Endpoint struct** (`src/uvbus_transport_inproc.c:13-24`, real fields):
 
 ```c
 typedef struct inproc_endpoint {
@@ -672,16 +649,16 @@ typedef struct inproc_endpoint {
     void** clients;
     int client_count;
     int client_capacity;
-    struct inproc_endpoint* next;      /* 同一桶内的链表 */
+    struct inproc_endpoint* next;      /* linked list within the same bucket */
     uvbus_recv_callback_t recv_cb;
     uvbus_error_callback_t error_cb;
     void* callback_ctx;
 } inproc_endpoint_t;
 ```
 
-**端点查找**：per-loop 注册表里是一个 **256 桶哈希表**（`UVBUS_INPROC_HASH_SIZE =
-UVBUS_HASH_TABLE_SIZE = 256`，djb2 哈希），桶内单链表。所有操作都显式接收
-`uvbus_loop_registry_t*`：
+**Endpoint lookup**: inside the per-loop registry is a **256-bucket hash table** (`UVBUS_INPROC_HASH_SIZE =
+UVBUS_HASH_TABLE_SIZE = 256`, djb2 hash) with a singly linked list per bucket. Every operation takes an explicit
+`uvbus_loop_registry_t*`:
 
 ```c
 static inproc_endpoint_t* inproc_find_endpoint(uvbus_loop_registry_t* reg, const char* name);
@@ -689,74 +666,64 @@ static void                inproc_add_endpoint(uvbus_loop_registry_t* reg, inpro
 static void                inproc_remove_endpoint(uvbus_loop_registry_t* reg, inproc_endpoint_t* endpoint);
 ```
 
-**没有 `g_endpoint_list`，也没有读写锁。** 早期文档里"INPROC 用全局链表 + 互斥锁保护"
-的描述对应的是 `4fe8b67` 之前的实现，现在既不成立也不是设计意图 —— 加锁会直接违反
-零锁，进程全局会直接违反零可变全局。SAMELOOP 侧则真的就是一条单链表
-（`reg->sameloop_servers`，O(服务数) 查找），因为它面向"同 loop 内少量服务"。
+**There is no `g_endpoint_list`, and no reader-writer lock.** The early docs' description of "INPROC protected by a global list + mutex" matches the implementation before `4fe8b67`; it neither holds nor reflects the design intent now: locking would directly violate zero locks, and a process global would directly violate zero mutable globals. On the SAMELOOP side it really is one singly linked list (`reg->sameloop_servers`, O(number of services) lookup), because it targets "a few services within one loop".
 
-#### 通信流程
+#### Communication flow
 
-**服务器监听**（`src/uvbus_transport_inproc.c:173-230`）：
+**Server listen** (`src/uvbus_transport_inproc.c:173-230`):
 
 ```c
 inproc_listen(impl, "inproc://test_endpoint")
-  ├─ reg = uvbus_loop_registry_retain(transport->registry)  // config 传入的注册表
-  │    └─ 若未传入注册表 → 返回 NULL → listen 失败（错误信息指名创建方法）
-  ├─ inproc_buckets_ensure(reg)                          // 惰性分配 256 桶
+  ├─ reg = uvbus_loop_registry_retain(transport->registry)  // the registry passed via config
+  │    └─ no registry passed → returns NULL → listen fails (the error names the creation method)
+  ├─ inproc_buckets_ensure(reg)                          // lazily allocate the 256 buckets
   ├─ name = address + strlen("inproc://")
-  ├─ inproc_find_endpoint(reg, name)  → 已存在则返回 UVBUS_ERROR_ALREADY_EXISTS
+  ├─ inproc_find_endpoint(reg, name)  → if it exists, return UVBUS_ERROR_ALREADY_EXISTS
   └─ inproc_add_endpoint(reg, endpoint)
 ```
 
-**客户端连接**（`:252+`）：`retain(loop)` → `inproc_find_endpoint(reg, name)` →
-`inproc_add_client(endpoint, client)`（客户端数组容量翻倍扩容）。找不到端点即失败，
-不隐式创建。
+**Client connect** (`:252+`): `retain(loop)` → `inproc_find_endpoint(reg, name)` →
+`inproc_add_client(endpoint, client)` (the client array doubles its capacity as needed). A missing endpoint is a failure; nothing is created implicitly.
 
-**发送**（`:376-407`）是**同步直接调用**，没有拷贝也没有排队：
+**Send** (`:376-407`) is a **synchronous direct call**, with no copy and no queueing:
 
 ```c
 /* client → server */
-endpoint->recv_cb(data, size, client /* 即 client_ctx */, server_ctx);
-/* server → client：inproc_send_to_all() 遍历 endpoint->clients[] 逐个回调 */
+endpoint->recv_cb(data, size, client /* i.e. client_ctx */, server_ctx);
+/* server → client: inproc_send_to_all() walks endpoint->clients[] calling each */
 ```
 
-三个含义：
-1. `data` 是**发送方的缓冲区**，回调返回后即可能失效 —— 这正是"回调期间有效"约束的根源。
-2. 调用栈是 `send() → 对端 recv_cb → 对端可能再 send()`。层数过深会加深栈，
-   SAMELOOP 用 `uv_async` 交接正是为了切断这种递归（`src/uvbus_transport_sameloop.c:10`）。
-3. `client_ctx` 就是 `inproc_client_t*`，服务端凭它区分是哪个连接 —— 与 TCP 侧
-   `uvbus_send_to(..., client_ctx)` 是同一个约定。
+Three implications:
+1. `data` is **the sender's buffer** and may be invalid once the callback returns: this is the root of the "valid only during the callback" constraint.
+2. The call stack is `send() → peer recv_cb → peer may send() again`. Deep nesting grows the stack; SAMELOOP hands off through `uv_async` precisely to break this recursion (`src/uvbus_transport_sameloop.c:10`).
+3. `client_ctx` is just `inproc_client_t*`; the server uses it to tell connections apart, the same convention as `uvbus_send_to(..., client_ctx)` on the TCP side.
 
-#### 内存管理
+#### Memory management
 
-**端点生命周期**：
-- `listen()` 时创建，加入所属 loop 的注册表
-- 服务端 `disconnect` / `free` 时摘除
-- refcount 归零时释放桶数组；调用方用 `uvbus_loop_registry_free()` 释放自己那份
+**Endpoint lifetime**:
+- Created in `listen()`, added to its loop's registry
+- Removed on server `disconnect` / `free`
+- The bucket array is freed when the refcount hits zero; the caller frees its own reference with `uvbus_loop_registry_free()`
 
-**客户端列表**：初始容量小、断开时按 `inproc_remove_client` 摘除、翻倍扩容
-（`src/uvbus_transport_inproc.c:103-115`）。
+**Client list**: small initial capacity, removed on disconnect via `inproc_remove_client`, capacity doubles as needed (`src/uvbus_transport_inproc.c:103-115`).
 
-**回调复制**：连接时把回调从传输对象复制进 `inproc_client_t`，避免传输层释放后
-访问无效指针。
+**Callback copying**: on connect, callbacks are copied from the transport object into `inproc_client_t`, so freeing the transport layer cannot lead to access through a dangling pointer.
 
-#### 性能特性
+#### Performance characteristics
 
-**零拷贝**：数据指针直接传递；无序列化额外开销（RPC 帧在上一层已编好）。
+**Zero-copy**: data pointers are passed directly; no serialization overhead (RPC frames are already encoded one layer up).
 
-**低延迟**：无网络栈、无系统调用、无上下文切换 —— 但要清楚它是**同步回调**，
-不是"异步得像网络"。需要异步交接用 SAMELOOP。
+**Low latency**: no network stack, no syscalls, no context switches, but be clear that it is a **synchronous callback**, not "as asynchronous as the network". Use SAMELOOP when you need asynchronous handoff.
 
-**高吞吐的边界**：
-- 无锁、无拷贝，但服务端**不**做批量：一次 `send` 就是一次回调遍历。
-- `client_ctxs` 在 RPC 层是线性扫去重（`src/uvrpc_server.c:70-76`），大量短连接时
-  这笔 O(n) 会落在接收热路径上。
-- SAMELOOP 每 server 固定 `SAMELOOP_MAX_CLIENTS = 64`，不扩容。
+**Limits on throughput**:
+- Lock-free and copy-free, but the server does **no** batching: one `send` is one walk of callbacks.
+- `client_ctxs` is deduplicated by linear scan at the RPC layer (`src/uvrpc_server.c:70-76`); with many short connections that O(n) lands on the receive hot path.
+- SAMELOOP has a fixed `SAMELOOP_MAX_CLIENTS = 64` per server, with no growth.
 
-#### 使用示例
+#### Usage example
 
 ```c
-// 服务器
+// server
 uv_loop_t loop;
 uv_loop_init(&loop);
 
@@ -771,7 +738,7 @@ uvrpc_server_start(server);
 
 uv_run(&loop, UV_RUN_DEFAULT);
 
-// 客户端（同一进程）
+// client (same process)
 uv_loop_t loop;
 uv_loop_init(&loop);
 
@@ -788,30 +755,32 @@ uvrpc_client_call(client, "add", params, size, callback, NULL);
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-## 内存管理
+## Memory management
 
-### 分配器支持
+### Allocator support
 
-UVRPC 支持两种内存分配器，都在编译期选定：
+UVRPC supports two memory allocators, both chosen at compile time:
 
-1. **mimalloc** (默认)：高性能内存分配器
-2. **system**：标准 malloc/free
+1. **mimalloc** (default): high-performance allocator
+2. **system**: standard malloc/free
 
-没有第三种。曾经的可插拔自定义分配器需要一张文件作用域函数指针表，与"零可变
-全局"这条第一约束冲突；除一处自引用外没有任何代码调用它，于是整条 `custom` 路径
-连表一起删除（`687418f`）。删除时漏了账：符号搜索看不见 CI 的 `custom-allocator`
-job 和那道跨堆释放回归测试，它们是这条能力的真实依赖者。
-运行期换分配器还需要把 context 穿过每一次分配调用，本仓库不做这个取舍。
+There is no third. The old pluggable custom allocator needed a file-scope function pointer table,
+conflicting with the first principle, "zero mutable globals"; beyond one self-reference nothing
+called it, so the whole `custom` path was deleted along with the table (`687418f`). The deletion
+missed something in its accounting: symbol search cannot see the CI `custom-allocator` job or the
+cross-heap free regression test, which were real consumers of that capability.
+Switching allocators at runtime would also mean threading a context through every allocation call,
+a trade-off this repository does not make.
 
-### 内存分配策略
+### Allocation strategy
 
-- **零拷贝**：FlatBuffers 数据直接访问，无需拷贝
-- **批量分配**：减少分配次数
-- **及时释放**：回调完成后立即释放
+- **Zero-copy**: FlatBuffers data is accessed directly, no copying
+- **Bulk allocation**: fewer allocation calls
+- **Prompt release**: freed as soon as the callback completes
 
-## 错误处理
+## Error handling
 
-### 错误码
+### Error codes
 
 ```c
 #define UVRPC_OK 0
@@ -823,155 +792,164 @@ job 和那道跨堆释放回归测试，它们是这条能力的真实依赖者�
 #define UVRPC_ERROR_TRANSPORT -6
 ```
 
-### 错误处理模式
+### Error handling pattern
 
 ```c
 int ret = uvrpc_client_connect(client);
 if (ret != UVRPC_OK) {
-    // 处理错误
+    // handle the error
     fprintf(stderr, "Connection failed: %d\n", ret);
 }
 ```
 
-## 性能优化
+## Performance
 
-### 零拷贝优化
+### Zero-copy
 
-- FlatBuffers 数据直接访问
-- 避免不必要的内存拷贝
-- 使用指针传递数据
+- FlatBuffers data accessed directly
+- No unnecessary memory copies
+- Data passed by pointer
 
-### 事件循环优化
+### Event loop
 
-- 单线程事件循环
-- 非阻塞 I/O
-- 批量提交靠显式的 `uvrpc_client_call_batch()`，没有自动攒批
+- Single-threaded event loop
+- Non-blocking I/O
+- Batching is explicit via `uvrpc_client_call_batch()`; there is no automatic batching
 
-### 内存分配优化
+### Allocation
 
-- 使用 mimalloc 分配器
-- 减少内存碎片
-- 提高分配速度
+- mimalloc allocator
+- Less memory fragmentation
+- Faster allocation
 
-### 没有性能模式开关
+### No performance mode switch
 
-这里曾有一个 `uvrpc_config_set_performance_mode(config, UVRPC_PERF_LOW_LATENCY |
-UVRPC_PERF_HIGH_THROUGHPUT)`。它的值一路被存进 config、复制进客户端、用来推出
-`batching_enabled`，然后**再没有任何代码读取** —— 自动攒批、批量 flush、定时冲刷全都
-没有接线，`pool_size` / `timeout_ms` / `pump_interval` 同属一类。2026-09-29 把这些
-只写字段连同它们的 setter 一起删除了（判据与历史见项目记忆
-`pending-buffer-as-concurrency-control`）。
+There used to be `uvrpc_config_set_performance_mode(config, UVRPC_PERF_LOW_LATENCY |
+UVRPC_PERF_HIGH_THROUGHPUT)`. Its value was stored in the config, copied into the client, used to
+derive `batching_enabled`, and then **read by no code at all**: automatic batching, batch flush, and
+timed flushing were never wired up, and `pool_size` / `timeout_ms` / `pump_interval` were in the same
+class. On 2026-09-29 these write-only fields and their setters were deleted (criteria and history in
+project memory `pending-buffer-as-concurrency-control`).
 
-现在客户端可调的就三件事：`max_concurrent`（在途请求配额，单次与批量调用都检查）、
-`max_pending_callbacks`（回调路由表容量，必须是 2 的幂）、`max_clients`（服务端连接
-配额）。想要"一次发 N 帧"请显式调用 `uvrpc_client_call_batch()` —— 它是真实的，
-但仍然逐帧登记回调槽位。
+Today there are exactly three things the client can tune: `max_concurrent` (in-flight request quota,
+checked for single and batch calls), `max_pending_callbacks` (callback routing table capacity, must be
+a power of 2), and `max_clients` (server connection quota). To "send N frames at once", call
+`uvrpc_client_call_batch()` explicitly: it is real, but still registers a callback slot per frame.
 
-**性能数字**：本节不给按模式区分的 ops/s。真实吞吐取决于传输、消息大小和主机，
-请用 `benchmark/perf_benchmark.c` 在自己的机器上测（见 [Benchmark](/guide/benchmark)）。
-没有标注主机与配置的吞吐数字不写进文档。
+**Performance numbers**: this section gives no per-mode ops/s. Real throughput depends on transport,
+message size, and host; measure it with `benchmark/perf_benchmark.c` on your own machine (see
+[Benchmark](/guide/benchmark)). Throughput numbers without the host and configuration stated do not
+go into the docs.
 
-#### 回调路由数组
+#### Callback routing array
 
-客户端响应路由使用定长指针数组，`idx = msgid & (max_pending_callbacks - 1)`
-（`src/uvrpc_client.c:250`）：
+Client response routing uses a fixed-size pointer array, `idx = msgid & (max_pending_callbacks - 1)`
+(`src/uvrpc_client.c:250`):
 
-- **O(1) 查找**：位与代替取模，直接数组访问，无哈希计算
-- **可配置**：运行时 `uvrpc_config_set_max_pending_callbacks(config, n)`。`n` 必须是
-  2 的幂、且落在 `[64, UVRPC_MAX_PENDING_CALLBACKS]`（`1<<22`）内；不满足时**静默回落**
-  到 `UVRPC_DEFAULT_PENDING_CALLBACKS`（`1<<10`，1,024 槽），不报错（`src/uvrpc_config.c:90-101`）
-- **内存开销**：数组本身每槽一个指针，默认 1,024 槽约 8 KB（旧默认 65,536 槽约 512 KB；
-  同机实测峰值 RSS 3,184 → 2,676 KiB，延迟无差异）；每个在途请求另分配一个
-  `pending_callback_t`，本机实测 `sizeof` 为 24 字节（`msgid` + 回调 + ctx，
-  `src/uvrpc_client.c:29-34`）。条目里曾经带着一个 152 字节的 `uv_timer_t` 和
-  `generation` / `method` / `is_polling` 等从未读取的字段，2026-09-29 一并删除
+- **O(1) lookup**: bitwise AND instead of modulo, direct array access, no hashing
+- **Configurable**: at runtime, `uvrpc_config_set_max_pending_callbacks(config, n)`. `n` must be a
+  power of 2 within `[64, UVRPC_MAX_PENDING_CALLBACKS]` (`1<<22`); otherwise it **silently falls
+  back** to `UVRPC_DEFAULT_PENDING_CALLBACKS` (`1<<10`, 1,024 slots) with no error (`src/uvrpc_config.c:90-101`)
+- **Memory cost**: the array itself is one pointer per slot, about 8 KB for the default 1,024 slots
+  (the old default of 65,536 slots was about 512 KB; measured on the same machine, peak RSS went
+  from 3,184 to 2,676 KiB with no latency difference); each in-flight request also allocates a
+  `pending_callback_t`, measured here at `sizeof` 24 bytes (`msgid` + callback + ctx,
+  `src/uvrpc_client.c:29-34`). The entry used to carry a 152-byte `uv_timer_t` and never-read fields
+  such as `generation` / `method` / `is_polling`, all deleted on 2026-09-29
 
-需要知道的代价：只要两个 msgid 低位相同就撞同一槽，槽被占用时新调用直接被拒
-（`UVRPC_ERROR_CALLBACK_LIMIT`）。所以这个数组"满"并不等于在途请求真的达到容量上限，
-撞槽即算满。完整分析见项目记忆 `ring-buffer-over-uthash` 页。
+The cost you should know: two msgids with the same low bits collide in one slot, and a new call is
+rejected outright when the slot is occupied (`UVRPC_ERROR_CALLBACK_LIMIT`). So "the array is full"
+does not mean in-flight requests really hit the capacity limit; a collision counts as full. Full
+analysis in project memory `ring-buffer-over-uthash`.
 
 ```c
-// 正确用法：必须是 2 的幂
-uvrpc_config_set_max_pending_callbacks(config, 1 << 10);  // 默认，1,024 槽
-uvrpc_config_set_max_pending_callbacks(config, 1 << 20);  // 高并发，上限 1 << 22
+// Correct usage: must be a power of 2
+uvrpc_config_set_max_pending_callbacks(config, 1 << 10);  // default, 1,024 slots
+uvrpc_config_set_max_pending_callbacks(config, 1 << 20);  // high concurrency, max 1 << 22
 ```
 
-#### 嵌套 payload 的对齐
+#### Alignment of nested payloads
 
-业务 payload 是装进帧 `[ubyte]` 向量的完整 FlatBuffers buffer。handler 直接读里面的
-int64/double，所以 payload 指针在**最终 buffer** 里必须 8 字节对齐。这由两件事共同保证：
+The business payload is a complete FlatBuffers buffer packed into the frame's `[ubyte]` vector. The
+handler reads int64/double values straight out of it, so the payload pointer must be 8-byte aligned in
+the **final buffer**. Two things together guarantee that:
 
-1. `create_payload_vec()` 把向量数据按 8 对齐（`src/uvrpc_flatbuffers.c`）；
-2. `start_frame()` 用 `flatcc_builder_start_buffer(..., block_align=8)` 起帧。生成的
-   `start_as_root()` 用 block_align=0，那会让 4 字节 root offset 把向量挪到 4-mod-8
-   的偏移，int64/double 就成了未对齐读取——x86 静默，UBSan 会报。
+1. `create_payload_vec()` aligns the vector data to 8 (`src/uvrpc_flatbuffers.c`);
+2. `start_frame()` starts the frame with `flatcc_builder_start_buffer(..., block_align=8)`. The
+   generated `start_as_root()` uses block_align=0, which lets the 4-byte root offset push the vector
+   to a 4-mod-8 offset, making int64/double reads unaligned: silent on x86, reported by UBSan.
 
-三种帧编码器（request / response / response-more）都必须走 `start_frame()`。新增编码器
-或改帧格式时要重新核对这条不变量。`tests/acceptance/frame_payload_alignment.c`
-对三种编码器 × 40 种 payload 长度断言对齐，`udp_payload_alignment.c` 检查传输侧交付的
-帧起点同样 8 对齐。
+All three frame encoders (request / response / response-more) must go through `start_frame()`.
+Re-check this invariant when adding an encoder or changing the frame format.
+`tests/acceptance/frame_payload_alignment.c` asserts alignment for three encoders × 40 payload
+lengths, and `udp_payload_alignment.c` checks that the frame start delivered by the transport is
+likewise 8-aligned.
 
-## 扩展性
+## Extensibility
 
-### 自定义传输
+### Custom transports
 
-通过实现 `uvbus_transport_vtable_t`（7 个函数指针，`include/uvbus.h:129-137`）
-并把它挂到 `create_transport()` 的分支上（`src/uvbus.c:134`），可以添加自定义传输协议。
-### 自定义序列化
+Implement `uvbus_transport_vtable_t` (7 function pointers, `include/uvbus.h:129-137`) and hook it into
+a branch of `create_transport()` (`src/uvbus.c:134`) to add a custom transport protocol.
 
-通过修改 `uvrpc_flatbuffers.c` 可以支持其他序列化格式。
+### Custom serialization
 
-分配器不是扩展点：它只有 `system` / `mimalloc` 两个编译期取值，没有供实现的接口。
+Modify `uvrpc_flatbuffers.c` to support other serialization formats.
 
-> **注意**：自定义传输与序列化是扩展功能，仅建议高级用户在必要时使用。大多数应用场景下，UVRPC 提供的默认实现（TCP/UDP/IPC/INPROC 传输、FlatBuffers 序列化、mimalloc 分配器）已经足够。
+The allocator is not an extension point: it has exactly two compile-time values, `system` / `mimalloc`,
+with no interface to implement.
 
-## 最佳实践
+> **Note**: custom transports and serialization are advanced features; use them only when truly needed.
+> In most applications the defaults (TCP/UDP/IPC/INPROC transports, FlatBuffers serialization, mimalloc
+> allocator) are enough.
 
-### 服务端
+## Best practices
 
-1. 使用 `uvrpc_config_set_loop()` 注入自定义事件循环
-2. 在 `uv_handler` 中快速处理请求，避免阻塞
-3. 使用 `uvrpc_request_send_response()` 异步发送响应
+### Server
 
-### 客户端
+1. Inject a custom event loop with `uvrpc_config_set_loop()`
+2. Handle requests quickly in `uv_handler`; avoid blocking
+3. Send responses asynchronously with `uvrpc_request_send_response()`
 
-1. 使用 `uvrpc_client_call()` 异步调用
-2. 在回调中处理响应
-3. 使用 `uvrpc_client_disconnect()` 断开连接
+### Client
 
-### 内存管理
+1. Call asynchronously with `uvrpc_client_call()`
+2. Handle responses in the callback
+3. Disconnect with `uvrpc_client_disconnect()`
 
-1. 使用 `uvrpc_request_free()` 释放请求
-2. 使用 `uvrpc_response_free()` 释放响应
-3. 使用 `uvrpc_server_free()` 和 `uvrpc_client_free()` 释放对象
+### Memory management
 
-### INPROC 使用
+1. Free requests with `uvrpc_request_free()`
+2. Free responses with `uvrpc_response_free()`
+3. Free objects with `uvrpc_server_free()` and `uvrpc_client_free()`
 
-1. 适用于同一进程内的模块通信
-2. 性能最优，延迟最低
-3. 不涉及网络栈，无需序列化
-4. 适用于高频调用场景
+### INPROC
 
-## 总结
+1. Suits module-to-module communication inside one process
+2. Best performance, lowest latency
+3. No network stack, no serialization
+4. Suits high-frequency call scenarios
 
-UVRPC 的设计哲学强调：
+## Summary
 
-- **极简设计**：最小化 API、依赖和配置
-- **简单性**：统一的编程模型，直观的使用流程
-- **性能**：零拷贝、高效分配、事件驱动
-- **灵活性**：循环注入、多协议、自定义扩展
-- **可靠性**：错误处理、资源管理、异步保证
-- **零可变全局**：文件作用域没有会被请求改写的变量，支持多实例
-- **类型安全**：FlatBuffers DSL 生成类型安全的 API，自动生成处理器和调用代码
-- **统一抽象**：多协议使用统一接口，仅需修改 URL 即可切换传输
-- **灵活部署**：多实例可独立运行或共享事件循环
-- **代码生成**：服务端处理器和客户端调用代码自动生成，无需手写
+UVRPC's design philosophy emphasizes:
 
-这些原则使 UVRPC 成为一个高性能、易用、灵活的 RPC 框架，适合各种应用场景。
+- **Minimalism**: minimal API, dependencies, and configuration
+- **Simplicity**: one programming model, an intuitive workflow
+- **Performance**: zero-copy, efficient allocation, event-driven
+- **Flexibility**: loop injection, multiple protocols, custom extensions
+- **Reliability**: error handling, resource management, async guarantees
+- **Zero mutable globals**: no file-scope variables rewritten by requests, enabling multiple instances
+- **Type safety**: the FlatBuffers DSL generates a type-safe API with handlers and call code
+- **Unified abstraction**: one interface for many protocols, switch transports by changing the URL
+- **Flexible deployment**: instances run separately or share an event loop
+- **Code generation**: server handlers and client call code are generated, nothing hand-written
 
-INPROC/SAMELOOP 是唯二需要跨连接共享状态的传输，通过精心设计确保：
-- 不影响用户代码
-- 不创建线程、不加锁、没有文件作用域可变全局
-- INPROC/SAMELOOP 的共享状态在调用方创建并传入的注册表里（框架不碰用户的 loop）
-- 支持多实例并发
-- 提供最优性能
+These principles make UVRPC a high-performance, easy-to-use, flexible RPC framework for a wide range of applications.
+
+INPROC/SAMELOOP are the only two transports that need state shared across connections; careful design ensures:
+- user code is unaffected
+- no threads are created, no locks added, no file-scope mutable globals
+- INPROC/SAMELOOP shared state lives in the registry created and passed in by the caller (the framework never touches the user's loop)
+- multiple instances can run concurrently
+- optimal performance

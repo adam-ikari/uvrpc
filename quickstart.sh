@@ -1,5 +1,5 @@
 #!/bin/bash
-# UVRPC 快速构建脚本
+# UVRPC quick build script
 
 set -e
 
@@ -8,39 +8,39 @@ GREEN='\033[0;32m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-echo -e "${GREEN}=== UVRPC 快速开始 ===${NC}"
+echo -e "${GREEN}=== UVRPC Quick Start ===${NC}"
 echo ""
 
 cd "$(dirname "$0")"
 
-# 检查是否已构建
+# Check whether it is already built
 if [ ! -f "dist/lib/libuvrpc.a" ]; then
-    echo -e "${BLUE}1. 构建依赖库...${NC}"
+    echo -e "${BLUE}1. Building dependencies...${NC}"
     ./scripts/setup_deps.sh
-    echo -e "${BLUE}2. 构建 UVRPC 库...${NC}"
+    echo -e "${BLUE}2. Building the UVRPC library...${NC}"
     ./build.sh
-    echo -e "${GREEN}✓ UVRPC 库构建完成${NC}"
+    echo -e "${GREEN}✓ UVRPC library built${NC}"
 else
-    echo -e "${GREEN}✓ UVRPC 库已存在（跳过构建；重新构建请先 ./build.sh clean）${NC}"
+    echo -e "${GREEN}✓ UVRPC library already exists (skipping build; run ./build.sh clean first to rebuild)${NC}"
 fi
 
 echo ""
-echo -e "${BLUE}3. 检查代码生成器...${NC}"
+echo -e "${BLUE}3. Checking the code generator...${NC}"
 if ! python3 -c "import jinja2" 2>/dev/null; then
-    echo -e "${BLUE}   安装生成器依赖: pip install jinja2${NC}"
+    echo -e "${BLUE}   Install generator dependencies: pip install jinja2${NC}"
     pip install jinja2
 fi
 python3 tools/uvrpcc.py --help >/dev/null 2>&1 && \
-    echo -e "${GREEN}✓ 代码生成器可用: python3 tools/uvrpcc.py${NC}"
+    echo -e "${GREEN}✓ Code generator available: python3 tools/uvrpcc.py${NC}"
 
 echo ""
-echo -e "${GREEN}=== 构建完成 ===${NC}"
+echo -e "${GREEN}=== Build complete ===${NC}"
 echo ""
-echo "下一步："
-echo "  1. 编写 schema 文件（参考 schema/rpc.fbs）"
-echo "  2. 生成代码: python3 tools/uvrpcc.py schema/your_service.fbs -o generated"
-echo "  3. 实现业务逻辑（参考 tools/GENERATOR_QUICK.md）"
-echo "  4. 编译并运行（examples/ 下有可运行示例）"
+echo "Next steps:"
+echo "  1. Write a schema file (see schema/rpc.fbs)"
+echo "  2. Generate code: python3 tools/uvrpcc.py schema/your_service.fbs -o generated"
+echo "  3. Implement the business logic (see tools/GENERATOR_QUICK.md)"
+echo "  4. Build and run (runnable examples are under examples/)"
 echo ""
-echo "查看帮助: python3 tools/uvrpcc.py --help"
-echo "快速文档: cat tools/GENERATOR_QUICK.md"
+echo "Show help: python3 tools/uvrpcc.py --help"
+echo "Quick docs: cat tools/GENERATOR_QUICK.md"

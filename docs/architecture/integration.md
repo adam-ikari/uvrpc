@@ -1,88 +1,78 @@
-# UVRPC 如何封装 UVBus
+# How UVRPC wraps UVBus
 
-本文说明 RPC 层与传输层的接缝。结论：**用户只见 UVRPC API，UVBus 藏在
-`uvrpc_server_t` / `uvrpc_client_t` 内部**；接缝只有 `uvbus_send` / `uvbus_send_to`
-与一个 4 参数的接收回调。
+This document explains the seam between the RPC layer and the transport layer. The conclusion: **users only see the UVRPC API; UVBus is hidden inside `uvrpc_server_t` / `uvrpc_client_t`**; the seam is just `uvbus_send` / `uvbus_send_to` plus a 4-parameter receive callback.
 
-## 分层
+## Layering
 
 ```mermaid
 graph TD
-    A[用户代码<br/>uvrpc_server_create<br/>uvrpc_client_call] --> B[UVRPC<br/>RPC 语义]
-    B --> B1[请求/响应管理]
-    B --> B2[序列化<br/>FlatCC]
-    B --> B3[方法路由]
-    B --> B4[回调环形缓冲]
-    B -->|帧字节| C[UVBus<br/>传输抽象]
-    C --> C1[5 个 vtable 实现<br/>tcp/udp/ipc/inproc/sameloop]
-    C --> C2[连接管理]
-    C --> C3[字节发送/接收]
-    C --> D[libuv<br/>事件循环]
+    A[user code<br/>uvrpc_server_create<br/>uvrpc_client_call] --> B[UVRPC<br/>RPC semantics]
+    B --> B1[request/response management]
+    B --> B2[serialization<br/>FlatCC]
+    B --> B3[method routing]
+    B --> B4[callback ring buffer]
+    B -->|frame bytes| C[UVBus<br/>transport abstraction]
+    C --> C1[5 vtable implementations<br/>tcp/udp/ipc/inproc/sameloop]
+    C --> C2[connection management]
+    C --> C3[byte send/receive]
+    C --> D[libuv<br/>event loop]
     style A fill:#f0f0f0
     style B fill:#e1f5ff
     style C fill:#fff4e6
     style D fill:#f9f9f9
 ```
 
-## 服务器侧的真实接线
+## The real server-side wiring
 
-### 结构体
+### Structs
 
-`src/uvrpc_server.c:28-52`（字段名为真实名）：
+`src/uvrpc_server.c:28-52` (real field names):
 
 ```c
 typedef struct handler_entry {
     char* name;
     uvrpc_handler_t handler;
     void* ctx;
-    UT_hash_handle hh;          /* uthash：method name → handler */
+    UT_hash_handle hh;          /* uthash: method name -> handler */
 } handler_entry_t;
 
 struct uvrpc_server {
     uv_loop_t* loop;
     char* address;
-    uvbus_t* uvbus;             /* 唯一传输句柄 */
-    handler_entry_t* handlers;  /* uthash 表头，初值 NULL */
+    uvbus_t* uvbus;             /* the single transport handle */
+    handler_entry_t* handlers;  /* uthash head, initially NULL */
     int is_running;
     int current_clients;
     int max_clients;
-    void** client_ctxs;         /* 已见连接的去重数组 */
+    void** client_ctxs;         /* deduplicated array of seen connections */
     int client_ctxs_capacity;
     uvrpc_context_t* ctx;
     uint64_t total_requests, total_responses;
 };
 ```
 
-handler 表是 uthash（`HASH_FIND_STR` / `HASH_ADD_STR`，`src/uvrpc_server.c:174,378,402`），
-方法名先小写化再比较。服务器结构里没有 `next_msgid`；请求 ID 由
-`uvrpc_msgid_next(client->msgid_ctx)` 在客户端生成。
+The handler table is uthash (`HASH_FIND_STR` / `HASH_ADD_STR`, `src/uvrpc_server.c:174,378,402`); method names are lowercased before comparison. The server struct has no `next_msgid`; request IDs are generated on the client by `uvrpc_msgid_next(client->msgid_ctx)`.
 
-### 创建：全部经 `uvbus_config_*`
+### Creation: everything through `uvbus_config_*`
 
-`src/uvrpc_server.c:272-302`：
+`src/uvrpc_server.c:272-302`:
 
 ```c
 uvbus_config_t* bus_config = uvbus_config_new();
 uvbus_config_set_loop(bus_config, config->loop);
-/* 传输类型就是 uvbus_transport_type_t，无需映射 */
+/* the transport type is uvbus_transport_type_t, no mapping needed */
 uvbus_config_set_transport(bus_config, config->transport);
 uvbus_config_set_address(bus_config, server->address);
 uvbus_config_set_recv_callback(bus_config, server_recv_callback, server);
 server->uvbus = uvbus_server_new(bus_config);
-uvbus_config_free(bus_config);      /* 值已拷走；address 被 uvrpc_strdup 复制 */
+uvbus_config_free(bus_config);      /* values copied out; address is a uvrpc_strdup copy */
 ```
 
-**不存在** `uvbus_server_set_recv_callback()` / `uvbus_server_listen()` /
-`uvbus_server_free()` 这类实例级函数。回调只能在 `uvbus_server_new()` **之前**通过
-config 设定；总线侧的真实名字是 `uvbus_listen` / `uvbus_stop` / `uvbus_free`
-（`include/uvbus.h:279-384`）。`src/uvrpc_server.c:283` 的注释直接写着 "no mapping needed"
-—— UVRPC 的 config 用的就是 `uvbus_transport_type_t`（`include/uvrpc.h:215-223`），**没有**
-`uvrpc_transport_type_t` 这层枚举，也没有 `convert_transport_type()`。
+Instance-level functions like `uvbus_server_set_recv_callback()` / `uvbus_server_listen()` / `uvbus_server_free()` **do not exist**. Callbacks can only be set through config **before** `uvbus_server_new()`; the real bus-side names are `uvbus_listen` / `uvbus_stop` / `uvbus_free` (`include/uvbus.h:279-384`). The comment at `src/uvrpc_server.c:283` literally says "no mapping needed": UVRPC's config uses `uvbus_transport_type_t` (`include/uvrpc.h:215-223`), with **no** `uvrpc_transport_type_t` enum layer and no `convert_transport_type()`.
 
-### 启动与错误映射
+### Startup and error mapping
 
-`uvrpc_server_start()` 调 `uvbus_listen()`，并把 UVBus 错误码**就地**映射成 RPC 错误码
-（`src/uvrpc_server.c:311-322`）：
+`uvrpc_server_start()` calls `uvbus_listen()` and maps UVBus error codes **in place** to RPC error codes (`src/uvrpc_server.c:311-322`):
 
 ```c
 uvbus_error_t err = uvbus_listen(server->uvbus);
@@ -96,41 +86,29 @@ if (err != UVBUS_OK) {
 }
 ```
 
-没有一个统一的 `convert_uvbus_error()`：服务器启动与客户端发送各自映射自己关心的分支。
-客户端侧只区分 `UVBUS_ERROR_BUFFER_FULL → UVRPC_ERROR_TRANSPORT_BUSY`，其余归入
-`UVRPC_ERROR_TRANSPORT`（`src/uvrpc_client.c:517-520`）。
+There is no single `convert_uvbus_error()`: server startup and client send each map the branches they care about. On the client side only `UVBUS_ERROR_BUFFER_FULL → UVRPC_ERROR_TRANSPORT_BUSY` is distinguished; the rest become `UVRPC_ERROR_TRANSPORT` (`src/uvrpc_client.c:517-520`).
 
-`uvrpc_server_stop()` 只把 `is_running` 置 0（`:333-337`）—— 它**不**关闭传输；真正断开
-发生在 `uvrpc_server_free()` → `uvbus_free()`。
+`uvrpc_server_stop()` only clears `is_running` (`:333-337`): it does **not** close the transport; the actual disconnect happens in `uvrpc_server_free()` → `uvbus_free()`.
 
-### 接收回调
+### Receive callback
 
 ```c
-/* src/uvrpc_server.c:59 —— 真实签名是 4 参数 */
+/* src/uvrpc_server.c:59 -- the real signature has 4 parameters */
 static void server_recv_callback(const uint8_t* data, size_t size,
                                  void* client_ctx, void* server_ctx);
 ```
 
-`client_ctx` 标识这条消息来自哪个连接，`server_ctx` 是创建时传入的 `server`。回调做三件事：
+`client_ctx` identifies the connection the message came from, and `server_ctx` is the `server` passed at creation. The callback does three things:
 
-1. **连接去重 + 上限拒绝**：线性扫 `client_ctxs[]` 判断是否新连接；若是新连接且
-   `current_clients >= max_clients`，就现场用 flatcc 编一帧 `type=1` 的 Response 回去，
-   `data` 里是手写的 `[error_code:u32][len:u32][message]`，然后 `return`
-   （`src/uvrpc_server.c:70-121`）。**这正是"错误没有专用帧类型"的具体形态**：错误信息
-   挤在 `data` 这个不透明 `[ubyte]` 里，靠错误码约定表达。
-2. 解码 `RpcFrame`，按 `method` 查 uthash 找 handler。
-3. 构造 `uvrpc_request_t` 后调用 handler。handler 类型是
-   `typedef void (*uvrpc_handler_t)(uvrpc_request_t* req, void* ctx)`
-   （`include/uvrpc.h:200`）—— 拿到的是**请求对象**，不是 `(msgid, params, size)` 三元组。
+1. **Connection dedup + limit rejection**: linearly scan `client_ctxs[]` to see whether this is a new connection; if it is new and `current_clients >= max_clients`, it encodes a `type=1` Response frame on the spot with flatcc, puts a hand-written `[error_code:u32][len:u32][message]` in `data`, and returns (`src/uvrpc_server.c:70-121`). **This is exactly what "errors have no dedicated frame type" looks like**: the error message is squeezed into the opaque `[ubyte]` `data` and expressed by convention through the error code.
+2. Decode the `RpcFrame`, look up the handler by `method` in the uthash table.
+3. Build a `uvrpc_request_t` and invoke the handler. The handler type is `typedef void (*uvrpc_handler_t)(uvrpc_request_t* req, void* ctx)` (`include/uvrpc.h:200`): it gets a **request object**, not a `(msgid, params, size)` triple.
 
-回包一律 `uvbus_send_to(server->uvbus, resp, resp_size, client_ctx)`
-（`src/uvrpc_server.c:116,221,443,478,511`）。`uvrpc_request_t` 的真实字段
-（`include/uvrpc.h:231-239`）：`server`、`msgid`、`method`、`params`、`params_size`、
-`client_ctx`、`user_data`。
+Replies always go through `uvbus_send_to(server->uvbus, resp, resp_size, client_ctx)` (`src/uvrpc_server.c:116,221,443,478,511`). The real fields of `uvrpc_request_t` (`include/uvrpc.h:231-239`): `server`, `msgid`, `method`, `params`, `params_size`, `client_ctx`, `user_data`.
 
-## 客户端侧的真实接线
+## The real client-side wiring
 
-`src/uvrpc_client.c:36-70` 的真实字段（节选）：
+Real fields of `src/uvrpc_client.c:36-70` (excerpt):
 
 ```c
 struct uvrpc_client {
@@ -138,22 +116,21 @@ struct uvrpc_client {
     char* address;
     uvbus_t* uvbus;
     int is_connected;
-    uvrpc_msgid_ctx_t* msgid_ctx;        /* msgid 生成器，不是裸的 next_msgid */
+    uvrpc_msgid_ctx_t* msgid_ctx;        /* msgid generator, not a bare next_msgid */
     uvrpc_context_t* ctx;
     uvrpc_connect_callback_t user_connect_callback;  void* user_connect_ctx;
-    pending_callback_t** pending_callbacks;           /* 回调路由表 */
-    int max_pending_callbacks;                        /* 必须是 2 的幂 */
-    int max_concurrent;      /* 在途请求配额 */
-    int current_concurrent;  /* 已登记的 pending 回调数，oneway 不计 */
+    pending_callback_t** pending_callbacks;           /* callback routing table */
+    int max_pending_callbacks;                        /* must be a power of 2 */
+    int max_concurrent;      /* in-flight request quota */
+    int current_concurrent;  /* number of registered pending callbacks, oneway excluded */
     int max_retries;
     uvasync_scheduler_t* scheduler;
 };
 ```
 
-创建流程与服务器对称（`src/uvrpc_client.c:206-240`），只是走 `uvbus_client_new()`
-并多挂一个 `uvbus_config_set_connect_callback()`。
+The creation flow mirrors the server (`src/uvrpc_client.c:206-240`), except it goes through `uvbus_client_new()` and also sets a `uvbus_config_set_connect_callback()`.
 
-### 连接是异步的
+### Connecting is asynchronous
 
 ```c
 /* src/uvrpc_client.c:296-310 */
@@ -161,45 +138,34 @@ int uvrpc_client_connect(uvrpc_client_t* client) {
     if (client->is_connected) return UVRPC_OK;
     uvbus_error_t err = uvbus_connect(client->uvbus);
     if (err != UVBUS_OK) return UVRPC_ERROR_TRANSPORT;
-    /* 注意：is_connected 由异步回调置位 */
+    /* note: is_connected is set by the async callback */
     return UVRPC_OK;
 }
 ```
 
-返回 `UVRPC_OK` **不等于**已连接。而 `uvrpc_client_call()` 在未连接时直接返回
-`UVRPC_ERROR_NOT_CONNECTED`（`include/uvrpc.h:54`）。UVRPC **没有** `uvrpc_is_connected()` ——
-`uvbus_is_connected()` 存在，但 `uvbus_t` 对 RPC 用户不可见。所以正确写法是用
-`uvrpc_client_connect_with_callback()`（`include/uvrpc.h:588`），在连接回调里发起调用。
+Returning `UVRPC_OK` does **not** mean connected. And `uvrpc_client_call()` returns `UVRPC_ERROR_NOT_CONNECTED` outright when not connected (`include/uvrpc.h:54`). UVRPC has **no** `uvrpc_is_connected()`: `uvbus_is_connected()` exists, but `uvbus_t` is not visible to RPC users. So the right approach is `uvrpc_client_connect_with_callback()` (`include/uvrpc.h:588`), issuing calls from the connect callback.
 
-注意 `uvrpc_client_connect()`（`include/uvrpc.h:578`）**不接受回调参数**——它只发起
-连接就返回。想在连上之后做点什么，只能用 `connect_with_callback`；名字相近，但签名不同。
+Note that `uvrpc_client_connect()` (`include/uvrpc.h:578`) **takes no callback parameter**: it just initiates the connection and returns. To do something once connected you must use `connect_with_callback`; similar names, different signatures.
 
-`connect_with_callback` 会就地改写 `uvbus->config.connect_cb` 与传输对象的回调槽
-（`src/uvrpc_client.c:459-476`）—— 这是**唯一**在 `uvbus_*_new()` 之后改动回调的路径，
-属于受控例外，不要把它当成"存在 setter API"的证据。
+`connect_with_callback` rewrites `uvbus->config.connect_cb` and the transport object's callback slot in place (`src/uvrpc_client.c:459-476`): this is the **only** path that changes callbacks after `uvbus_*_new()`. It is a controlled exception; do not read it as evidence that a setter API exists.
 
-### 响应的路由
+### Routing responses
 
-`src/uvrpc_client.c:206` 的 `client_recv_callback` 同样是 4 参数签名。它解码响应后
-**不遍历查找**，而是按 msgid 直接命中槽位：
+`client_recv_callback` in `src/uvrpc_client.c:206` also has the 4-parameter signature. After decoding a response it does **not** search by walking; it hits the slot directly by msgid:
 
 ```c
 uint32_t idx = msgid & (client->max_pending_callbacks - 1);   /* :250 */
 pending_callback_t* pending = client->pending_callbacks[idx];
-if (pending && pending->msgid == msgid) { /* 构造 uvrpc_response_t 并回调 */ }
+if (pending && pending->msgid == msgid) { /* build uvrpc_response_t and invoke the callback */ }
 ```
 
-用户回调类型是 `typedef void (*uvrpc_callback_t)(uvrpc_response_t* resp, void* ctx)`
-（`include/uvrpc.h:190`）—— 状态、错误码、错误文本、结果字节都在 `resp` 上
-（`resp->status` / `error_code` / `error_message` / `result` / `result_size` /
-`frame_type`，`include/uvrpc.h:247-256`），不是 `(error, result, size, ctx)` 四参数。
+The user callback type is `typedef void (*uvrpc_callback_t)(uvrpc_response_t* resp, void* ctx)` (`include/uvrpc.h:190`): status, error code, error text, and result bytes all live on `resp` (`resp->status` / `error_code` / `error_message` / `result` / `result_size` / `frame_type`, `include/uvrpc.h:247-256`), not as `(error, result, size, ctx)` parameters.
 
-`frame_type == 2`（ResponseMore）时槽位**保留**，只有最后一帧 `frame_type == 1` 才清理
-（`src/uvrpc_client.c:194-199`）。
+When `frame_type == 2` (ResponseMore) the slot is **kept**; only the final frame `frame_type == 1` clears it (`src/uvrpc_client.c:194-199`).
 
-## 用户代码示例（真实 API）
+## User code examples (real API)
 
-### 服务器
+### Server
 
 ```c
 #include "uvrpc.h"
@@ -229,17 +195,16 @@ int main(void) {
 
     uv_run(&loop, UV_RUN_DEFAULT);
 
-    uvrpc_server_free(server);      /* 内部先 stop 再 uvbus_free() */
+    uvrpc_server_free(server);      /* internally stops, then uvbus_free() */
     uvrpc_config_free(config);
     uv_loop_close(&loop);
     return 0;
 }
 ```
 
-应答的三个真实函数：`uvrpc_response_send()`（`include/uvrpc.h:528`）、
-`uvrpc_response_send_error()`（`:538`）、`uvrpc_response_send_stream()`（`:553`）。
+The three real reply functions: `uvrpc_response_send()` (`include/uvrpc.h:528`), `uvrpc_response_send_error()` (`:538`), `uvrpc_response_send_stream()` (`:553`).
 
-### 客户端
+### Client
 
 ```c
 #include "uvrpc.h"
@@ -282,43 +247,23 @@ int main(void) {
 }
 ```
 
-> 完整、可编译的对照请以 `examples/` 与 `docs/quick-start.md` 为准。
+> For complete, compilable references, trust `examples/` and `docs/quick-start.md`.
 
-## 封装带来的性质
+## Properties of this encapsulation
 
-1. **用户无需知道 UVBus 存在**：RPC API 的签名里没有 `uvbus_t`。需要下沉一层时可以直接
-   用 `include/uvbus.h`，它是公开头。
-2. **加传输不动 RPC 层**：5 个驱动实现同一份 7 槽 vtable（`include/uvbus.h:129-137`），
-   RPC 层只调 `uvbus_send*()`。
-3. **线程/锁由分层共同保证**：RPC 层与传输层都没有锁与线程；INPROC/SAMELOOP 的共享状态
-   在调用方创建并传入的注册表里（`src/uvbus_loop_registry.h`），既不是进程全局，
-   也不占用 loop 的字段。
-4. **向后兼容**：RPC 层 API 稳定，UVBus 内部优化对用户透明。
-5. **分层可测**：UVBus 有独立的传输层测试（`tests/uvbus_test.c`、
-   `tests/uvbus_simple_test.c`、`tests/unit/test_uvbus.cpp`），RPC 测试则跑在**真实**
-   传输上 —— 没有 mock 传输实现。
+1. **Users need not know UVBus exists**: no `uvbus_t` appears in RPC API signatures. When you need the lower layer you can use `include/uvbus.h` directly; it is a public header.
+2. **Adding transports does not touch the RPC layer**: five drivers implement the same 7-slot vtable (`include/uvbus.h:129-137`), and the RPC layer only calls `uvbus_send*()`.
+3. **Threads/locks are guaranteed by both layers**: neither the RPC layer nor the transport layer has locks or threads; INPROC/SAMELOOP shared state lives in a registry the caller creates and passes in (`src/uvbus_loop_registry.h`), which is neither process-global nor stored on the loop.
+4. **Backward compatibility**: the RPC layer API is stable, and UVBus internal optimizations stay transparent to users.
+5. **Testable layers**: UVBus has its own transport tests (`tests/uvbus_test.c`, `tests/uvbus_simple_test.c`, `tests/unit/test_uvbus.cpp`), while RPC tests run on **real** transports: there is no mock transport implementation.
 
-## 注意事项
+## Notes
 
-- **`params` / `result` 指针的生命周期**：handler 里的 `req->params` 指向帧数据，回调返回
-  后失效；callback 里的 `resp->result` 由框架在回调结束后释放（`include/uvrpc.h:258-272`
-  的 IMPORTANT 块）。要跨回调保留必须自己拷贝。
-- **flatcc 缓冲区由 flatcc 自己的分配器产生**：`uvrpc_encode_*()` 返回的字节来自
-  `flatcc_builder_finalize_buffer()`，而 flatcc 不知道 uvrpc 用的是哪个分配器。这类缓冲区
-  要用 `flatcc_builder_aligned_free()` 释放，**不能**用 `uvrpc_free()` —— 在 mimalloc 构建下
-  那是另一个堆。库内部用 `uvrpc_free_encoded()`（`src/uvrpc_flatbuffers.h`）表达这条规则。
+- **Lifetime of the `params` / `result` pointers**: `req->params` in a handler points at frame data and is invalid after the callback returns; `resp->result` in a callback is freed by the framework when the callback ends (the IMPORTANT block at `include/uvrpc.h:258-272`). Keep a copy if you need it beyond the callback.
+- **flatcc buffers come from flatcc's own allocator**: the bytes returned by `uvrpc_encode_*()` come from `flatcc_builder_finalize_buffer()`, and flatcc does not know which allocator uvrpc uses. Free these buffers with `flatcc_builder_aligned_free()`, **never** with `uvrpc_free()`, which under a mimalloc build is a different heap. Internally the library expresses this rule with `uvrpc_free_encoded()` (`src/uvrpc_flatbuffers.h`).
 
-  > 这条错误是**静默**的：mimalloc 构建下用 `uvrpc_free()` 释放 flatcc 缓冲区，
-  > `mi_free()` 作用在 `malloc()` 指针上不报错，退出码 0。所以它只能靠人守，不能指望测试。
+  > This mistake fails **silently**: under a mimalloc build, freeing a flatcc buffer with `uvrpc_free()` means `mi_free()` on a `malloc()` pointer, which reports nothing and exits 0. So it can only be guarded by people, not by tests.
   >
-  > 仓库里曾有一个自定义分配器构建，`uvrpc_free()` 是一个只认自己分配过的指针的池，
-  > 跨堆释放会立刻被 CI 抓到。它需要存函数指针的全局状态，与「零可变全局」冲突，已删除。
-  > 查证删除的代价：库内 231 个 `uvrpc_free()` 调用点、97 个 `uvrpc_alloc()` 分配点，
-  > 两个方向的违规都是 **0 处**，测试与示例也正确，且 `uvrpc_encode_*()` 不是公开 API
-  > （在 `src/` 而非 `include/`），风险封闭在仓库内。**没有需要守护的已知缺陷**，
-  > 因此不补检测机制 —— 规则写在 `uvrpc_free_encoded()` 的定义处，比一个会随重构失效的
-  > 文本匹配检查更可靠。
-- **`max_clients` 传 0 不是"无限"**：`src/uvrpc_server.c:259` 把 0 变成默认 1024，
-  不存在 unlimited 模式（头文件注释此前写作 "0 = unlimited"，2026-09-29 已改正）。
-- **INPROC 的连接判定是 O(已见连接数)**：`client_ctxs` 靠线性扫去重
-  （`src/uvrpc_server.c:70-76`），大量短连接场景下这笔开销会落在接收热路径上。
+  > The repo once had a custom-allocator build in which `uvrpc_free()` was a pool that only recognized pointers it had allocated, so a cross-heap free was caught by CI immediately. It required global state to store function pointers, conflicting with "zero mutable globals", so it was removed. The cost of the removal was checked: there are 231 `uvrpc_free()` call sites and 97 `uvrpc_alloc()` allocation sites in the library, with **0** violations in either direction, tests and examples are correct too, and `uvrpc_encode_*()` is not public API (it lives in `src/`, not `include/`), so the risk stays inside the repo. **There is no known defect to guard**, so no detection mechanism is added: the rule is documented where `uvrpc_free_encoded()` is defined, which is more reliable than a text-matching check that would break on the next refactor.
+- **`max_clients` set to 0 does not mean "unlimited"**: `src/uvrpc_server.c:259` turns 0 into the default 1024; there is no unlimited mode (the header comment used to say "0 = unlimited", corrected on 2026-09-29).
+- **INPROC connection checks are O(connections seen)**: `client_ctxs` is deduplicated by linear scan (`src/uvrpc_server.c:70-76`); with many short connections that cost lands on the receive hot path.

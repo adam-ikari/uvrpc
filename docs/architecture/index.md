@@ -1,65 +1,65 @@
-# UVBus 和 UVRPC 架构设计
+# UVBus and UVRPC Architecture Design
 
-## 设计原则
+## Design principles
 
-### UVRPC 核心哲学
-- 极简设计：最小化 API，每个函数只做一件事
-- 零线程：所有 I/O 在事件循环中异步执行
-- 零锁：单线程模型，无需锁机制
-- 零文件作用域可变全局：所有状态通过上下文传递（INPROC/SAMELOOP 走 per-loop 注册表）
-- **Loop 注入**：不管理 loop 生命周期，完全由用户控制
+### UVRPC core philosophy
+- Minimalist design: minimal API, each function does one thing
+- Zero threads: all I/O runs asynchronously in the event loop
+- Zero locks: single-threaded model, no locking needed
+- Zero file-scope mutable globals: all state passed through contexts (INPROC/SAMELOOP use a per-loop registry)
+- **Loop injection**: the loop's lifetime is not managed here; the user controls it completely
 
-### UVBus 定位
-- **底层传输抽象**：纯粹的字节传输层
-- **无业务逻辑**：不处理 RPC 协议、序列化等
-- **极简接口**：connect, send, recv, disconnect
-- **Loop 用户管理**：接收用户提供的 loop，不管理其生命周期
+### UVBus role
+- **Low-level transport abstraction**: a pure byte transport layer
+- **No business logic**: it does not deal with the RPC protocol, serialization, etc.
+- **Minimal interface**: connect, send, recv, disconnect
+- **User-managed loop**: it takes a loop from the user and does not manage its lifetime
 
-## 架构层次
+## Architecture layers
 
 ```mermaid
 graph TD
-    A[UVRPC<br/>RPC 框架] --> A1[请求/响应管理]
-    A --> A2[序列化/反序列化<br/>FlatBuffers]
-    A --> A3[方法路由]
-    A --> A4[回调管理]
-    
-    A -->|字节流| B[UVBus<br/>传输层]
-    B --> B1[TCP/UDP/IPC/INPROC/SAMELOOP 抽象]
-    B --> B2[连接管理]
-    B --> B3[字节发送/接收]
-    B --> B4[错误处理]
-    
-    B -->|网络传输| C[libuv<br/>事件循环]
-    C --> C1[异步 I/O]
-    C --> C2[事件驱动]
-    
+    A[UVRPC<br/>RPC framework] --> A1[request/response management]
+    A --> A2[serialization/deserialization<br/>FlatBuffers]
+    A --> A3[method routing]
+    A --> A4[callback management]
+
+    A -->|byte stream| B[UVBus<br/>transport layer]
+    B --> B1[TCP/UDP/IPC/INPROC/SAMELOOP abstraction]
+    B --> B2[connection management]
+    B --> B3[byte send/receive]
+    B --> B4[error handling]
+
+    B -->|network transport| C[libuv<br/>event loop]
+    C --> C1[async I/O]
+    C --> C2[event-driven]
+
     style A fill:#e1f5ff
     style B fill:#fff4e6
     style C fill:#f0f0f0
 ```
 
-## Loop 注入设计
+## Loop injection design
 
-### 核心原则
+### Core principles
 
-UVBus 采用 **Loop 注入** 模式，完全遵循 UVRPC 的设计哲学：
+UVBus follows a **loop injection** pattern, fully in line with UVRPC's design philosophy:
 
-1. **不创建 Loop**：UVBus 不创建任何事件循环
-2. **不启动 Loop**：UVBus 不调用 `uv_run()`
-3. **不停止 Loop**：UVBus 不调用 `uv_stop()`
-4. **不释放 Loop**：UVBus 不调用 `uv_loop_close()` 或 `uv_loop_delete()`
+1. **Never creates a loop**: UVBus creates no event loop
+2. **Never starts a loop**: UVBus never calls `uv_run()`
+3. **Never stops a loop**: UVBus never calls `uv_stop()`
+4. **Never frees a loop**: UVBus never calls `uv_loop_close()` or `uv_loop_delete()`
 
-### 用户责任
+### User responsibility
 
-用户完全控制 loop 的生命周期：
+The user fully controls the loop's lifetime:
 
 ```c
-/* 1. 用户创建和初始化 loop */
+/* 1. The user creates and initializes the loop */
 uv_loop_t loop;
 uv_loop_init(&loop);
 
-/* 2. 用户创建 UVBus 实例（注入 loop）——参数经 config，回调也挂在 config 上 */
+/* 2. The user creates a UVBus instance (injecting the loop) -- parameters go through config, callbacks too */
 uvbus_config_t* cfg = uvbus_config_new();
 uvbus_config_set_loop(cfg, &loop);
 uvbus_config_set_transport(cfg, UVBUS_TRANSPORT_TCP);
@@ -69,22 +69,22 @@ uvbus_t* server = uvbus_server_new(cfg);
 uvbus_config_free(cfg);
 uvbus_listen(server);
 
-/* 3. 用户启动 loop */
+/* 3. The user starts the loop */
 uv_run(&loop, UV_RUN_DEFAULT);
 
-/* 4. 用户停止 loop（可选） */
+/* 4. The user stops the loop (optional) */
 uv_stop(&loop);
 
-/* 5. 用户清理 loop */
+/* 5. The user cleans up the loop */
 uv_loop_close(&loop);
 ```
 
-### 多实例支持
+### Multiple instances
 
-Loop 可以在多个实例间共享：
+A loop can be shared by several instances:
 
 ```c
-/* 场景：多个服务器 + 一个客户端共享一个 loop */
+/* Scenario: several servers + one client sharing one loop */
 uv_loop_t loop;
 uv_loop_init(&loop);
 
@@ -94,7 +94,7 @@ uvbus_config_set_transport(c1, UVBUS_TRANSPORT_TCP);
 uvbus_config_set_address(c1, "tcp://127.0.0.1:5555");
 uvbus_t* server1 = uvbus_server_new(c1);
 
-uvbus_config_t* c2 = uvbus_config_new();           /* 每实例一份 config */
+uvbus_config_t* c2 = uvbus_config_new();           /* one config per instance */
 uvbus_config_set_loop(c2, &loop);
 uvbus_config_set_transport(c2, UVBUS_TRANSPORT_TCP);
 uvbus_config_set_address(c2, "tcp://127.0.0.1:5556");
@@ -110,14 +110,13 @@ uvbus_listen(server1);
 uvbus_listen(server2);
 uvbus_connect(client);
 
-/* 所有实例共享同一个 loop */
+/* all instances share the same loop */
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
 
-### INPROC/SAMELOOP：注册表由调用方创建
+### INPROC/SAMELOOP: the caller creates the registry
 
-INPROC 与 SAMELOOP 不在 loop 上保存任何状态。server 与 client 由两份独立 config 创建，
-它们通过一个**由调用方创建**的注册表互相找到：
+INPROC and SAMELOOP store no state on the loop. Server and client are created from two separate configs and find each other through a registry **created by the caller**:
 
 ```c
 uvbus_loop_registry_t* reg = uvbus_loop_registry_new();
@@ -125,81 +124,73 @@ uvbus_loop_registry_t* reg = uvbus_loop_registry_new();
 uvrpc_config_set_loop_registry(server_config, reg);
 uvrpc_config_set_loop_registry(client_config, reg);
 
-...                                   /* 建 server / client，跑 loop */
+...                                   /* create server / client, run the loop */
 
 uvrpc_client_free(client);
 uvrpc_server_free(server);
 uvbus_loop_registry_free(reg);
 ```
 
-需要传给**每一个必须互相看得见的 config**，否则它们属于不同的注册表，也就互相看不见。
+It must be passed to **every config that must see each other**, otherwise they belong to different registries and cannot see each other.
 
-TCP/UDP/IPC 不需要注册表，传了会被忽略。INPROC/SAMELOOP 缺少注册表时，transport 创建阶段
-直接报错——框架没有任何隐藏的 per-loop 或进程级状态可以退回，所以两个无关的端点不可能"碰巧"
-连到一起。
+TCP/UDP/IPC need no registry; one passed in is ignored. When INPROC/SAMELOOP lacks a registry, transport creation fails outright: the framework has no hidden per-loop or process-level state to fall back on, so two unrelated endpoints cannot "accidentally" connect.
 
-**为什么不用 `loop->data`**：那是 libuv 唯一的 per-loop 用户字段，框架曾经占用它。代价是判断
-"这个指针是不是我们的"必须**解引用**它；而 libuv 1.47 的 `uv_loop_init()` 刻意保留该字段
-（存下再写回，`deps/libuv/src/unix/loop.c:30-38`），于是 `uv_loop_t loop; uv_loop_init(&loop);`
-——libuv 官方文档示范的写法——会把栈上的残留留在那里。实测约**五次里有一次**在读 magic 时段错误，
-而不是返回错误。改由调用方传入之后，调用方对自己的 loop 做什么都碰不到它，这一类问题整个消失。
+**Why not `loop->data`**: that is libuv's only per-loop user field, and the framework used to occupy it. The cost was that deciding "is this pointer ours" required **dereferencing** it; and libuv 1.47's `uv_loop_init()` deliberately preserves that field (stores and writes it back, `deps/libuv/src/unix/loop.c:30-38`), so `uv_loop_t loop; uv_loop_init(&loop);`, the pattern libuv's own docs demonstrate, left stack garbage there. Measured, about **one time in five** it segfaulted while reading the magic instead of returning an error. Once the caller passes it in, nothing the caller does to its own loop can touch it, and that whole class of problem disappears.
 
-代价是调用方多两行，且要自己管生命周期：注册表被 transport 各自 retain，所以提前释放不会
-立刻 use-after-free，但它的桶数组会一起释放——仍应在 transport 释放之后再释放自己的那份。
-`tests/loop_registry_test.c` 锁住这些行为。
+The cost is two extra lines for the caller, who must also manage the lifetime: each transport retains the registry, so freeing it early does not immediately cause use-after-free, but its bucket array is freed with it; still, free your reference after the transports. `tests/loop_registry_test.c` locks these behaviors down.
 
-### 优势
+### Advantages
 
-1. **灵活性**：用户完全控制 loop 的行为
-2. **可测试性**：易于单元测试和集成测试
-3. **可复用性**：loop 可以在多个实例间共享
-4. **云原生**：支持容器化和微服务架构
-5. **资源控制**：用户决定何时创建/销毁 loop
-6. **避免竞争**：用户控制 loop 的线程归属
+1. **Flexibility**: the user fully controls what the loop does
+2. **Testability**: easy unit and integration testing
+3. **Reusability**: one loop can be shared by several instances
+4. **Cloud-native**: supports containerization and microservices
+5. **Resource control**: the user decides when a loop is created/destroyed
+6. **No races**: the user controls which thread the loop belongs to
 
-### 注意事项
+### Caveats
 
-1. **Loop 生命周期**：确保在使用 UVBus 期间 loop 仍然有效
-2. **线程安全**：loop 必须在其创建的线程中运行
-3. **资源清理**：先释放 UVBus 实例，再清理 loop
-4. **错误处理**：检查 loop 是否已初始化
+1. **Loop lifetime**: keep the loop valid while UVBus is in use
+2. **Thread safety**: the loop must run on the thread that created it
+3. **Resource cleanup**: free UVBus instances first, then clean up the loop
+4. **Error handling**: check that the loop is initialized
 
-### 正确的使用顺序
+### Correct ordering
 
 ```c
-/* 正确的顺序：所有参数（含回调）都先进 config，实例创建时一次性读走 */
+/* Correct order: every parameter (including callbacks) goes into config first and is read once at creation */
 uv_loop_t loop;
-uv_loop_init(&loop);                          /* 1. 初始化 loop */
+uv_loop_init(&loop);                          /* 1. init the loop */
 uvbus_config_t* cfg = uvbus_config_new();
 uvbus_config_set_loop(cfg, &loop);
 uvbus_config_set_transport(cfg, UVBUS_TRANSPORT_INPROC);
 uvbus_config_set_address(cfg, "inproc://svc");
 uvbus_config_set_recv_callback(cfg, on_recv, NULL);
-uvbus_t* bus = uvbus_server_new(cfg);         /* 2. 创建实例 */
-uvbus_listen(bus);                            /* 3. 启动监听 */
-uv_run(&loop, UV_RUN_DEFAULT);                /* 4. 运行 loop */
-uvbus_free(bus);                              /* 5. 释放实例 */
-uv_loop_close(&loop);                         /* 6. 清理 loop */
+uvbus_t* bus = uvbus_server_new(cfg);         /* 2. create the instance */
+uvbus_listen(bus);                            /* 3. start listening */
+uv_run(&loop, UV_RUN_DEFAULT);                /* 4. run the loop */
+uvbus_free(bus);                              /* 5. free the instance */
+uv_loop_close(&loop);                         /* 6. clean up the loop */
 ```
 
-## UVBus 接口定义
+## UVBus interface
 
-### 核心概念
+### Core concepts
 
 ```c
-/* UVBus 句柄（server 与 client 同一类型） */
+/* UVBus handle (server and client are the same type) */
 typedef struct uvbus uvbus_t;
 
-/* 传输类型 —— 五个平级，见 src/uvbus.c:134 的 create_transport() */
+/* Transport type -- five peers, see create_transport() in src/uvbus.c:134 */
 typedef enum {
     UVBUS_TRANSPORT_TCP     = 0,
     UVBUS_TRANSPORT_UDP     = 1,
     UVBUS_TRANSPORT_IPC     = 2,   /* Unix domain socket */
     UVBUS_TRANSPORT_INPROC  = 3,
-    UVBUS_TRANSPORT_SAMELOOP = 4   /* 要求 server/client 在同一个 uv_loop_t 实例上 */
+    UVBUS_TRANSPORT_SAMELOOP = 4   /* requires server/client on the same uv_loop_t instance */
 } uvbus_transport_type_t;
 
-/* 回调类型（include/uvbus.h:91-121） */
+/* Callback types (include/uvbus.h:91-121) */
 typedef void (*uvbus_recv_callback_t)(const uint8_t* data, size_t size,
                                       void* client_ctx, void* server_ctx);
 typedef void (*uvbus_connect_callback_t)(uvbus_error_t status, void* ctx);
@@ -208,15 +199,11 @@ typedef void (*uvbus_error_callback_t)(uvbus_error_t error_code,
                                        const char* error_msg, void* ctx);
 ```
 
-注意 `uvbus_recv_callback_t` 的签名：server 侧收包时**同时**拿到 `client_ctx`
-（哪个连接发来的）与 `server_ctx`。client 侧只用 `server_ctx` 位（该传输决定其含义）。
-早期文档里的三参数版本 `(data, size, ctx)` 不存在。
+Note the signature of `uvbus_recv_callback_t`: on the server side, receiving **also** gives you `client_ctx` (which connection it came from) alongside `server_ctx`. On the client side only the `server_ctx` slot is used (the transport decides its meaning). The three-argument version `(data, size, ctx)` found in early docs does not exist.
 
-### 配置对象：唯一的回调挂载点
+### Config object: the only place callbacks are attached
 
-UVBus **没有** `uvbus_server_set_recv_callback()` 之类的实例级 setter。回调挂在
-`uvbus_config_t` 上（`include/uvbus.h:212-252`），在 `uvbus_server_new()` /
-`uvbus_client_new()` 时被拷进总线与其传输对象：
+UVBus has **no** instance-level setters like `uvbus_server_set_recv_callback()`. Callbacks live on `uvbus_config_t` (`include/uvbus.h:212-252`) and are copied into the bus and its transport objects by `uvbus_server_new()` / `uvbus_client_new()`:
 
 ```c
 uvbus_config_t* uvbus_config_new(void);
@@ -230,39 +217,33 @@ void uvbus_config_set_close_callback(uvbus_config_t* c, uvbus_close_callback_t c
 void uvbus_config_set_error_callback(uvbus_config_t* c, uvbus_error_callback_t cb, void* ctx);
 ```
 
-`uvbus_config` 的字段见 `include/uvbus.h:140-152`：`loop`、`transport`、`address`、
-四个回调、`recv_ctx`（给 `recv_cb`）与 `callback_ctx`（给 `connect_cb`/`close_cb`/
-`error_cb`）。**两个 ctx 是分开的** —— 接收上下文与生命周期上下文不要混用。
-总线层也没有超时配置：`timeout_ms` / `enable_timeout` 曾存在于结构里但无人读取，
-已随其余只写字段一并删除。
+The fields of `uvbus_config` are in `include/uvbus.h:140-152`: `loop`, `transport`, `address`, the four callbacks, `recv_ctx` (for `recv_cb`) and `callback_ctx` (for `connect_cb`/`close_cb`/`error_cb`). **The two ctxs are separate**: do not mix the receive context with the lifecycle context. The bus layer has no timeout settings either: `timeout_ms` / `enable_timeout` once existed in the struct but were read by nobody, and were deleted along with the other write-only fields.
 
-### 服务器 API
+### Server API
 
 ```c
 uvbus_t*      uvbus_server_new(uvbus_config_t* config);  /* include/uvbus.h:279 */
 uvbus_error_t uvbus_listen(uvbus_t* bus);                /* :284 */
 void          uvbus_stop(uvbus_t* bus);                  /* :289 */
-uvbus_error_t uvbus_send(uvbus_t* bus, const uint8_t* data, size_t size);        /* :294 —— 广播给所有已连接客户端 */
+uvbus_error_t uvbus_send(uvbus_t* bus, const uint8_t* data, size_t size);        /* :294 -- broadcast to all connected clients */
 uvbus_error_t uvbus_send_to(uvbus_t* bus, const uint8_t* data, size_t size, void* client); /* :299 */
 uvbus_error_t uvbus_broadcast(uvbus_t* bus, const uint8_t* data, size_t size);   /* :313 */
 ```
 
-`uvbus_server_new()` 接收的是**配置指针**，不是 `(loop, transport, address)` 三参数。
-调用方仍可 `uvbus_config_free()` —— 值已被拷走，`address` 是深拷贝
-（`src/uvbus.c`）。停止与释放是两步：`uvbus_stop()` 断开会话，`uvbus_free()` 归还对象。
+`uvbus_server_new()` takes a **config pointer**, not `(loop, transport, address)`. The caller may still call `uvbus_config_free()`: the values have been copied out, and `address` is deep-copied (`src/uvbus.c`). Stopping and freeing are two steps: `uvbus_stop()` disconnects sessions, `uvbus_free()` returns the object.
 
-### 客户端 API
+### Client API
 
 ```c
 uvbus_t*      uvbus_client_new(uvbus_config_t* config);   /* include/uvbus.h:372 */
 uvbus_error_t uvbus_connect(uvbus_t* bus);                /* :325 */
 uvbus_error_t uvbus_connect_with_callback(uvbus_t* bus,
-                    uvbus_connect_callback_t cb, void* ctx); /* :330 —— 覆盖 config 里的 connect_cb */
+                    uvbus_connect_callback_t cb, void* ctx); /* :330 -- overrides connect_cb from config */
 void          uvbus_disconnect(uvbus_t* bus);             /* :335 */
 uvbus_error_t uvbus_client_send(uvbus_t* bus, const uint8_t* data, size_t size); /* :340 */
 ```
 
-### 两侧通用的访问器与释放
+### Accessors and freeing, common to both sides
 
 ```c
 uv_loop_t*             uvbus_get_loop(uvbus_t* bus);            /* include/uvbus.h:405 */
@@ -270,145 +251,126 @@ uvbus_transport_type_t uvbus_get_transport_type(uvbus_t* bus);  /* :358 */
 const char*            uvbus_get_address(uvbus_t* bus);         /* :363 */
 int                    uvbus_is_connected(uvbus_t* bus);        /* :368 */
 int                    uvbus_is_server(uvbus_t* bus);           /* :373 */
-void                   uvbus_free(uvbus_t* bus);                /* :384 —— server/client 同一个释放函数 */
+void                   uvbus_free(uvbus_t* bus);                /* :384 -- one free function for server/client */
 ```
 
-server 与 client 共用一个 `uvbus_t` 类型和一套发送/访问接口；差别只在
-`uvbus_server_new` + `uvbus_listen` 对 `uvbus_client_new` + `uvbus_connect`。
-这正是传输层 vtable 只有一份的原因：5 个传输驱动实现同一份 7 槽契约
-（`include/uvbus.h:129-137`），总线层只见 `void* impl`。
+Server and client share one `uvbus_t` type and one set of send/accessor functions; they differ only in `uvbus_server_new` + `uvbus_listen` versus `uvbus_client_new` + `uvbus_connect`. That is exactly why there is a single transport vtable: five transport drivers implement the same 7-slot contract (`include/uvbus.h:129-137`), and the bus layer only sees `void* impl`.
 
-## UVRPC 对 UVBus 的使用
+## How UVRPC uses UVBus
 
-UVRPC 是 UVBus 的一个使用者：RPC 层只负责帧的编解码与路由，**一切字节收发都交给
-`uvbus_send()`**。因此换传输不改 RPC 层。下面是真实的接线（内部函数，非公开 API）。
+UVRPC is a UVBus consumer: the RPC layer only encodes/decodes and routes frames, **all byte I/O goes through `uvbus_send()`**. Changing transports therefore never touches the RPC layer. Below is the real wiring (internal functions, not public API).
 
-### 服务器侧
+### Server side
 
 ```c
-/* src/uvrpc_server.c:59 —— 真实签名是 4 参数，client_ctx 标识来源连接 */
+/* src/uvrpc_server.c:59 -- the real signature has 4 parameters, client_ctx identifies the source connection */
 static void server_recv_callback(const uint8_t* data, size_t size,
                                  void* client_ctx, void* server_ctx) {
     uvrpc_server_t* server = (uvrpc_server_t*)server_ctx;
-    /* 解码 RpcFrame，按 method 找到 handler，构造 uvrpc_request_t 后调用 */
+    /* decode the RpcFrame, find the handler by method, build uvrpc_request_t and call it */
 }
 
-/* src/uvrpc_server.c:273-300 —— 创建流程：全部经 uvbus_config_* */
+/* src/uvrpc_server.c:273-300 -- creation flow: everything through uvbus_config_* */
 uvbus_config_t* bus_config = uvbus_config_new();
 uvbus_config_set_loop(bus_config, config->loop);
 uvbus_config_set_transport(bus_config, config->transport);
 uvbus_config_set_address(bus_config, server->address);
 uvbus_config_set_recv_callback(bus_config, server_recv_callback, server);
 server->uvbus = uvbus_server_new(bus_config);
-uvbus_config_free(bus_config);      /* 值已被拷走，address 是 uvrpc_strdup 的副本 */
+uvbus_config_free(bus_config);      /* values copied out; address is a uvrpc_strdup copy */
 ```
 
-handler 的类型是 `typedef void (*uvrpc_handler_t)(uvrpc_request_t* req, void* ctx)`
-（`include/uvrpc.h:200`）——回调拿到的是**请求对象**，不是裸的 `(msgid, params, size)`
-三元组；msgid、method、payload 都从 `req` 上取。注册表是 uthash 的
-`method name → handler` 映射（`src/uvrpc_server.c:174,378,402`），查找前把方法名小写化。
+A handler has the type `typedef void (*uvrpc_handler_t)(uvrpc_request_t* req, void* ctx)` (`include/uvrpc.h:200`): the callback receives a **request object**, not a bare `(msgid, params, size)` triple; msgid, method and payload all come off `req`. The registry is a uthash `method name → handler` map (`src/uvrpc_server.c:174,378,402`), and the method name is lowercased before lookup.
 
-### 客户端侧
+### Client side
 
 ```c
-/* src/uvrpc_client.c:206 —— 同样是 4 参数签名 */
+/* src/uvrpc_client.c:206 -- likewise a 4-parameter signature */
 static void client_recv_callback(const uint8_t* data, size_t size,
                                  void* client_ctx, void* server_ctx);
 
-/* src/uvrpc_client.c:206-240 —— 与服务器对称，另设 connect_callback */
+/* src/uvrpc_client.c:206-240 -- symmetric with the server, plus a connect_callback */
 uvbus_config_set_recv_callback(bus_config, client_recv_callback, client);
 uvbus_config_set_connect_callback(bus_config, client_connect_callback, client);
 client->uvbus = uvbus_client_new(bus_config);
 ```
 
-响应**不按 `find_call()` 遍历查找**，而是按 msgid 取模直接命中环形缓冲的槽位：
-`idx = msgid & (client->max_pending_callbacks - 1)`（`src/uvrpc_client.c:250`）。
-容量必须是 2 的幂，这个契约在 `src/uvrpc_config.c:106` 强制校验。
+Responses are **not looked up by walking `find_call()`**; the slot is hit directly by msgid modulo: `idx = msgid & (client->max_pending_callbacks - 1)` (`src/uvrpc_client.c:250`). The capacity must be a power of 2, a contract enforced in `src/uvrpc_config.c:106`.
 
-### 编解码与错误码
+### Encoding and error codes
 
-帧的编解码是**内部**能力，声明在 `src/uvrpc_flatbuffers.h`（不在 `include/` 下）：
+Frame encoding/decoding is **internal**, declared in `src/uvrpc_flatbuffers.h` (not under `include/`):
 
 ```c
 int uvrpc_encode_request(uint32_t msgid, const char* method, ...);   /* :16 */
 int uvrpc_decode_request(const uint8_t* data, size_t size, ...);      /* :27 */
-int uvrpc_decode_response(const uint8_t* data, size_t size, ...);     /* :31 —— 三个出参，没有独立 error 出参 */
+int uvrpc_decode_response(const uint8_t* data, size_t size, ...);     /* :31 -- three out-params, no separate error out-param */
 ```
 
-`uvrpc_decode_response` 只输出 `msgid`、`result`、`result_size`；错误信息在
-`uvrpc_response_t` 结构里（`resp.status` / `resp.error_code` / `resp.error_message`，
-见 `src/uvrpc_client.c:155-161`）。这些函数一律返回 `uvrpc_error_t` 枚举的**整数值**，
-而 `uvrpc_error_t` 的取值见 `include/uvrpc.h:50-67`：`UVRPC_OK=0` 到
-`UVRPC_ERROR_MAX_CLIENTS=-16`。**没有 `UVRPC_ERROR_ENCODE`** ——编码失败返回
-`UVRPC_ERROR`（`-1`）。发送失败会按原因分层映射成 `UVRPC_ERROR_TRANSPORT_BUSY`
-或 `UVRPC_ERROR_TRANSPORT`，见 `src/uvrpc_client.c:517-520`。
+`uvrpc_decode_response` only outputs `msgid`, `result`, `result_size`; error information lives in the `uvrpc_response_t` struct (`resp.status` / `resp.error_code` / `resp.error_message`, see `src/uvrpc_client.c:155-161`). These functions always return the **integer value** of the `uvrpc_error_t` enum, whose values are in `include/uvrpc.h:50-67`: `UVRPC_OK=0` through `UVRPC_ERROR_MAX_CLIENTS=-16`. **There is no `UVRPC_ERROR_ENCODE`**: an encoding failure returns `UVRPC_ERROR` (`-1`). A send failure is mapped by cause to `UVRPC_ERROR_TRANSPORT_BUSY` or `UVRPC_ERROR_TRANSPORT`, see `src/uvrpc_client.c:517-520`.
 
-## 设计优势
+## Design advantages
 
-### 1. 职责清晰
-- **UVBus**：只负责传输，不关心内容
-- **UVRPC**：只负责 RPC 语义，不关心传输细节
+### 1. Clear responsibilities
+- **UVBus**: transport only, indifferent to content
+- **UVRPC**: RPC semantics only, indifferent to transport details
 
-### 2. 可测试性
-- UVBus 可以独立测试传输层
-- UVRPC 可以使用 mock UVBus 测试 RPC 逻辑
+### 2. Testability
+- UVBus can test the transport layer independently
+- UVRPC can test RPC logic with a mock UVBus
 
-### 3. 可扩展性
-- 新增传输协议只需修改 UVBus
-- 新增 RPC 功能只需修改 UVRPC
+### 3. Extensibility
+- A new transport protocol only changes UVBus
+- A new RPC feature only changes UVRPC
 
-### 4. 一致性
-- 两者都遵循极简设计原则
-- 统一的错误处理
-- 统一的回调模式
+### 4. Consistency
+- Both follow the minimalist design principles
+- Uniform error handling
+- Uniform callback pattern
 
-## 实现要点
+## Implementation notes
 
-### UVBus 实现
-1. 五种传输（TCP/UDP/IPC/INPROC/SAMELOOP）各一个 `.c`，实现同一份 7 槽 vtable
-   （`include/uvbus.h:129-137`）
-2. 统一的接口和回调机制：server 与 client 共用 `uvbus_t` 类型
-3. **零文件作用域可变全局、零锁**：INPROC/SAMELOOP 的端点注册表由调用方创建并传入
-   （见上文"INPROC/SAMELOOP：注册表由调用方创建"），不使用互斥锁
-4. 内存管理清晰，无泄漏
+### UVBus implementation
+1. Five transports (TCP/UDP/IPC/INPROC/SAMELOOP), one `.c` each, implementing the same 7-slot vtable (`include/uvbus.h:129-137`)
+2. One interface and callback mechanism: server and client share the `uvbus_t` type
+3. **Zero file-scope mutable globals, zero locks**: the INPROC/SAMELOOP endpoint registry is created and passed in by the caller (see "INPROC/SAMELOOP: the caller creates the registry" above), and no mutexes are used
+4. Clear memory management, no leaks
 
-### UVRPC 实现
-1. 完全依赖 UVBus 进行传输
-2. 不访问 UVBus 内部实现
-3. 管理自己的请求/响应状态
-4. 使用 FlatBuffers 进行序列化
+### UVRPC implementation
+1. Fully relies on UVBus for transport
+2. Does not touch UVBus internals
+3. Manages its own request/response state
+4. Uses FlatBuffers for serialization
 
-## 迁移路径
+## Migration path
 
-> 以下是已完成的历史迁移（UVBus 引入 + RPC 层重构），保留作架构决策记录。
+> The following is a completed historical migration (introducing UVBus + refactoring the RPC layer), kept as an architecture decision record.
 
-1. **简化 UVBus**
-   - 移除复杂的抽象
-   - 提供清晰的传输层接口
-   - 确保零文件作用域可变全局：INPROC/SAMELOOP 的状态改挂到 per-loop 注册表，
-     而不是给它加锁
+1. **Simplify UVBus**
+   - Remove complex abstractions
+   - Provide a clear transport-layer interface
+   - Ensure zero file-scope mutable globals: move INPROC/SAMELOOP state onto the per-loop registry rather than adding locks
 
-2. **重构 UVRPC**
-   - 移除旧的传输层代码（`uv_transport.c` / `uv_frame.c` / `uvrpc_khash.h`，
-     已于 `9917c7e` 删除）
-   - 完全基于新的 UVBus API
-   - 确保职责分离
+2. **Refactor UVRPC**
+   - Remove the old transport code (`uv_transport.c` / `uv_frame.c` / `uvrpc_khash.h`, deleted in `9917c7e`)
+   - Build entirely on the new UVBus API
+   - Ensure separation of concerns
 
-3. **测试验证**
-   - 独立测试 UVBus 传输层
-   - 集成测试 UVRPC + UVBus
-   - 性能测试确保无回归
+3. **Test verification**
+   - Test the UVBus transport layer on its own
+   - Integration-test UVRPC + UVBus
+   - Performance-test for regressions
 
-## 总结
+## Summary
 
-这个设计遵循 UVRPC 的核心哲学：
-- **极简**：UVBus 和 UVRPC 都有最小化 API
-- **零线程**：所有操作在事件循环中
-- **零锁**：单线程模型；INPROC/SAMELOOP 靠"状态挂在 loop 上"实现，不靠锁
-- **零文件作用域可变全局**：状态通过上下文或 per-loop 注册表传递
+This design follows UVRPC's core philosophy:
+- **Minimal**: both UVBus and UVRPC have minimal APIs
+- **Zero threads**: everything runs in the event loop
+- **Zero locks**: single-threaded model; INPROC/SAMELOOP share state through the caller-provided registry, not by locking
+- **Zero file-scope mutable globals**: state passes through contexts or the per-loop registry
 
-清晰的职责分离使得：
-- 代码更易理解和维护
-- 测试更简单
-- 扩展更容易
-- 性能更优
+The clear separation of concerns means:
+- code that is easier to understand and maintain
+- simpler tests
+- easier extension
+- better performance

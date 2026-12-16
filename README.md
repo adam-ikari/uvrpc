@@ -38,7 +38,7 @@ with the default allocator. For the system allocator instead of mimalloc, use
 
 ### 🌐 Online Documentation
 - **Official Website**: [https://adam-ikari.github.io/uvrpc/](https://adam-ikari.github.io/uvrpc/)
-- **中文文档**: [https://adam-ikari.github.io/uvrpc/zh/](https://adam-ikari.github.io/uvrpc/zh/)
+- **中文文档 (Chinese docs)**: [https://adam-ikari.github.io/uvrpc/zh/](https://adam-ikari.github.io/uvrpc/zh/)
 
 ### Documentation
 - [Quick Start Guide](https://adam-ikari.github.io/uvrpc/quick-start) - 5-minute tutorial

@@ -1,6 +1,6 @@
 /**
  * UVRPC Message ID Demo
- * 演示简单的32位顺序消息ID生成
+ * Demonstrates simple 32-bit sequential message ID generation
  */
 
 #include "../include/uvrpc.h"
@@ -16,8 +16,8 @@ int main(int argc, char** argv) {
     printf("UVRPC Message ID Demo\n");
     printf("======================\n\n");
     
-    /* 测试1: 简单递增 */
-    printf("1. Simple Increment (单连接)\n");
+    /* Test 1: simple increment */
+    printf("1. Simple Increment (single connection)\n");
     uvrpc_msgid_ctx_t* ctx1 = uvrpc_msgid_ctx_new();
     for (int i = 0; i < 5; i++) {
         uint32_t msgid = uvrpc_msgid_next(ctx1);
@@ -25,8 +25,8 @@ int main(int argc, char** argv) {
     }
     uvrpc_msgid_ctx_free(ctx1);
     
-    /* 测试2: 多客户端独立序列 */
-    printf("\n2. Independent Sequence (多客户端)\n");
+    /* Test 2: independent sequences per client */
+    printf("\n2. Independent Sequence (multiple clients)\n");
     uvrpc_msgid_ctx_t* ctx2a = uvrpc_msgid_ctx_new();
     uvrpc_msgid_ctx_t* ctx2b = uvrpc_msgid_ctx_new();    
     printf("  Client A:\n");
@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
     uvrpc_msgid_ctx_free(ctx2a);
     uvrpc_msgid_ctx_free(ctx2b);
     
-    /* 性能测试 */
+    /* Performance test */
     printf("\n3. Performance Test (100000 IDs)\n");
     uvrpc_msgid_ctx_t* perf_ctx = uvrpc_msgid_ctx_new();
     for (int i = 0; i < 100000; i++) {
@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
     print_msgid_details("  Last ID", last_id);
     uvrpc_msgid_ctx_free(perf_ctx);
     
-    /* 说明 */
+    /* Notes */
     printf("\n=== Notes ===\n");
     printf("UVRPC uses simple 32-bit sequential message IDs:\n");
     printf("  - Each client has independent msgid context\n");

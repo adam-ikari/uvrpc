@@ -1,147 +1,147 @@
-# 验收场景套件设计
+# Acceptance Scenario Suite Design
 
-日期：2026-09-30　状态：待实现
+Date: 2026-09-30, Status: To be implemented
 
-## 目标
+## Goal
 
-一条命令回答"uvrpc 能不能真拿来用"：跑完全部场景，全绿才算可用。
+Answer "can uvrpc really be used in production" with one command: run every scenario, and only all-green counts as usable.
 
-## 位置与职责
+## Location and responsibilities
 
-`tests/acceptance/`，独立目录，注册进 ctest，label `acceptance`。
+`tests/acceptance/`, a standalone directory registered with ctest under the label `acceptance`.
 
-`examples/` 保持纯演示，不动。两者职责分离——示例今天证明了演示会腐烂（4 个示例编译不过却没人发现），
-所以验收不能复用示例，示例也不能替代验收。
+`examples/` stays a pure demo and is left alone. The two have separate responsibilities: examples have already proven that demos rot (4 examples did not compile and nobody noticed),
+so acceptance must not reuse examples, and examples cannot replace acceptance.
 
-## 为什么是"跨度不变性"而不是"跑通"
+## Why "span invariance" rather than "it runs"
 
-现有 16 个测试已经确认覆盖：五个传输各自的基线、服务端重启后的重连、5 客户端扇出、
-传输先退先关、流式、注册表契约、分配器归属、DSL 生成代码、超时清扫。
+The existing 16 tests already confirm coverage of: each of the five transports' baseline, reconnection after a server restart, 5-client fan-out,
+transport-first teardown, streaming, the registry contract, allocator ownership, DSL-generated code, and timeout sweeping.
 
-这些证明的是**存在性**——每条路能通。它们无法发现**两条路不一致**，而跨度问题的本质就是不一致。
+These prove **existence** - each path works. They cannot find **two paths disagreeing**, and span problems are exactly disagreements.
 
-所以核心断言是：
+So the core assertion is:
 
-> 同一份应用逻辑跑遍 5 个传输，断言可观测行为完全一致。
-> 传输只该改变速度，不该改变结果。
+> Run the same application logic across all 5 transports and assert that observable behavior is identical.
+> A transport should change only speed, not results.
 
-## 已查实的跨度漏洞
+## Confirmed span holes
 
-`uvrpc_request_t::client_ctx` 是公开字段，头文件写的是
-"Client context for sending response (from UVBus)"，而它的实际类型按传输不同：
+`uvrpc_request_t::client_ctx` is a public field; the header says
+"Client context for sending response (from UVBus)", but its actual type differs by transport:
 
-|传输|第 3 参（`client_ctx`）|
+|Transport|3rd argument (`client_ctx`)|
 |---|---|
-|TCP / IPC / INPROC / SAMELOOP|客户端句柄|
+|TCP / IPC / INPROC / SAMELOOP|client handle|
 |UDP|`sockaddr *`|
 
-框架内部是自洽的（`uvrpc_server.c:451,486` 用 `uvbus_send_to(..., req->client_ctx)`，
-而每个传输的 `send_to` 期望的正是自己存进去的东西），所以**库自己的回包路径没问题**。
-有问题的是公开字段：文档邀请应用去用它，而它换个传输就是另一个类型。
-拿它回包的代码在 TCP 上能跑，换 UDP 就传错指针。
+The framework is internally consistent (`uvrpc_server.c:451,486` uses `uvbus_send_to(..., req->client_ctx)`,
+and each transport's `send_to` expects exactly what that transport stored), so **the library's own reply path is fine**.
+The problem is the public field: the docs invite applications to use it, yet it is a different type on a different transport.
+Code that replies through it works on TCP and passes the wrong pointer on UDP.
 
-验收套件要把这件事钉住：要么各传输统一，要么在头文件明确"禁止直接使用，回包只用
-`uvrpc_request_send_response()`"。**倾向后者**——强行统一要在传输层加抽象，代价大于收益。
+The acceptance suite must pin this down: either unify the transports, or state explicitly in the header "do not use directly, reply only with
+`uvrpc_request_send_response()`". **The latter is preferred** - forcing unification would need an abstraction in the transport layer, costing more than it gains.
 
-## 场景清单
+## Scenario list
 
-只收**现有测试没覆盖、且出问题时最致命**的场景。已覆盖的不重复。
+Only include scenarios that **existing tests do not cover and that are most fatal when broken**. Already-covered ones are not repeated.
 
-### A 组　协议健壮性（远程攻击面，现有零测试）
+### Group A - Protocol robustness (remote attack surface, zero existing tests)
 
-对端发来畸形数据时不能崩、不能越界读。今天已有真实先例：今天修掉的崩溃里，
-有一个就是 `method` 为 NULL 时传给 `HASH_FIND_STR` 导致 `strcmp(NULL)`，**远程可触发**。
+Malformed data from a peer must not crash or read out of bounds. There is already a real precedent: among today's crash fixes,
+one was a NULL `method` passed to `HASH_FIND_STR`, causing `strcmp(NULL)`, **remotely triggerable**.
 
-|场景|断言|
+|Scenario|Assertion|
 |---|---|
-|截断帧（长度前缀大于实际载荷）|不崩溃，返回错误或忽略，不越界读|
-|垃圾字节（非本协议帧）|不崩溃|
-|空方法名|不崩溃（`HASH_FIND_STR` 键为 NULL 的老路径）|
-|伪造超大长度前缀（声称 1GB，实发 10 字节）|不分配超大缓冲区|
-|半截 header|不崩溃|
+|Truncated frame (length prefix larger than the actual payload)|No crash, return an error or ignore, no out-of-bounds read|
+|Garbage bytes (not a frame of this protocol)|No crash|
+|Empty method name|No crash (the old path with a NULL `HASH_FIND_STR` key)|
+|Forged oversized length prefix (claims 1GB, sends 10 bytes)|No oversized buffer allocated|
+|Half a header|No crash|
 
-### B 组　背压与限流（文档声称三种无锁拒绝，零测试）
+### Group B - Backpressure and rate limiting (docs claim three lock-free rejections, zero tests)
 
-`RATE_LIMITED` / `CALLBACK_LIMIT` / `TRANSPORT_BUSY` 三个错误码可区分，这点比多数库好，
-但没有测试锁住它。槽位泄漏是最隐蔽的 bug。
+The three error codes `RATE_LIMITED` / `CALLBACK_LIMIT` / `TRANSPORT_BUSY` are distinguishable, which is better than most libraries,
+but no test locks that in. Slot leaks are the most insidious bugs.
 
-|场景|断言|
+|Scenario|Assertion|
 |---|---|
-|并发配额耗尽|返回 `RATE_LIMITED`，且不发出任何一帧|
-|路由槽位被占|返回 `CALLBACK_LIMIT`|
-|传输写队列满|返回 `TRANSPORT_BUSY`|
-|**恢复后槽位归还**|超时/失败后配额计数归零，能继续发起|
+|Concurrency quota exhausted|Returns `RATE_LIMITED` and sends not a single frame|
+|Route slot occupied|Returns `CALLBACK_LIMIT`|
+|Transport write queue full|Returns `TRANSPORT_BUSY`|
+|**Slots returned after recovery**|After timeout/failure the quota count is back to zero and new calls can be made|
 
-### C 组　在途生命周期（UAF 的真实形态）
+### Group C - In-flight lifetime (the real shape of UAF)
 
-现有 `test_transport_lifetime` 只测了**顺序释放**，没测**在途时释放**——而后者才是 UAF 的真实形态。
+The existing `test_transport_lifetime` only tests **sequential teardown**, not **teardown while in flight** - and the latter is the real shape of UAF.
 
-|场景|断言|
+|Scenario|Assertion|
 |---|---|
-|请求在途时 `uvrpc_client_free`|不 UAF（ASan job 覆盖）|
-|请求在途时 `uvrpc_server_free`|不 UAF|
-|请求在途时释放 registry|不 UAF|
+|`uvrpc_client_free` while a request is in flight|No UAF (covered by the ASan job)|
+|`uvrpc_server_free` while a request is in flight|No UAF|
+|Release the registry while a request is in flight|No UAF|
 
-### D 组　负载边界（阈值有明确定义才有测试价值）
+### Group D - Payload boundaries (thresholds are only worth testing when clearly defined)
 
-默认 64KB、硬上限 1MB。
+Default 64KB, hard limit 1MB.
 
-|场景|断言|
+|Scenario|Assertion|
 |---|---|
-|零长度载荷|正常往返|
-|变长序列（0 → 1MB 递增）|结果字节与输入一致|
-|刚超 64KB 默认上限|行为符合声明|
-|接近 1MB 硬上限|行为符合声明|
+|Zero-length payload|Round trip works|
+|Variable-length sequence (0 to 1MB increasing)|Result bytes match the input|
+|Just over the 64KB default limit|Behavior matches the claim|
+|Near the 1MB hard limit|Behavior matches the claim|
 
-### E 组　失败模式（真实系统一定会碰到）
+### Group E - Failure modes (real systems always hit these)
 
-|场景|断言|
+|Scenario|Assertion|
 |---|---|
-|服务端未启动时 connect|返回错误而非挂死|
-|未知方法|返回可区分错误|
-|对端中途关闭|不崩溃，pending 正确收敛|
+|connect when the server is not running|Returns an error instead of hanging|
+|Unknown method|Returns a distinguishable error|
+|Peer closes mid-way|No crash, pending set converges correctly|
 
-### F 组　跨度不变性（核心）
+### Group F - Span invariance (core)
 
-同一份应用逻辑，五个传输各跑一遍，**跨传输比对结果**，而不是各自断言成功。
+The same application logic run once per transport, **comparing results across transports**, rather than asserting success separately.
 
-|断言|能抓住什么|
+|Assertion|What it catches|
 |---|---|
-|回包用 `uvrpc_request_send_response()`，五传输行为一致|`client_ctx` 类型分歧|
-|服务端 `send` 与 `broadcast` 语义五传输相同|今天修掉的 SAMELOOP 段错误|
-|错误码在五传输上对应同一失败|背压/断线的分类差异|
-|同一负载在五传输上服务端看到的字节相同|编解码/分帧差异|
+|Reply via `uvrpc_request_send_response()`, identical across five transports|The `client_ctx` type divergence|
+|Server `send` and `broadcast` semantics identical across five transports|The SAMELOOP segfault fixed today|
+|Error codes map to the same failure on all five transports|Classification differences in backpressure/disconnect|
+|Server sees the same bytes for the same payload on all five transports|Encoding/framing differences|
 
-**UDP 那一格是例外**，且必须例外：UDP 必然丢包，这不是 bug。所以那一格断言的是
-**"丢包不得静默消耗共享资源"**——响应持续丢失时，槽位必须按超时归还，
-而不是累积到 `RATE_LIMITED`。（`tests/call_timeout_test.c` 已覆盖这一格的机制部分。）
+**The UDP cell is the exception**, and it must be: UDP drops packets by nature, which is not a bug. So that cell asserts
+**"packet loss must not silently consume shared resources"** - while responses keep being lost, slots must be returned by timeout
+rather than accumulating into `RATE_LIMITED`. (`tests/call_timeout_test.c` already covers the mechanism part of this cell.)
 
-## Harness 契约
+## Harness contract
 
-`acceptance/harness.h` 提供：
+`acceptance/harness.h` provides:
 
-- 建 server/client（含 registry），统一构造顺序
-- 注册 handler
-- 断言宏，失败时打印**期望值 vs 实际值**
-- **看门狗**：每个用例强制有超时，杜绝挂死
-- 统一收尾
+- server/client construction (including registry), with a uniform construction order
+- handler registration
+- assertion macros that print **expected vs actual** on failure
+- a **watchdog**: every case is forced to have a timeout, so nothing can hang
+- uniform teardown
 
-看门狗不是可选项。今天 `test_transport_lifetime` 空转了很久还打印 OK——
-没有超时的测试等于没有测试。
+The watchdog is not optional. Today `test_transport_lifetime` spun for a long time and still printed OK -
+a test without a timeout is not a test.
 
-## 通过判据
+## Pass criteria
 
-- 每个用例失败时打印"期望 X，实际 Y"并非零退出
-- **任何用例不得挂死**，看门狗超时即失败
-- `ctest -L acceptance` 一条命令出总判
-- CI 现有的 default-allocator 与 custom-allocator 两个 job 自动覆盖
-  （**更正，2026-10-28**：custom-allocator job 已在本设计落地前一天随可插拔分配器一起撤除（`cb7a60b`），
-  覆盖面因此比这里写的窄；套件今天由 build-and-test 矩阵、memory-check、undefined-check、
-  default-allocator 四个 job 的整量 `ctest` 覆盖。）
+- Every case prints "expected X, actual Y" on failure and exits non-zero
+- **No case may hang**; a watchdog timeout is a failure
+- `ctest -L acceptance` gives the overall verdict in one command
+- The existing CI default-allocator and custom-allocator jobs cover it automatically
+  (**Correction, 2026-10-28**: the custom-allocator job was removed together with the pluggable allocator the day before this design landed (`cb7a60b`),
+  so coverage is narrower than written here; the suite today is covered by the full `ctest` of four jobs: the build-and-test matrix, memory-check, undefined-check,
+  and default-allocator.)
 
-## 明确不做
+## Explicitly out of scope
 
-- 不做 benchmark（归 `benchmark/`）
-- 不重写现有测试
-- 不做表驱动笛卡尔积——选"每场景一个文件"，可读性和可调试性更重要
-- 不修 `client_ctx` 类型分歧本身——本套件只负责暴露它，修不修是下一个决策
+- No benchmarks (they belong in `benchmark/`)
+- No rewriting existing tests
+- No table-driven cartesian product - "one file per scenario" is chosen, readability and debuggability matter more
+- No fixing the `client_ctx` type divergence itself - this suite only exposes it; whether to fix it is the next decision

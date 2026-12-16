@@ -1,5 +1,5 @@
 #!/bin/bash
-# 简化测试 - 只测试服务器处理能力
+# Simplified test - only exercises the server handling capacity
 
 set -e
 

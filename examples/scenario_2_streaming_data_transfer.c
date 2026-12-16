@@ -1,17 +1,17 @@
 /**
- * Scenario 2: 流式数据传输
+ * Scenario 2: Streaming Data Transfer
  * 
- * 适用场景：
- * - 大文件传输（分块发送）
- * - 实时数据流（如日志、传感器数据）
- * - 分页查询结果
- * - 批量数据处理
+ * When to use:
+ * - Large file transfer (sent in chunks)
+ * - Real-time data streams (e.g. logs, sensor data)
+ * - Paged query results
+ * - Batch data processing
  * 
- * 特点：
- * - 单个请求对应多个响应
- * - 使用 uvrpc_request_send_response_more() 发送中间响应
- * - 使用 uvrpc_request_send_response() 发送最后响应
- * - 客户端使用 uvrpc_response_is_stream_more() 和 uvrpc_response_is_stream_end() 检测
+ * Characteristics:
+ * - One request maps to multiple responses
+ * - Intermediate responses via uvrpc_request_send_response_more()
+ * - Final response via uvrpc_request_send_response()
+ * - The client detects them with uvrpc_response_is_stream_more() and uvrpc_response_is_stream_end()
  */
 
 #include <uvrpc.h>
@@ -21,46 +21,46 @@
 
 #define CHUNK_SIZE 1024
 
-/* 服务器端：模拟大文件传输 */
+/* Server side: simulate a large file transfer */
 static void file_transfer_handler(uvrpc_request_t* req, void* ctx) {
     (void)ctx;
     
     printf("[SERVER] Starting file transfer, msgid=%u\n", req->msgid);
     fflush(stdout);
     
-    /* 模拟 10KB 文件，分 10 块发送 */
+    /* Simulate a 10KB file sent in 10 chunks */
     int total_chunks = 10;
     for (int i = 0; i < total_chunks; i++) {
         char chunk[CHUNK_SIZE];
         snprintf(chunk, sizeof(chunk), "File chunk %d of %d (data...)", i + 1, total_chunks);
         
         if (i < total_chunks - 1) {
-            // 发送中间块（type=2，还有更多）
+            // Send an intermediate chunk (type=2, more to come)
             printf("[SERVER] Sending chunk %d (more)\n", i + 1);
             fflush(stdout);
             uvrpc_request_send_response_more(req, (uint8_t*)chunk, strlen(chunk) + 1);
         } else {
-            // 发送最后一块（type=1，结束）
+            // Send the last chunk (type=1, end)
             printf("[SERVER] Sending chunk %d (last)\n", i + 1);
             fflush(stdout);
             uvrpc_request_send_response(req, UVRPC_OK, (uint8_t*)chunk, strlen(chunk) + 1);
         }
         
-        usleep(10000);  // 10ms 延迟，模拟网络传输
+        usleep(10000);  // 10ms delay to simulate network transfer
     }
     
     printf("[SERVER] File transfer complete\n");
     fflush(stdout);
 }
 
-/* 客户端上下文 */
+/* Client context */
 typedef struct {
     int chunks_received;
     int total_bytes;
     uv_loop_t* loop;
 } client_context_t;
 
-/* 客户端回调 */
+/* Client callback */
 static void file_callback(uvrpc_response_t* resp, void* ctx) {
     client_context_t* context = (client_context_t*)ctx;
     
@@ -79,7 +79,7 @@ static void file_callback(uvrpc_response_t* resp, void* ctx) {
     }
 }
 
-/* 连接回调 */
+/* Connect callback */
 static void on_connect(int status, void* ctx) {
     (void)ctx;
     if (status == 0) {
@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     
-    /* 创建服务器 */
+    /* Create the server */
     uvrpc_config_t* server_config = uvrpc_config_new();
     uvrpc_config_set_loop(server_config, &loop);
     uvrpc_config_set_address(server_config, address);
@@ -119,7 +119,7 @@ int main(int argc, char** argv) {
     uvrpc_server_register(server, "FileTransfer", file_transfer_handler, NULL);
     uvrpc_server_start(server);
     
-    /* 创建客户端 */
+    /* Create the client */
     uvrpc_config_t* client_config = uvrpc_config_new();
     uvrpc_config_set_loop(client_config, &loop);
     uvrpc_config_set_address(client_config, address);
@@ -127,27 +127,27 @@ int main(int argc, char** argv) {
     uvrpc_client_t* client = uvrpc_client_create(client_config);
     uvrpc_client_connect_with_callback(client, on_connect, NULL);
     
-    /* 客户端上下文 */
+    /* Client context */
     client_context_t ctx = {0, 0, &loop};
     
-    /* 运行事件循环一小段时间以等待连接建立 */
+    /* Run the event loop briefly to let the connection establish */
     pump(&loop, 100);
     
-    /* 发送文件传输请求 */
+    /* Send the file transfer request */
     const char* params = "file:large_file.dat";
     printf("[CLIENT] Requesting file transfer...\n");
     fflush(stdout);
     uvrpc_client_call(client, "FileTransfer", (uint8_t*)params, strlen(params) + 1,
                      file_callback, &ctx);
     
-    /* 运行事件循环，收到流结束标记后通过 uv_stop 退出 */
+    /* Run the event loop; exit via uv_stop once the stream end marker arrives */
     int iterations = 0;
     while (ctx.chunks_received < 10 && iterations < 400) {
         pump(&loop, 1);
         iterations++;
     }
     
-    /* 清理 */
+    /* Cleanup */
     uvrpc_client_free(client);
     uvrpc_server_free(server);
     uvrpc_config_free(server_config);

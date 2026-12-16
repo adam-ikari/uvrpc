@@ -1,15 +1,15 @@
 /**
- * Scenario 1: 简单请求-响应 (Request-Response)
+ * Scenario 1: Simple Request-Response
  * 
- * 适用场景：
- * - 查询操作（如获取用户信息）
- * - 计算操作（如加法、减法）
- * - 状态查询（如检查服务状态）
+ * When to use:
+ * - Query operations (e.g. fetching user info)
+ * - Computation (e.g. addition, subtraction)
+ * - Status checks (e.g. checking service health)
  * 
- * 特点：
- * - 单个请求对应单个响应
- * - 最常用的 RPC 模式
- * - 使用 uvrpc_request_send_response() 发送响应
+ * Characteristics:
+ * - One request maps to one response
+ * - The most common RPC pattern
+ * - Sends the response with uvrpc_request_send_response()
  */
 
 #include <uvrpc.h>
@@ -17,7 +17,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* 服务器端：简单加法运算 */
+/* Server side: simple addition */
 static void add_handler(uvrpc_request_t* req, void* ctx) {
     (void)ctx;
     
@@ -29,18 +29,18 @@ static void add_handler(uvrpc_request_t* req, void* ctx) {
         printf("[SERVER] Adding: %d + %d = %d\n", a, b, result);
         fflush(stdout);
         
-        // 发送单个响应（type=1，最后一个）
+        // Send a single response (type=1, the last one)
         uvrpc_request_send_response(req, UVRPC_OK, (uint8_t*)&result, sizeof(result));
     }
 }
 
-/* 客户端上下文 */
+/* Client context */
 typedef struct {
     volatile int received;
     uv_loop_t* loop;
 } client_context_t;
 
-/* 客户端回调 */
+/* Client callback */
 static void add_callback(uvrpc_response_t* resp, void* ctx) {
     client_context_t* context = (client_context_t*)ctx;
     
@@ -63,7 +63,7 @@ static void pump(uv_loop_t* loop, int turns) {
     }
 }
 
-/* 连接回调 */
+/* Connect callback */
 static void on_connect(int status, void* ctx) {
     (void)ctx;
     if (status == 0) {
@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     
-    /* 创建服务器 */
+    /* Create the server */
     uvrpc_config_t* server_config = uvrpc_config_new();
     uvrpc_config_set_loop(server_config, &loop);
     uvrpc_config_set_address(server_config, address);
@@ -102,7 +102,7 @@ int main(int argc, char** argv) {
     printf("[MAIN] Server started\n");
     fflush(stdout);
     
-    /* 创建客户端 */
+    /* Create the client */
     uvrpc_config_t* client_config = uvrpc_config_new();
     uvrpc_config_set_loop(client_config, &loop);
     uvrpc_config_set_address(client_config, address);
@@ -110,26 +110,26 @@ int main(int argc, char** argv) {
     uvrpc_client_t* client = uvrpc_client_create(client_config);
     uvrpc_client_connect_with_callback(client, on_connect, NULL);
     
-    /* 客户端上下文 */
+    /* Client context */
     client_context_t ctx = {0, &loop};
     
-    /* 运行事件循环一小段时间以等待连接建立 */
+    /* Run the event loop briefly to let the connection establish */
     pump(&loop, 100);
     
-    /* 发送加法请求 */
+    /* Send the add request */
     int32_t params[2] = {10, 20};
     printf("[CLIENT] Calling Add(10, 20)...\n");
     fflush(stdout);
     uvrpc_client_call(client, "Add", (uint8_t*)params, sizeof(params), add_callback, &ctx);
     
-    /* 运行事件循环，收到响应后通过 uv_stop 退出 */
+    /* Run the event loop; exit via uv_stop once the response arrives */
     int iterations = 0;
     while (!ctx.received && iterations < 200) {
         pump(&loop, 1);
         iterations++;
     }
     
-    /* 清理 */
+    /* Cleanup */
     uvrpc_client_free(client);
     uvrpc_server_free(server);
     uvrpc_config_free(server_config);

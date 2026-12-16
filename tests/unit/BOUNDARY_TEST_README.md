@@ -1,72 +1,72 @@
-# UVRPC 边界值测试文档
+# UVRPC Boundary Value Test Documentation
 
-## 概述
+## Overview
 
-边界值测试用于验证 UVRPC 框架在各种边界条件和极端情况下的行为。这些测试确保系统在处理最小值、最大值、空值和其他边界情况时能够正确运行。
+Boundary value tests verify how the UVRPC framework behaves under various boundary conditions and extreme cases. These tests make sure the system runs correctly with minimum values, maximum values, empty values, and other boundary cases.
 
-## 测试套件
+## Test suites
 
-### 1. 简化边界值测试 (test_boundary_simple.c)
+### 1. Simplified boundary value tests (test_boundary_simple.c)
 
-这个测试套件专注于验证流式响应 API 的边界条件，不涉及实际的网络通信。
+This suite focuses on the boundary conditions of the streaming response API and does not involve real network communication.
 
-#### 测试用例
+#### Test cases
 
-1. **流结束检测 (type=1)**
-   - 验证 `uvrpc_response_is_stream_end()` 正确识别 type=1
-   - 验证 `uvrpc_response_is_stream_more()` 对 type=1 返回 false
+1. **Stream end detection (type=1)**
+   - Verify `uvrpc_response_is_stream_end()` correctly identifies type=1
+   - Verify `uvrpc_response_is_stream_more()` returns false for type=1
 
-2. **流更多检测 (type=2)**
-   - 验证 `uvrpc_response_is_stream_more()` 正确识别 type=2
-   - 验证 `uvrpc_response_is_stream_end()` 对 type=2 返回 false
+2. **Stream more detection (type=2)**
+   - Verify `uvrpc_response_is_stream_more()` correctly identifies type=2
+   - Verify `uvrpc_response_is_stream_end()` returns false for type=2
 
-3. **无效帧类型**
-   - 验证无效的帧类型（如 99）被正确处理
-   - 确保不会错误地识别为流结束或流更多
+3. **Invalid frame type**
+   - Verify invalid frame types (e.g. 99) are handled correctly
+   - Make sure they are not wrongly identified as stream end or stream more
 
-4. **NULL 响应**
-   - 验证 NULL 指针处理
-   - 确保不会崩溃或未定义行为
+4. **NULL response**
+   - Verify NULL pointer handling
+   - Make sure there is no crash or undefined behavior
 
-5. **空响应 (零大小)**
-   - 验证 result_size=0 的响应
-   - 确保空数据被正确处理
+5. **Empty response (zero size)**
+   - Verify a response with result_size=0
+   - Make sure empty data is handled correctly
 
-6. **单字节响应**
-   - 验证最小非零数据大小 (1 byte)
-   - 确保单字节数据被正确处理
+6. **Single-byte response**
+   - Verify the smallest non-zero data size (1 byte)
+   - Make sure single-byte data is handled correctly
 
-7. **大响应 (10KB)**
-   - 验证大尺寸数据的处理
-   - 确保内存分配正确
+7. **Large response (10KB)**
+   - Verify handling of large data
+   - Make sure memory allocation is correct
 
-8. **错误响应**
-   - 验证错误状态的响应
-   - 确保错误响应类型正确
+8. **Error response**
+   - Verify a response in an error state
+   - Make sure the error response type is correct
 
-9. **帧类型边界值**
-   - 测试 type=0 (Request)
-   - 测试 type=1 (Response)
-   - 测试 type=2 (ResponseMore)
-   - 测试 type=255 (最大字节值)
+9. **Frame type boundary values**
+   - Test type=0 (Request)
+   - Test type=1 (Response)
+   - Test type=2 (ResponseMore)
+   - Test type=255 (maximum byte value)
 
-10. **结果大小边界值**
-    - 测试 result_size=0
-    - 测试 result_size=1
-    - 测试 result_size=255
-    - 测试 result_size=65535 (最大 uint16)
+10. **Result size boundary values**
+    - Test result_size=0
+    - Test result_size=1
+    - Test result_size=255
+    - Test result_size=65535 (maximum uint16)
 
-11. **消息 ID 边界值**
-    - 测试 msgid=0
-    - 测试 msgid=1
-    - 测试 msgid=UINT32_MAX
+11. **Message ID boundary values**
+    - Test msgid=0
+    - Test msgid=1
+    - Test msgid=UINT32_MAX
 
-12. **状态码边界值**
-    - 测试 UVRPC_OK (0)
-    - 测试 UVRPC_ERROR (-1)
-    - 测试负数状态码
+12. **Status code boundary values**
+    - Test UVRPC_OK (0)
+    - Test UVRPC_ERROR (-1)
+    - Test negative status codes
 
-#### 测试结果
+#### Test results
 
 ```
 Total tests: 33
@@ -74,27 +74,27 @@ Passed: 33
 Failed: 0
 ```
 
-### 2. 流响应单元测试 (test_stream_response.c)
+### 2. Stream response unit tests (test_stream_response.c)
 
-这个测试套件专注于流式响应功能的单元测试，包括编码、解码和帧类型检测。
+This suite focuses on unit tests for the streaming response feature, including encoding, decoding, and frame type detection.
 
-#### 测试用例
+#### Test cases
 
-1. **流结束检测**
-2. **流更多检测**
-3. **帧类型字段验证**
-4. **NULL 响应处理**
-5. **空响应处理**
-6. **无效帧类型处理**
-7. **编码请求**
-8. **解码响应**
-9. **编码流响应**
-10. **编码错误响应**
-11. **多块流响应**
-12. **单块流响应**
-13. **空数据流**
+1. **Stream end detection**
+2. **Stream more detection**
+3. **Frame type field verification**
+4. **NULL response handling**
+5. **Empty response handling**
+6. **Invalid frame type handling**
+7. **Encode request**
+8. **Decode response**
+9. **Encode stream response**
+10. **Encode error response**
+11. **Multi-chunk stream response**
+12. **Single-chunk stream response**
+13. **Empty data stream**
 
-#### 测试结果
+#### Test results
 
 ```
 Total tests: 13
@@ -102,16 +102,16 @@ Passed: 13
 Failed: 0
 ```
 
-## 运行测试
+## Running the tests
 
-### 运行所有边界值测试
+### Run all boundary value tests
 
 ```bash
 cd tests/unit
 ./run_boundary_tests.sh
 ```
 
-### 运行特定测试
+### Run a specific test
 
 ```bash
 cd tests/unit
@@ -119,87 +119,87 @@ cd tests/unit
 ./test_stream_response
 ```
 
-## 边界值类别
+## Boundary value categories
 
-### 数据大小边界
+### Data size boundaries
 
-- **零字节**: 测试空数据和空参数
-- **单字节**: 测试最小非零数据
-- **大块数据**: 测试 10KB 数据块
-- **最大值**: 测试 UINT16_MAX 和 UINT32_MAX
+- **Zero bytes**: test empty data and empty arguments
+- **Single byte**: test the smallest non-zero data
+- **Large data**: test a 10KB data chunk
+- **Maximum values**: test UINT16_MAX and UINT32_MAX
 
-### 帧类型边界
+### Frame type boundaries
 
-- **type=0**: Request (客户端发送)
-- **type=1**: Response (最后一个响应)
-- **type=2**: ResponseMore (中间响应)
-- **type=255**: 无效的最大字节值
-- **type=99**: 随机无效值
+- **type=0**: Request (sent by the client)
+- **type=1**: Response (final response)
+- **type=2**: ResponseMore (intermediate response)
+- **type=255**: invalid maximum byte value
+- **type=99**: random invalid value
 
-### 状态码边界
+### Status code boundaries
 
-- **UVRPC_OK (0)**: 成功状态
-- **UVRPC_ERROR (-1)**: 一般错误
-- **负数状态码**: 各种错误情况
+- **UVRPC_OK (0)**: success status
+- **UVRPC_ERROR (-1)**: general error
+- **Negative status codes**: various error cases
 
-### 指针边界
+### Pointer boundaries
 
-- **NULL 指针**: 验证空指针处理
-- **有效指针**: 验证正常指针使用
+- **NULL pointer**: verify null pointer handling
+- **Valid pointer**: verify normal pointer use
 
-## 测试覆盖的 API 函数
+## API functions covered by the tests
 
-### 流式响应 API
+### Streaming response API
 
-- `uvrpc_response_is_stream_end()` - 检测流结束
-- `uvrpc_response_is_stream_more()` - 检测流更多
+- `uvrpc_response_is_stream_end()` - detect stream end
+- `uvrpc_response_is_stream_more()` - detect stream more
 
-### FlatBuffers 编码/解码 API
+### FlatBuffers encode/decode API
 
-- `uvrpc_encode_request()` - 编码请求
-- `uvrpc_decode_frame()` - 解码帧
-- `uvrpc_encode_response()` - 编码响应
-- `uvrpc_encode_response_more()` - 编码流响应
-- `uvrpc_encode_error()` - 编码错误
+- `uvrpc_encode_request()` - encode a request
+- `uvrpc_decode_frame()` - decode a frame
+- `uvrpc_encode_response()` - encode a response
+- `uvrpc_encode_response_more()` - encode a stream response
+- `uvrpc_encode_error()` - encode an error
 
-## 测试最佳实践
+## Testing best practices
 
-1. **独立测试**: 每个测试用例独立运行，不依赖其他测试
-2. **清晰断言**: 使用 TEST_ASSERT 宏提供清晰的失败信息
-3. **边界优先**: 优先测试最小值、最大值和零值
-4. **错误处理**: 验证错误情况被正确处理
-5. **内存管理**: 确保分配的内存被正确释放
+1. **Independent tests**: each test case runs on its own and does not depend on other tests
+2. **Clear assertions**: use the TEST_ASSERT macro to give clear failure messages
+3. **Boundaries first**: test minimum, maximum, and zero values first
+4. **Error handling**: verify error cases are handled correctly
+5. **Memory management**: make sure allocated memory is freed correctly
 
-## 已知限制
+## Known limitations
 
-1. **网络延迟**: 简化测试不涉及实际网络通信
-2. **并发**: 当前测试主要是单线程
-3. **性能**: 边界值测试不包含性能基准测试
+1. **Network latency**: the simplified tests do not involve real network communication
+2. **Concurrency**: the current tests are mostly single-threaded
+3. **Performance**: boundary value tests do not include performance benchmarks
 
-## 未来改进
+## Future improvements
 
-1. **集成测试**: 添加更多实际网络场景的边界测试
-2. **并发测试**: 添加多线程并发边界测试
-3. **压力测试**: 添加高负载下的边界条件测试
-4. **性能测试**: 添加边界情况的性能测试
+1. **Integration tests**: add more boundary tests for real network scenarios
+2. **Concurrency tests**: add multi-threaded concurrency boundary tests
+3. **Stress tests**: add boundary condition tests under high load
+4. **Performance tests**: add performance tests for boundary cases
 
-## 贡献指南
+## Contributing
 
-添加新的边界值测试时：
+When adding a new boundary value test:
 
-1. 确定要测试的边界条件
-2. 创建独立的测试函数
-3. 使用 TEST_ASSERT 宏进行断言
-4. 添加清晰的测试描述
-5. 更新此文档
+1. Decide which boundary condition to test
+2. Create an independent test function
+3. Assert with the TEST_ASSERT macro
+4. Add a clear test description
+5. Update this document
 
-## 参考资料
+## References
 
-- [UVRPC API 文档](../../docs/API_REFERENCE.md)
-- [单元测试指南](../../docs/QUICK_START.md)
-- [FlatBuffers 文档](https://google.github.io/flatbuffers/)
+- [UVRPC API documentation](../../docs/API_REFERENCE.md)
+- [Unit test guide](../../docs/QUICK_START.md)
+- [FlatBuffers documentation](https://google.github.io/flatbuffers/)
 
 ---
 
-**最后更新**: 2026-03-03  
-**版本**: 1.0.0
+**Last updated**: 2026-03-03
+**Version**: 1.0.0

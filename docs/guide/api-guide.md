@@ -1,158 +1,158 @@
-# UVRPC API 使用指南
+# UVRPC API Usage Guide
 
-## 重要原则
+## Important principle
 
-**用户负责运行事件循环**
+**The user is responsible for running the event loop**
 
-UVRPC的客户端和服务端都不负责运行libuv事件循环。用户必须：
-1. 创建自己的事件循环
-2. 将loop注入到配置中
-3. 调用uv_run()运行事件循环
+Neither the UVRPC client nor the server runs the libuv event loop. The user must:
+1. Create their own event loop
+2. Inject the loop into the configuration
+3. Call uv_run() to run the event loop
 
-## 服务器端使用
+## Server usage
 
-### 基本流程
+### Basic flow
 
 ```c
-// 1. 创建事件循环（用户负责）
+// 1. Create the event loop (the user's job)
 uv_loop_t loop;
 uv_loop_init(&loop);
 
-// 2. 创建配置并注入loop
+// 2. Create the config and inject the loop
 uvrpc_config_t* config = uvrpc_config_new();
-uvrpc_config_set_loop(config, &loop);  // 注入用户的loop
+uvrpc_config_set_loop(config, &loop);  // inject the user's loop
 uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);
 
-// 3. 创建服务器
+// 3. Create the server
 uvrpc_server_t* server = uvrpc_server_create(config);
 if (!server) {
     fprintf(stderr, "Failed to create server\n");
     return 1;
 }
 
-// 4. 注册handler
+// 4. Register the handler
 void my_handler(uvrpc_request_t* req, void* ctx) {
-    // 处理请求
+    // handle the request
     uvrpc_request_send_response(req, UVRPC_OK, result, result_size);
 }
 
 uvrpc_server_register(server, "my_method", my_handler, NULL);
 
-// 5. 启动服务器（不运行loop）
+// 5. Start the server (does not run the loop)
 if (uvrpc_server_start(server) != UVRPC_OK) {
     fprintf(stderr, "Failed to start server\n");
     return 1;
 }
 
-// 6. 运行事件循环（用户负责）
+// 6. Run the event loop (the user's job)
 uv_run(&loop, UV_RUN_DEFAULT);
 
-// 7. 清理
+// 7. Clean up
 uvrpc_server_stop(server);
 uvrpc_server_free(server);
 uvrpc_config_free(config);
 uv_loop_close(&loop);
 ```
 
-### 关键点
+### Key points
 
-- ✅ `uvrpc_server_start()` 只启动监听，不运行loop
-- ✅ 用户必须调用 `uv_run()` 来处理事件
-- ✅ 用户可以控制何时停止loop
+- ✅ `uvrpc_server_start()` only starts listening; it does not run the loop
+- ✅ The user must call `uv_run()` to handle events
+- ✅ The user controls when to stop the loop
 
-## 客户端使用
+## Client usage
 
-### 基本流程
+### Basic flow
 
 ```c
-// 1. 创建事件循环（用户负责）
+// 1. Create the event loop (the user's job)
 uv_loop_t loop;
 uv_loop_init(&loop);
 
-// 2. 创建配置并注入loop
+// 2. Create the config and inject the loop
 uvrpc_config_t* config = uvrpc_config_new();
-uvrpc_config_set_loop(config, &loop);  // 注入用户的loop
+uvrpc_config_set_loop(config, &loop);  // inject the user's loop
 uvrpc_config_set_address(config, "tcp://127.0.0.1:5555");
 uvrpc_config_set_transport(config, UVBUS_TRANSPORT_TCP);
 
-// 3. 创建客户端
+// 3. Create the client
 uvrpc_client_t* client = uvrpc_client_create(config);
 if (!client) {
     fprintf(stderr, "Failed to create client\n");
     return 1;
 }
 
-// 4. 连接服务器（不运行loop）
+// 4. Connect to the server (does not run the loop)
 if (uvrpc_client_connect(client) != UVRPC_OK) {
     fprintf(stderr, "Failed to connect\n");
     return 1;
 }
 
-// 5. 运行事件循环处理连接（用户负责）
+// 5. Run the event loop to handle the connection (the user's job)
 for (int i = 0; i < 50; i++) {
-    uv_run(&loop, UV_RUN_ONCE);  // 处理连接事件
+    uv_run(&loop, UV_RUN_ONCE);  // handle connection events
 }
 
-// 6. 调用RPC方法
+// 6. Call an RPC method
 void on_response(uvrpc_response_t* resp, void* ctx) {
-    // 处理响应
+    // handle the response
 }
 
 uint8_t params[] = {10, 20};
 uvrpc_client_call(client, "add", params, sizeof(params), on_response, NULL);
 
-// 7. 运行事件循环处理响应（用户负责）
+// 7. Run the event loop to handle the response (the user's job)
 for (int i = 0; i < 50; i++) {
-    uv_run(&loop, UV_RUN_ONCE);  // 处理响应事件
+    uv_run(&loop, UV_RUN_ONCE);  // handle response events
 }
 
-// 8. 断开连接
+// 8. Disconnect
 uvrpc_client_disconnect(client);
 
-// 9. 清理
+// 9. Clean up
 uvrpc_client_free(client);
 uvrpc_config_free(config);
 uv_loop_close(&loop);
 ```
 
-### 关键点
+### Key points
 
-- ✅ `uvrpc_client_connect()` 只发起连接，不运行loop
-- ✅ 用户必须调用 `uv_run()` 来处理连接事件
-- ✅ 用户必须调用 `uv_run()` 来处理响应事件
-- ✅ 用户可以控制loop的运行时机
+- ✅ `uvrpc_client_connect()` only starts connecting; it does not run the loop
+- ✅ The user must call `uv_run()` to handle connection events
+- ✅ The user must call `uv_run()` to handle response events
+- ✅ The user controls when the loop runs
 
-## 事件循环运行模式
+## Event loop run modes
 
 ### UV_RUN_DEFAULT
 
 ```c
 uv_run(&loop, UV_RUN_DEFAULT);
 ```
-- 运行直到没有活动句柄
-- 适用于长期运行的服务器
+- Runs until there are no active handles
+- Suited to long-running servers
 
 ### UV_RUN_ONCE
 
 ```c
 uv_run(&loop, UV_RUN_ONCE);
 ```
-- 处理一次事件循环迭代
-- 适用于客户端、批处理
-- 可以精确控制处理时机
+- Processes one event loop iteration
+- Suited to clients and batch processing
+- Gives precise control over when processing happens
 
 ### UV_RUN_NOWAIT
 
 ```c
 uv_run(&loop, UV_RUN_NOWAIT);
 ```
-- 不阻塞，只处理当前挂起的事件
-- 适用于非阻塞轮询
+- Does not block, only processes currently pending events
+- Suited to non-blocking polling
 
-## 典型使用场景
+## Typical use cases
 
-### 长期运行的服务器
+### Long-running server
 
 ```c
 uv_loop_t loop;
@@ -160,14 +160,14 @@ uv_loop_init(&loop);
 
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_loop(config, &loop);
-// ... 配置 ...
+// ... configure ...
 
 uvrpc_server_t* server = uvrpc_server_create(config);
-// ... 注册handlers ...
+// ... register handlers ...
 
 uvrpc_server_start(server);
 
-// 运行直到收到信号
+// Run until a signal arrives
 uv_run(&loop, UV_RUN_DEFAULT);
 
 uvrpc_server_stop(server);
@@ -175,7 +175,7 @@ uvrpc_server_free(server);
 uv_loop_close(&loop);
 ```
 
-### 请求-响应客户端
+### Request-response client
 
 ```c
 uv_loop_t loop;
@@ -183,20 +183,20 @@ uv_loop_init(&loop);
 
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_loop(config, &loop);
-// ... 配置 ...
+// ... configure ...
 
 uvrpc_client_t* client = uvrpc_client_create(config);
 uvrpc_client_connect(client);
 
-// 等待连接
+// Wait for the connection
 for (int i = 0; i < 50; i++) {
     uv_run(&loop, UV_RUN_ONCE);
 }
 
-// 发送请求
+// Send the request
 uvrpc_client_call(client, "method", params, size, callback, NULL);
 
-// 等待响应
+// Wait for the response
 for (int i = 0; i < 50; i++) {
     uv_run(&loop, UV_RUN_ONCE);
 }
@@ -206,7 +206,7 @@ uvrpc_client_free(client);
 uv_loop_close(&loop);
 ```
 
-### 批量操作
+### Batch operations
 
 ```c
 uv_loop_t loop;
@@ -214,19 +214,19 @@ uv_loop_init(&loop);
 
 uvrpc_config_t* config = uvrpc_config_new();
 uvrpc_config_set_loop(config, &loop);
-// ... 配置 ...
+// ... configure ...
 
 uvrpc_client_t* client = uvrpc_client_create(config);
 uvrpc_client_connect(client);
 
-// 等待连接
+// Wait for the connection
 for (int i = 0; i < 50; i++) {
     uv_run(&loop, UV_RUN_ONCE);
 }
 
-/* 批量发送：方法与参数都是数组，还要给每个请求各自的回调与 ctx。
- * count 会一次性占用 N 个在途名额，超过 max_concurrent 直接返回
- * UVRPC_ERROR_RATE_LIMITED（整批不发出）。 */
+/* Batch send: methods and params are arrays, and each request needs its own callback and ctx.
+ * count reserves N in-flight slots at once; exceeding max_concurrent returns
+ * UVRPC_ERROR_RATE_LIMITED directly (the whole batch is not sent). */
 const char* methods[] = {"method1", "method2", "method3"};
 const uint8_t* params[] = {data1, data2, data3};
 size_t sizes[] = {size1, size2, size3};
@@ -235,7 +235,7 @@ void* ctxs[] = {ctx1, ctx2, ctx3};
 
 int ret = uvrpc_client_call_batch(client, methods, params, sizes, cbs, ctxs, 3);
 
-// 等待所有响应
+// Wait for all responses
 for (int i = 0; i < 100; i++) {
     uv_run(&loop, UV_RUN_ONCE);
 }
@@ -245,12 +245,12 @@ uvrpc_client_free(client);
 uv_loop_close(&loop);
 ```
 
-## 多实例支持
+## Multiple instances
 
-由于用户负责运行loop，可以轻松创建多个独立实例：
+Since the user runs the loop, creating several independent instances is easy:
 
 ```c
-// 服务器1
+// Server 1
 uv_loop_t loop1;
 uv_loop_init(&loop1);
 
@@ -261,7 +261,7 @@ uvrpc_config_set_address(config1, "tcp://127.0.0.1:5555");
 uvrpc_server_t* server1 = uvrpc_server_create(config1);
 uvrpc_server_start(server1);
 
-// 服务器2
+// Server 2
 uv_loop_t loop2;
 uv_loop_init(&loop2);
 
@@ -272,62 +272,62 @@ uvrpc_config_set_address(config2, "tcp://127.0.0.1:5556");
 uvrpc_server_t* server2 = uvrpc_server_create(config2);
 uvrpc_server_start(server2);
 
-// 运行两个服务器（使用不同的loop）
-// 可以在不同线程中运行各自的loop
+// Run both servers (on different loops)
+// Each loop can run on its own thread
 ```
 
-## 常见错误
+## Common mistakes
 
-### ❌ 错误：期望start/connect运行loop
+### ❌ Wrong: expecting start/connect to run the loop
 
 ```c
-uvrpc_server_start(server);  // 期望自动运行loop
-// 等待响应...  // 永远不会触发
+uvrpc_server_start(server);  // expecting the loop to run automatically
+// wait for a response...  // never fires
 ```
 
-### ✅ 正确：手动运行loop
+### ✅ Correct: run the loop yourself
 
 ```c
 uvrpc_server_start(server);
-uv_run(&loop, UV_RUN_DEFAULT);  // 用户运行loop
+uv_run(&loop, UV_RUN_DEFAULT);  // the user runs the loop
 ```
 
-### ❌ 错误：忘记注入loop
+### ❌ Wrong: forgetting to inject the loop
 
 ```c
 uvrpc_config_t* config = uvrpc_config_new();
-// 忘记调用 uvrpc_config_set_loop(config, &loop);
-uvrpc_server_t* server = uvrpc_server_create(config);  // 可能失败
+// forgot uvrpc_config_set_loop(config, &loop);
+uvrpc_server_t* server = uvrpc_server_create(config);  // may fail
 ```
 
-### ✅ 正确：注入loop
+### ✅ Correct: inject the loop
 
 ```c
 uv_loop_t loop;
 uv_loop_init(&loop);
 
 uvrpc_config_t* config = uvrpc_config_new();
-uvrpc_config_set_loop(config, &loop);  // 注入loop
+uvrpc_config_set_loop(config, &loop);  // inject the loop
 uvrpc_server_t* server = uvrpc_server_create(config);
 ```
 
-## 总结
+## Summary
 
-**UVRPC设计原则**：
+**UVRPC design principles**:
 
-1. **用户控制事件循环**
-   - 用户创建和初始化loop
-   - 用户调用uv_run()运行loop
-   - 用户决定何时停止loop
+1. **The user controls the event loop**
+   - The user creates and initializes the loop
+   - The user calls uv_run() to run the loop
+   - The user decides when to stop the loop
 
-2. **UVRPC不运行loop**
-   - server_start()只启动监听
-   - client_connect()只发起连接
-   - 所有操作都是异步的
+2. **UVRPC does not run the loop**
+   - server_start() only starts listening
+   - client_connect() only starts connecting
+   - All operations are asynchronous
 
-3. **完全的控制权**
-   - 用户可以精确控制事件处理时机
-   - 用户可以集成到现有的事件循环
-   - 用户可以自定义事件循环策略
+3. **Full control**
+   - The user can control exactly when events are processed
+   - The user can integrate with an existing event loop
+   - The user can customize the event loop strategy
 
-这种设计确保了最大的灵活性和可控性。
+This design ensures maximum flexibility and control.

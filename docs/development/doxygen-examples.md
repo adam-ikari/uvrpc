@@ -357,11 +357,11 @@ for (int i = 0; i < size; i++) {
 
 ### ❌ Bad: Chinese Comments
 ```c
-// 创建服务器
+// Create server
 int uvrpc_server_create(uvrpc_config_t* config) {
 }
 
-/* 这是一个处理器 */
+/* This is a handler */
 void handler(uvrpc_request_t* req, void* ctx) {
 }
 ```
