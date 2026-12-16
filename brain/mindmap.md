@@ -2,7 +2,7 @@
 slug: mindmap
 title: Feature mindmap
 role: feature mindmap
-updated: "2026-09-23T04:35:53"
+updated: "2026-12-16T11:54:59"
 ---
 
 # Feature mindmap
@@ -12,68 +12,68 @@ updated: "2026-09-23T04:35:53"
 ```mermaid
 mindmap
   root((UVRPC))
-    传输 UVBus
-      5 种传输
+    Transport UVBus
+      5 transports
         TCP tcp://
         UDP udp://
         IPC ipc://
         INPROC inproc://
         SAMELOOP sameloop://
-      统一 vtable
+      Unified vtable
         listen connect send
         send_to broadcast
-        引用计数异步清理
-      换协议只改地址前缀
-    RPC 语义 uvrpc_
-      请求响应 Normal
+        Refcounted async cleanup
+      Changing protocol only changes the address prefix
+    RPC semantics uvrpc_
+      Request/response Normal
       Oneway fire-and-forget
-        pump timer 批量冲刷
-        立即模式 0ms
-      Stream 一请求多响应
-        无框架级流状态管理
-      Broadcast 发布订阅
-        UDP 客户端注册扇出
-      msgid + pending 环形缓冲区
-      重试 超时 连接数上限
-      uvrpc_context_t 用户上下文注入
-    异步原语
+        pump timer batch flush
+        Immediate mode 0ms
+      Stream one request many responses
+        No framework-level stream state
+      Broadcast pub/sub
+        UDP client-registered fan-out
+      msgid + pending ring buffer
+      Retry timeout connection cap
+      uvrpc_context_t user context injection
+    Async primitives
       Promise Future
       Semaphore
       WaitGroup
-      组合子 all race allSettled
-      uvasync 调度器与限流
-    代码生成 uvrpcc
-      解析 rpc_service 语法
-      Jinja2 模板 8 套
-      内置 FlatCC
-      PyInstaller 单文件分发
-      RPC 模式 + Broadcast 模式
-    序列化与帧
-      单一 RpcFrame
-      FlatCC 零拷贝
-      type 区分 Req/Resp/More/Error
-    内存与分配
-      mimalloc 默认
-      system / custom 可选
-      编译期分发 #if
-      零 file-scope 全局
-    质量与性能
+      Combinators all race allSettled
+      uvasync scheduler and throttling
+    Code generation uvrpcc
+      Parses rpc_service syntax
+      Jinja2 templates 8 sets
+      Bundled FlatCC
+      PyInstaller single-file distribution
+      RPC mode + Broadcast mode
+    Serialization and frames
+      Single RpcFrame
+      FlatCC zero-copy
+      type distinguishes Req/Resp/More/Error
+    Memory and allocation
+      mimalloc by default
+      system / custom optional
+      Compile-time dispatch via #if
+      Zero file-scope globals
+    Quality and performance
       107 ctest
-      ASan UAF/泄漏
+      ASan UAF/leaks
       warning-gate
-      cppcheck 静态分析
-      perf_benchmark 5 传输
-      direct_call 基线
-    构建与工程
+      cppcheck static analysis
+      perf_benchmark 5 transports
+      direct_call baseline
+    Build and engineering
       CMake C99 only
       vendored git submodules
-      输出 dist/bin dist/lib
-      静态链接默认
-      GitHub Actions 三 workflow
-    文档
-      VitePress 站点 EN + 中文
+      Output dist/bin dist/lib
+      Static linking by default
+      GitHub Actions three workflows
+    Documentation
+      VitePress site EN + Chinese
       Doxygen API
-      设计哲学与单线程模型
+      Design philosophy and single-thread model
 ```
 
-> 说明：这是从 `src/`、`include/`、`tools/`、`tests/`、`.github/` 的实际布局反推的功能全景，不是计划中的功能清单。
+> Note: this is a feature overview inferred from the actual layout of `src/`, `include/`, `tools/`, `tests/`, and `.github/`, not a list of planned features.
