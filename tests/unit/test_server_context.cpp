@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "uvbus.h"
 #include "uvrpc.h"
 
 class UVRPCServerContextTest : public ::testing::Test {
@@ -28,6 +29,43 @@ protected:
         uv_loop_close(&loop);
     }
 };
+
+/* Two servers cannot share one address, and the failure has to be the
+ * specific code, not a generic transport error: uvrpc_server_start maps
+ * UVBUS_ERROR_ALREADY_EXISTS (which the in-process transports report for a
+ * duplicate endpoint) to UVRPC_ERROR_ALREADY_EXISTS. The mapping had no test
+ * -- the coverage build showed the case never taken. */
+TEST_F(UVRPCServerContextTest, StartOnTakenInprocAddressReportsAlreadyExists) {
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+    ASSERT_NE(registry, nullptr);
+
+    uvrpc_config_t* first_config = uvrpc_config_new();
+    ASSERT_NE(first_config, nullptr);
+    uvrpc_config_set_loop(first_config, &loop);
+    uvrpc_config_set_loop_registry(first_config, registry);
+    uvrpc_config_set_address(first_config, "inproc://server_start_twice");
+    uvrpc_config_set_transport(first_config, UVBUS_TRANSPORT_INPROC);
+    uvrpc_server_t* first = uvrpc_server_create(first_config);
+    ASSERT_NE(first, nullptr);
+    ASSERT_EQ(uvrpc_server_start(first), UVRPC_OK);
+
+    uvrpc_config_t* second_config = uvrpc_config_new();
+    ASSERT_NE(second_config, nullptr);
+    uvrpc_config_set_loop(second_config, &loop);
+    uvrpc_config_set_loop_registry(second_config, registry);
+    uvrpc_config_set_address(second_config, "inproc://server_start_twice");
+    uvrpc_config_set_transport(second_config, UVBUS_TRANSPORT_INPROC);
+    uvrpc_server_t* second = uvrpc_server_create(second_config);
+    ASSERT_NE(second, nullptr);
+
+    EXPECT_EQ(uvrpc_server_start(second), UVRPC_ERROR_ALREADY_EXISTS);
+
+    uvrpc_server_free(second);
+    uvrpc_server_free(first);
+    uvrpc_config_free(second_config);
+    uvrpc_config_free(first_config);
+    uvbus_loop_registry_free(registry);
+}
 
 TEST_F(UVRPCServerContextTest, SetContext) {
     void* data = malloc(100);
