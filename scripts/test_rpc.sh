@@ -87,8 +87,11 @@ fi
 
 echo "✓ Server started (PID: $SERVER_PID)"
 
-timeout 5 ./dist/bin/udp_rpc_demo client udp://127.0.0.1:5601 2>&1 | grep -E "(Result|exit)"
+# Judge the client by its exit code, not by scraped text: the demo prints
+# lowercase "result:", and the old grep for "(Result|exit)" could never match.
+CLIENT_OUT=$(timeout 5 ./dist/bin/udp_rpc_demo client udp://127.0.0.1:5601 2>&1)
 CLIENT_RESULT=$?
+echo "$CLIENT_OUT" | tail -3
 
 kill $SERVER_PID 2>/dev/null
 wait $SERVER_PID 2>/dev/null
