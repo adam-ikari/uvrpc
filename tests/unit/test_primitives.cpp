@@ -936,6 +936,32 @@ TEST_F(Promises, WaitGroupPromiseWaitsForTheCountToReachZero) {
 /* The other order: a promise taken when nothing is outstanding resolves at
  * once, which is what the previous unconditional behaviour looked like -- and
  * is correct for an empty wait group. */
+/* The promise is taken while work is outstanding; the next add() cycle starts
+ * before that promise has fired. The promise belongs to the FIRST cycle: it must
+ * settle when the first cycle's count reaches zero and must not be re-used for
+ * the second one. add() only raises the count, so a second-cycle done() that
+ * brings the count back to zero must not settle it again. */
+TEST_F(Promises, WaitGroupPromiseBelongsToTheCycleThatTookIt) {
+    InitWaitGroup();
+    uvrpc_promise_t* p = uvrpc_promise_create(&loop);
+    ASSERT_NE(p, nullptr);
+
+    EXPECT_EQ(uvrpc_waitgroup_add(&waitgroup, 1), UVRPC_OK);
+    EXPECT_EQ(uvrpc_waitgroup_get_promise(&waitgroup, p), UVRPC_OK);
+    EXPECT_TRUE(uvrpc_promise_is_pending(p));
+
+    /* Second cycle begins before the first completes. */
+    EXPECT_EQ(uvrpc_waitgroup_add(&waitgroup, 1), UVRPC_OK);
+    EXPECT_EQ(uvrpc_waitgroup_done(&waitgroup), UVRPC_OK);
+    EXPECT_TRUE(uvrpc_promise_is_pending(p))
+        << "settled with the second cycle still outstanding";
+
+    EXPECT_EQ(uvrpc_waitgroup_done(&waitgroup), UVRPC_OK);
+    ASSERT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_fulfilled(p); }));
+
+    uvrpc_promise_destroy(p);
+}
+
 TEST_F(Promises, WaitGroupPromiseResolvesAtOnceWhenNothingIsOutstanding) {
     InitWaitGroup();
     uvrpc_promise_t* p = uvrpc_promise_create(&loop);
