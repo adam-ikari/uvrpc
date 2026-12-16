@@ -480,6 +480,27 @@ int uvrpc_semaphore_get_waiting_count(uvrpc_semaphore_t* semaphore) {
     return semaphore ? semaphore->waiting : 0;
 }
 
+/* Replace the available permits (see the header for the contract). The count
+ * may go negative when a limit is lowered below what is in flight; releases
+ * then climb back to zero before a waiter can take a permit. */
+int uvrpc_semaphore_set_permits(uvrpc_semaphore_t* semaphore, int permits) {
+    if (!semaphore) {
+        return UVRPC_ERROR_INVALID_PARAM;
+    }
+
+    int previous = semaphore->permits;
+    semaphore->permits = permits;
+
+    /* Only an increase can admit queued waiters. Take the same reference
+     * release() takes, which the async callback drops again. */
+    if (permits > previous && semaphore->waiter_head) {
+        uv_ref((uv_handle_t*)&semaphore->async_handle);
+        uv_async_send(&semaphore->async_handle);
+    }
+
+    return UVRPC_OK;
+}
+
 /* Acquire semaphore asynchronously (JavaScript-style) */
 int uvrpc_semaphore_acquire_async(uvrpc_semaphore_t* semaphore,
                                     uvrpc_promise_t* promise) {

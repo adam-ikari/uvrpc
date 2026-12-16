@@ -22,6 +22,10 @@
 #define UVASYNC_MALLOC(size) uvrpc_alloc(size)
 #define UVASYNC_FREE(ptr) uvrpc_free(ptr)
 
+/* Permit count used for "unlimited" (a limit of 0). It is a ceiling, not a
+ * promise: the scheduler still releases one permit per finished task. */
+#define UVASYNC_UNLIMITED_PERMITS 1000000
+
 /* ============================================================================
  * Async Context Implementation
  * ============================================================================ */
@@ -223,7 +227,8 @@ uvasync_scheduler_t* uvasync_scheduler_create(
     
     /* Initialize semaphore for concurrency control */
     int ret = uvrpc_semaphore_init(&scheduler->concurrency_limit, ctx->loop, 
-                                     max_concurrency > 0 ? max_concurrency : 1000000);
+                                     max_concurrency > 0 ? max_concurrency
+                                                         : UVASYNC_UNLIMITED_PERMITS);
     if (ret != UVRPC_OK) {
         UVASYNC_FREE(scheduler);
         return NULL;
@@ -484,6 +489,21 @@ int uvasync_scheduler_set_concurrency(
     if (max_concurrency < 0) {
         return UVASYNC_ERROR_SCHEDULER_CONCURRENCY_INVALID;
     }
+
+    /* Resize the semaphore itself, not just the remembered value: the limit is
+     * enforced by the permits, so a change that did not touch them only
+     * changed what get_concurrency_limit() reported. In-flight permits are
+     * derived from the old limit minus what is free now, which also counts a
+     * task that acquired its permit but whose callback has not run yet. */
+    int old_limit = scheduler->concurrency_limit_value > 0
+                        ? scheduler->concurrency_limit_value
+                        : UVASYNC_UNLIMITED_PERMITS;
+    int in_flight = old_limit -
+                    uvrpc_semaphore_get_available(&scheduler->concurrency_limit);
+    int new_limit = max_concurrency > 0 ? max_concurrency
+                                       : UVASYNC_UNLIMITED_PERMITS;
+    uvrpc_semaphore_set_permits(&scheduler->concurrency_limit,
+                               new_limit - in_flight);
 
     scheduler->concurrency_limit_value = max_concurrency;
     return UVASYNC_OK;

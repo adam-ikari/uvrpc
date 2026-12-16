@@ -287,10 +287,11 @@ struct uvasync_scheduler {
      */
     int pending_closes;
     /**
-     * @brief Configured concurrency limit (permits handed out at creation)
+     * @brief Configured concurrency limit
      *
      * Kept because the semaphore only knows how many permits are free right
-     * now; the limit is what callers ask for and what set_concurrency changes.
+     * now; the limit is what callers ask for. set_concurrency resizes the
+     * semaphore to match and updates this value.
      */
     int concurrency_limit_value;
 };

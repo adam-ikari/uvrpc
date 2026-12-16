@@ -516,6 +516,20 @@ int uvrpc_semaphore_get_available(uvrpc_semaphore_t* semaphore);
  */
 int uvrpc_semaphore_get_waiting_count(uvrpc_semaphore_t* semaphore);
 
+/**
+ * @brief Replace the available permit count
+ *
+ * For callers that resize a limit at runtime. A value below zero is allowed
+ * and means "more work is in flight than the new limit allows": pending
+ * waiters stay queued until enough releases bring the count back above zero.
+ * Raising the count wakes as many waiters as the new permits cover.
+ *
+ * @param semaphore Semaphore instance
+ * @param permits New number of available permits
+ * @return UVRPC_OK on success, error code on failure
+ */
+int uvrpc_semaphore_set_permits(uvrpc_semaphore_t* semaphore, int permits);
+
 /** @} */
 
 /* ============================================================================

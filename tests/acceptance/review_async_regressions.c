@@ -251,6 +251,14 @@ static void slow_task(void* data, uvrpc_promise_t* promise) {
     uvrpc_promise_resolve(promise, NULL, 0);
 }
 
+/* A task that keeps its permit: the promise is left pending, so the scheduler
+ * cannot hand the permit to the next task until the test settles it. */
+static void held_task(void* data, uvrpc_promise_t* promise) {
+    (void)promise;
+    int* started = (int*)data;
+    (*started)++;
+}
+
 static void test_concurrency_limit_readback(void) {
     printf("[A13] concurrency limit readback\n");
     uv_loop_t loop;
@@ -295,6 +303,38 @@ static void test_concurrency_limit_readback(void) {
     for (int i = 0; i < 2; i++) {
         uvrpc_promise_destroy(ps[i]);
     }
+
+    /* The limit is not only a number to read back: it gates how many tasks
+     * run. Lowering it has to hold back the next submit, and raising it has
+     * to admit the one already waiting -- the header documents exactly that
+     * dynamic use, while set_concurrency used to change only the read-back. */
+    check(uvasync_scheduler_set_concurrency(sched, 1) == UVASYNC_OK,
+          "limit lowered to 1");
+    int started = 0;
+    uvrpc_promise_t* held[2];
+    for (int i = 0; i < 2; i++) {
+        held[i] = uvrpc_promise_create(&loop);
+        check(uvasync_submit(sched, held_task, &started, held[i]) == UVASYNC_OK,
+              "held task submitted");
+    }
+    pump(&loop, 30);
+    check(started == 1, "a limit of 1 starts only one held task");
+    check(uvasync_scheduler_get_pending_count(sched) == 1,
+          "the second held task waits for a permit");
+    check(uvasync_scheduler_set_concurrency(sched, 2) == UVASYNC_OK,
+          "limit raised to 2");
+    pump(&loop, 30);
+    check(started == 2, "raising the limit admits the waiting task");
+    for (int i = 0; i < 2; i++) {
+        uvrpc_promise_resolve(held[i], NULL, 0);
+    }
+    pump(&loop, 30);
+    check(uvasync_scheduler_get_active_count(sched) == 0,
+          "both held tasks completed");
+    for (int i = 0; i < 2; i++) {
+        uvrpc_promise_destroy(held[i]);
+    }
+    pump(&loop, 10);
 
     uvasync_scheduler_destroy(sched);
     pump(&loop, 30);
