@@ -279,8 +279,13 @@ static void client_connect_callback(int status, void* ctx) {
 
     /* Drop the reference taken when the connect started. If the client was
      * freed while the attempt was in flight this is the last one, so the
-     * teardown happens here rather than in uvrpc_client_free. */
-    client_drop_connect_hold(client);
+     * teardown happens here rather than in uvrpc_client_free. The guard keeps
+     * the NULL branch above self-consistent: it must not dereference the
+     * pointer it just declared unusable (a hold cannot exist without a
+     * client to hold it). */
+    if (client) {
+        client_drop_connect_hold(client);
+    }
 }
 
 /* The connection this client is holding has gone away.
