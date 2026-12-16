@@ -1,4 +1,9 @@
 #include <gtest/gtest.h>
+
+#include <cstdio>
+#include <unistd.h>
+
+#include "tests/free_port.h"
 #include "uvbus.h"
 
 class UVBUSTest : public ::testing::Test {
@@ -38,49 +43,93 @@ void RecordConnect(uvbus_error_t status, void* ctx) {
 
 }  // namespace
 
-TEST_F(UVBUSTest, ConnectWithCallbackReportsStatusAndContext) {
+/* Sibling transports must agree on this contract: the connect callback is
+ * the only report a caller gets that the connection came up. Table-driven
+ * over all five, as the transport-drift rule requires -- a fix verified on
+ * one transport is how the other four fell behind six times already. */
+TEST_F(UVBUSTest, ConnectWithCallbackReportsStatusOnEveryTransport) {
+    struct Case {
+        uvbus_transport_type_t type;
+        const char* label;
+    };
+    const Case cases[] = {
+        {UVBUS_TRANSPORT_TCP, "TCP"},
+        {UVBUS_TRANSPORT_IPC, "IPC"},
+        {UVBUS_TRANSPORT_UDP, "UDP"},
+        {UVBUS_TRANSPORT_INPROC, "INPROC"},
+        {UVBUS_TRANSPORT_SAMELOOP, "SAMELOOP"},
+    };
+
     uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
     ASSERT_NE(registry, nullptr);
 
-    uvbus_config_t* server_config = uvbus_config_new();
-    ASSERT_NE(server_config, nullptr);
-    uvbus_config_set_loop(server_config, &loop);
-    uvbus_config_set_loop_registry(server_config, registry);
-    uvbus_config_set_address(server_config, "inproc://connect_with_callback");
-    uvbus_config_set_transport(server_config, UVBUS_TRANSPORT_INPROC);
-    uvbus_t* server = uvbus_server_new(server_config);
-    ASSERT_NE(server, nullptr);
+    for (const Case& c : cases) {
+        char address[200];
+        char ipc_path[128] = {0};
+        if (c.type == UVBUS_TRANSPORT_TCP || c.type == UVBUS_TRANSPORT_UDP) {
+            int port = acceptance_free_port();
+            ASSERT_GT(port, 0) << c.label;
+            snprintf(address, sizeof(address), "%s://127.0.0.1:%d",
+                     c.type == UVBUS_TRANSPORT_TCP ? "tcp" : "udp", port);
+        } else if (c.type == UVBUS_TRANSPORT_IPC) {
+            snprintf(ipc_path, sizeof(ipc_path), "/tmp/uvrpc_connect_cb_%d.sock",
+                     static_cast<int>(getpid()));
+            unlink(ipc_path);
+            snprintf(address, sizeof(address), "ipc://%s", ipc_path);
+        } else if (c.type == UVBUS_TRANSPORT_INPROC) {
+            snprintf(address, sizeof(address), "inproc://connect_cb");
+        } else {
+            snprintf(address, sizeof(address), "sameloop://connect_cb");
+        }
 
-    uvbus_config_t* client_config = uvbus_config_new();
-    ASSERT_NE(client_config, nullptr);
-    uvbus_config_set_loop(client_config, &loop);
-    uvbus_config_set_loop_registry(client_config, registry);
-    uvbus_config_set_address(client_config, "inproc://connect_with_callback");
-    uvbus_config_set_transport(client_config, UVBUS_TRANSPORT_INPROC);
-    uvbus_t* client = uvbus_client_new(client_config);
-    ASSERT_NE(client, nullptr);
+        uvbus_config_t* server_config = uvbus_config_new();
+        ASSERT_NE(server_config, nullptr);
+        uvbus_config_set_loop(server_config, &loop);
+        uvbus_config_set_loop_registry(server_config, registry);
+        uvbus_config_set_address(server_config, address);
+        uvbus_config_set_transport(server_config, c.type);
+        uvbus_t* server = uvbus_server_new(server_config);
+        uvbus_config_free(server_config);
+        ASSERT_NE(server, nullptr) << c.label;
+        ASSERT_EQ(uvbus_listen(server), UVBUS_OK) << c.label;
 
-    ASSERT_EQ(uvbus_listen(server), UVBUS_OK);
+        uvbus_config_t* client_config = uvbus_config_new();
+        ASSERT_NE(client_config, nullptr);
+        uvbus_config_set_loop(client_config, &loop);
+        uvbus_config_set_loop_registry(client_config, registry);
+        uvbus_config_set_address(client_config, address);
+        uvbus_config_set_transport(client_config, c.type);
+        uvbus_t* client = uvbus_client_new(client_config);
+        uvbus_config_free(client_config);
+        ASSERT_NE(client, nullptr) << c.label;
 
-    ConnectProbe probe;
-    ASSERT_EQ(uvbus_connect_with_callback(client, RecordConnect, &probe),
-              UVBUS_OK);
+        ConnectProbe probe;
+        ASSERT_EQ(uvbus_connect_with_callback(client, RecordConnect, &probe),
+                  UVBUS_OK) << c.label;
 
-    /* INPROC connects on the spot; pump anyway so the test does not depend
-     * on that being synchronous. */
-    for (int i = 0; i < 10 && probe.calls == 0; i++) {
-        uv_run(&loop, UV_RUN_NOWAIT);
+        /* TCP/IPC report from the loop; the in-process pair may report on
+         * the spot. Bounded pump so a missing callback fails instead of
+         * hanging, with a sleep so a real socket connect has time to land. */
+        for (int i = 0; i < 500 && probe.calls == 0; i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+            usleep(1000);
+        }
+
+        EXPECT_EQ(probe.calls, 1) << c.label << ": callback did not run once";
+        EXPECT_EQ(probe.status, UVBUS_OK) << c.label;
+        EXPECT_EQ(probe.ctx, static_cast<void*>(&probe)) << c.label;
+        EXPECT_TRUE(uvbus_is_connected(client)) << c.label;
+
+        uvbus_free(client);
+        uvbus_free(server);
+        for (int i = 0; i < 20; i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+        }
+        if (ipc_path[0]) {
+            unlink(ipc_path);
+        }
     }
 
-    EXPECT_EQ(probe.calls, 1) << "callback did not run exactly once";
-    EXPECT_EQ(probe.status, UVBUS_OK);
-    EXPECT_EQ(probe.ctx, static_cast<void*>(&probe));
-    EXPECT_TRUE(uvbus_is_connected(client));
-
-    uvbus_free(client);
-    uvbus_free(server);
-    uvbus_config_free(client_config);
-    uvbus_config_free(server_config);
     uvbus_loop_registry_free(registry);
 }
 

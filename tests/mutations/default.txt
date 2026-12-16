@@ -18,7 +18,7 @@ allsettled-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx
 then-callback-stored|uvrpc_primitives.c|promise->callback = callback;|promise->callback = NULL;|Promises.ThenRunsTheCallbackOnceWithUserData
 
 # uvbus_connect_with_callback's whole contract is the status it reports.
-connect-cb-status|uvbus_transport_inproc.c|transport->connect_cb(UVBUS_OK, transport->callback_ctx);|transport->connect_cb(UVBUS_ERROR, transport->callback_ctx);|UVBUSTest.ConnectWithCallbackReportsStatusAndContext
+connect-cb-status|uvbus_transport_inproc.c|transport->connect_cb(UVBUS_OK, transport->callback_ctx);|transport->connect_cb(UVBUS_ERROR, transport->callback_ctx);|UVBUSTest.ConnectWithCallbackReportsStatusOnEveryTransport
 
 # The user-data setter is the only state a context carries besides the loop.
 async-user-data|uvasync.c|ctx->user_data = user_data;|(void)user_data;|UVRPCAsyncTest.CreateNewContextOwnsItsLoopAndCarriesUserData
