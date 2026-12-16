@@ -293,6 +293,28 @@ static void case_batch(uv_loop_t* loop, uv_timer_t* timer, int port) {
              "a batch that fits is accepted once drained");
     drain(loop, timer);
 
+    /* One bad element refuses the whole batch before any frame is sent. The
+     * pre-flight pass exists for this: without it the entries before the null
+     * method were already registered and sent, holding slots for requests the
+     * caller was told had failed as a batch. */
+    {
+        int served_before = served;
+        const char* bad_methods[2] = {"echo", NULL};
+        const uint8_t* bad_params[2] = {(const uint8_t*)"g", (const uint8_t*)"h"};
+        size_t bad_sizes[2] = {1, 1};
+        uvrpc_callback_t bad_callbacks[2] = {on_response, on_response};
+        void* bad_contexts[2] = {NULL, NULL};
+        check_eq(uvrpc_client_call_batch(client, bad_methods, bad_params,
+                                         bad_sizes, bad_callbacks, bad_contexts,
+                                         2),
+                 UVRPC_ERROR_INVALID_PARAM,
+                 "a batch with a null method is refused");
+        check_eq(uvrpc_client_get_pending_count(client), 0,
+                 "the refused batch took no slots");
+        drain(loop, timer);
+        check_eq(served, served_before,
+                 "not one frame of the refused batch was sent");
+    }
 
     /* A batch whose slot registration fails partway must report
      * CALLBACK_LIMIT, not OK: some frames are already out and the caller
