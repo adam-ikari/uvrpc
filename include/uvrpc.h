@@ -170,7 +170,10 @@ uvrpc_context_t* uvrpc_context_new_with_cleanup(void* data, uvrpc_context_cleanu
 /**
  * @brief Free a context
  * 
- * If a cleanup callback was registered, it will be called.
+ * If a cleanup callback was registered, it will be called with the attached
+ * data -- but only when that data is non-NULL: a context holding NULL has
+ * nothing for the callback to clean up, so the callback is skipped, not
+ * called with NULL. The context does not own the data; the callback releases it.
  * 
  * @param ctx Context to free
  */
