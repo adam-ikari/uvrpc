@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "uvrpc_async.h"
+#include "uvasync.h"
 
 class UVRPCAsyncTest : public ::testing::Test {
 protected:
@@ -22,6 +23,31 @@ TEST_F(UVRPCAsyncTest, CreateAsyncContext) {
     uvrpc_async_ctx_t* ctx = uvrpc_async_ctx_new(&loop);
     ASSERT_NE(ctx, nullptr);
     uvrpc_async_ctx_free(ctx);
+}
+
+/* uvasync_context_create_new() is the variant that owns its loop, so
+ * destroy has to close and free it -- under the ASan job a missing free is a
+ * leak. The user-data pair is the only state a context carries besides the
+ * loop, and a fresh context must start with it empty. */
+TEST_F(UVRPCAsyncTest, CreateNewContextOwnsItsLoopAndCarriesUserData) {
+    uvasync_context_t* ctx = uvasync_context_create_new();
+    ASSERT_NE(ctx, nullptr);
+    ASSERT_NE(ctx->loop, nullptr);
+    EXPECT_EQ(uvasync_context_get_user_data(ctx), nullptr);
+
+    int marker = 42;
+    uvasync_context_set_user_data(ctx, &marker);
+    EXPECT_EQ(uvasync_context_get_user_data(ctx), &marker);
+
+    uvasync_context_set_user_data(ctx, nullptr);
+    EXPECT_EQ(uvasync_context_get_user_data(ctx), nullptr);
+
+    uvasync_context_destroy(ctx);
+
+    /* The NULL-handling pair must stay callable: destroy is often the last
+     * thing a caller does with a pointer it no longer tracks. */
+    uvasync_context_set_user_data(nullptr, &marker);
+    EXPECT_EQ(uvasync_context_get_user_data(nullptr), nullptr);
 }
 
 TEST_F(UVRPCAsyncTest, CreateAsyncContextWithNullLoop) {
