@@ -970,11 +970,23 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
         return UVRPC_ERROR_RATE_LIMITED;
     }
 
-    /* Send all requests */
+    /* Validate every element BEFORE sending anything. A null method found
+     * halfway used to return with the batch's earlier entries already
+     * registered and sent: their slots stayed taken until a response (or the
+     * deadline) released them, and the caller was told the whole batch
+     * failed. One bad element now refuses the batch untouched, matching the
+     * all-or-nothing quota check above. A slot collision cannot be predicted
+     * here (the ring is indexed by msgid, which the send loop below allocates),
+     * so that case is still detected in the loop and reported as
+     * CALLBACK_LIMIT. */
     for (int i = 0; i < count; i++) {
         if (!methods[i]) {
             return UVRPC_ERROR_INVALID_PARAM;
         }
+    }
+
+    /* Send all requests */
+    for (int i = 0; i < count; i++) {
 
         /* Generate message ID */
         uint32_t msgid = uvrpc_msgid_next(client->msgid_ctx);
@@ -989,8 +1001,9 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
             return encode_status;
         }
 
-        /* Register callback */
-        if (client->timeout_ms > 0) sweep_expired_pending(client);
+        /* Register callback. No sweep here: the pre-flight pass above already
+         * reclaimed expired slots, and nothing ran since that could expire a
+         * new one. */
         if (callbacks[i]) {
             pending_callback_t* pending = uvrpc_calloc(1, sizeof(pending_callback_t));
             if (!pending) {
@@ -998,6 +1011,9 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
                 return UVRPC_ERROR_NO_MEMORY;
             }
 
+            /* Direct indexing with bitmask - O(1). A live entry here means the
+             * ring is full; the pre-flight pass cannot see this, and the batch
+             * is reported as failed with its earlier frames already out. */
             uint32_t idx = msgid & (client->max_pending_callbacks - 1);
             if (client->pending_callbacks[idx] != NULL) {
                 uvrpc_free(pending);
