@@ -507,6 +507,42 @@ TEST_F(Promises, AllSettledCompletesEvenWhenOneRejects) {
     uvrpc_promise_destroy(b);
 }
 
+/* A fulfilled promise with an EMPTY payload: get_result succeeds with a
+ * zero-size buffer. allSettled must record it as fulfilled with size 0 -- not
+ * fall through to the "pending" status -- and the combined blob must still
+ * carry the size_t field for it. UVRPC_MALLOC(0) may legitimately return NULL,
+ * so the entry is written from the size, not from the pointer. */
+TEST_F(Promises, AllSettledRecordsAnEmptyFulfilledPayload) {
+    auto* a = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+
+    InitCombined();
+
+    uvrpc_promise_t* promises[] = {a};
+    ASSERT_EQ(uvrpc_promise_all_settled(promises, 1, &combined, &loop),
+              UVRPC_OK);
+
+    uvrpc_promise_resolve(a, (const uint8_t*)"", 0);
+    EXPECT_EQ(uvrpc_promise_wait(&combined), UVRPC_OK);
+
+    uint8_t* result = nullptr;
+    size_t size = 0;
+    ASSERT_EQ(uvrpc_promise_get_result(&combined, &result, &size), UVRPC_OK);
+    ASSERT_NE(result, nullptr);
+
+    ASSERT_EQ(size, sizeof(int) + 1 + sizeof(size_t));
+    int count = 0;
+    memcpy(&count, result, sizeof(count));
+    EXPECT_EQ(count, 1);
+    EXPECT_EQ(result[sizeof(int)], 1) << "empty payload is still fulfilled";
+    size_t entry_size = 1;
+    memcpy(&entry_size, result + sizeof(int) + 1, sizeof(entry_size));
+    EXPECT_EQ(entry_size, 0u);
+
+    FinishCombined();
+    uvrpc_promise_destroy(a);
+}
+
 /* The combined result is a packed blob that callers walk by offset. This pins
  * the exact layout -- input order, no padding -- so a future change to the
  * writer cannot silently break every reader (the fields are unaligned by
