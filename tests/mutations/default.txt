@@ -5,7 +5,7 @@
 # add an entry whenever a test claims to pin a layout or ordering contract.
 
 # promise_all's combined blob must have no padding.
-all-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t);|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t) + 1;|Promises.AllCombinesEveryResult
+all-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t);|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t) + 1;|Promises.AllRecordsAnEmptyFulfilledPayload
 
 # promise_all must place results by input position, not callback arrival.
 all-input-order|uvrpc_primitives.c|promise_all_slot_t* slot = (promise_all_slot_t*)user_data;|promise_all_slot_t* slot = (promise_all_slot_t*)user_data; slot->index = 0;|Promises.AllLayoutIsPackedInInputOrder

@@ -54,7 +54,7 @@ survived=0
 
 # name | source file | exact anchor text | replacement | gtest filter
 MUTATIONS="
-all-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t);|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t) + 1;|Promises.AllCombinesEveryResult
+all-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t);|size_t total_size = sizeof(int) + ctx->total_count * sizeof(size_t) + 1;|Promises.AllRecordsAnEmptyFulfilledPayload
 all-input-order|uvrpc_primitives.c|promise_all_slot_t* slot = (promise_all_slot_t*)user_data;|promise_all_slot_t* slot = (promise_all_slot_t*)user_data; slot->index = 0;|Promises.AllLayoutIsPackedInInputOrder
 allsettled-size-padding|uvrpc_primitives.c|size_t total_size = sizeof(int) + ctx->total_count * sizeof(uint8_t);|size_t total_size = sizeof(int) + ctx->total_count * sizeof(uint8_t) + 1;|Promises.AllSettledCompletesEvenWhenOneRejects
 "
