@@ -1,0 +1,7 @@
+# Targeted mutation set for uvrpc_promise_race()'s context lifetime.
+# Run with: tests/run_mutation_control.sh <build-dir> tests/mutations/race.txt
+
+# The losing participants must be detached (callback swapped to the no-op)
+# before the context is freed. This keeps the data-pointer comparison but drops
+# the detach, so the loser still points at the freed context.
+race-detach-losers|uvrpc_primitives.c|participant->callback = promise_race_noop;|(void)0; (void)promise_race_noop;|Promises.RaceForwardsTheFirstResultAndSurvivesTheRest

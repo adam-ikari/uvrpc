@@ -316,12 +316,14 @@ TEST_F(Promises, RaceForwardsTheFirstResultAndSurvivesTheRest) {
      * reading freed memory -- a use-after-free the ASan job would have caught
      * if anything had exercised race() at all.
      *
-     * The context is released once the last of them reports, so the loop has to
-     * keep running after the loser settles. resolve() marks the promise
-     * fulfilled synchronously but delivers the callback on a later iteration,
-     * so "is it fulfilled" is already true and cannot be the thing waited on
-     * here -- pump a fixed number of iterations instead, and let the leak
-     * checker confirm the context was actually freed. */
+     * The loser's callback must be detached by the winning callback, so by the
+     * time b settles nothing points at the freed context any more. Detaching
+     * clears the data pointer; a surviving non-NULL one is exactly the old bug:
+     * b would later call into a context that was already freed. Assert on it
+     * directly, because reading freed memory under a normal build usually
+     * looks like a pass. */
+    EXPECT_EQ(b->callback_data, nullptr)
+        << "race left a loser pointing at the context it freed";
     uvrpc_promise_resolve(b, (const uint8_t*)"second", 6);
     for (int i = 0; i < 10; i++) {
         if (uv_run(&loop, UV_RUN_ONCE) == 0) break;
