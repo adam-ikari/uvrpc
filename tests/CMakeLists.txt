@@ -1421,7 +1421,11 @@ set_tests_properties(review_read_start_failure PROPERTIES
 # hard timeout and checks an observable marker, so both hangs and missing
 # results fail the test.
 find_program(UVRPC_BASH_EXECUTABLE bash)
-if(UVRPC_BASH_EXECUTABLE)
+# Only when the examples are part of this build: the smoke scripts check
+# dist/bin for the demo executables, so with examples off they failed wholesale
+# -- or, worse, passed against binaries another build configuration had left
+# in the shared dist/bin.
+if(UVRPC_BASH_EXECUTABLE AND UVRPC_BUILD_EXAMPLES)
     add_test(NAME examples_smoke
         COMMAND ${UVRPC_BASH_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/examples/smoke_test.sh
