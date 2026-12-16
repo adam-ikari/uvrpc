@@ -757,7 +757,12 @@ int uvrpc_client_call_oneway(uvrpc_client_t* client, const char* method,
 
 /**
  * @brief Set maximum concurrent requests
- * 
+ *
+ * When the quota is full, uvrpc_client_call() fails immediately with
+ * UVRPC_ERROR_RATE_LIMITED rather than queueing -- a request whose deadline
+ * has already expired is reclaimed first, so it does not count against it.
+ * A value <= 0 restores the default UVRPC_MAX_CONCURRENT_REQUESTS.
+ *
  * @param client Client instance
  * @param max_concurrent Maximum concurrent requests
  * @return UVRPC_OK on success, error code on failure
