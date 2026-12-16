@@ -819,6 +819,43 @@ TEST_F(Promises, SemaphoreHandsOutPermitsAndGivesThemBack) {
     semaphore_armed = false;
 }
 
+/* One release, two waiters: the permit goes to the first waiter only. The
+ * wake-up loop takes waiters while permits remain, so a release that woke both
+ * (or decremented the permit per waiter without checking) would over-grant --
+ * and the second promise would resolve without ever having a permit. */
+TEST_F(Promises, SemaphoreWakesOneWaiterPerPermit) {
+    InitSemaphore(1);
+    auto* holder = uvrpc_promise_create(&loop);
+    auto* first = uvrpc_promise_create(&loop);
+    auto* second = uvrpc_promise_create(&loop);
+    ASSERT_NE(holder, nullptr);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+
+    EXPECT_EQ(uvrpc_semaphore_acquire_async(&semaphore, holder), UVRPC_OK);
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_fulfilled(holder); }));
+
+    EXPECT_EQ(uvrpc_semaphore_acquire_async(&semaphore, first), UVRPC_OK);
+    EXPECT_EQ(uvrpc_semaphore_acquire_async(&semaphore, second), UVRPC_OK);
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 2);
+
+    EXPECT_EQ(uvrpc_semaphore_release(&semaphore), UVRPC_OK);
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_fulfilled(first); }));
+    EXPECT_EQ(uvrpc_promise_is_pending(second), 1)
+        << "second waiter resolved without a permit";
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 1);
+
+    EXPECT_EQ(uvrpc_semaphore_release(&semaphore), UVRPC_OK);
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_fulfilled(second); }));
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 0);
+
+    uvrpc_promise_destroy(holder);
+    uvrpc_promise_destroy(first);
+    uvrpc_promise_destroy(second);
+    uvrpc_semaphore_cleanup(&semaphore);
+    semaphore_armed = false;
+}
+
 TEST_F(Promises, SemaphoreTryAcquireNeverBlocks) {
     InitSemaphore(2);
 
