@@ -790,9 +790,14 @@ int uvrpc_client_set_timeout(uvrpc_client_t* client, int timeout_ms);
 
 /**
  * @brief Get pending request count
- * 
+ *
+ * Counts requests whose slot is still taken: in flight, or waiting for an
+ * expired one to be reclaimed. An expired request keeps its slot until the
+ * next request sweeps it, so this can be non-zero with nothing actually
+ * outstanding -- do not read it as a liveness signal.
+ *
  * @param client Client instance
- * @return Number of pending requests
+ * @return Number of pending requests (0 for a NULL client)
  */
 int uvrpc_client_get_pending_count(uvrpc_client_t* client);
 
