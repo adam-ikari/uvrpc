@@ -735,15 +735,22 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
 
 /**
  * @brief Call RPC method with oneway mode (no response expected)
- * 
+ *
  * Zero-overhead: no callback registration, no response handling.
  * Useful for fire-and-forget operations like logging, notifications, etc.
- * 
+ *
+ * UVRPC_OK means the request was handed to the transport, not that the peer
+ * acted on it: there is no response, so nothing can report the outcome. The
+ * server-side handler still runs, and if it does send a response the client
+ * discards it (no callback is registered for its message id).
+ *
  * @param client Client instance
  * @param method Method name
  * @param params Request parameters
  * @param params_size Size of parameters
- * @return UVRPC_OK on success, error code on failure
+ * @return UVRPC_OK when queued, UVRPC_ERROR_NOT_CONNECTED if the client is not
+ *         connected, UVRPC_ERROR_TRANSPORT_BUSY if the transport is full,
+ *         other error code on failure
  */
 int uvrpc_client_call_oneway(uvrpc_client_t* client, const char* method,
                               const uint8_t* params, size_t params_size);
