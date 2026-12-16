@@ -1,3 +1,6 @@
+# CTest run artifacts: ctest writes Testing/ into whatever directory it runs from
+Testing/
+
 # Build directories
 build/
 build-asan/
