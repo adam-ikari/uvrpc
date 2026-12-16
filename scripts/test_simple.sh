@@ -25,4 +25,7 @@ sleep 1
 
 echo ""
 echo "Total requests handled:"
-grep -c "Looking for handler" /tmp/srv.log || echo "0"
+# Count one "Received ... request" line per request, not a log phrase that no
+# longer exists ("Looking for handler" reported 0) and not every [HANDLER]
+# line (the handler logs twice per request).
+grep -c "\[HANDLER\] Received" /tmp/srv.log || true
