@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [libuv, lifetime, async, callback, refcount]
 created: "2026-11-30T11:53:01"
-updated: "2026-12-16T07:51:20"
+updated: "2026-12-16T08:07:43"
 ---
 
 <!-- compiled_truth -->
@@ -70,4 +70,10 @@ CI 的 ASan job（system allocator + `-fsanitize=address`）才是门禁。mimal
   kind: evidence
   summary: "2026-12-16: *_sync 失败时不写 result/result_size（只在成功路径填充），头文件已注明。220/220"
   source: "2026-12-16 Quadra 任务 / sync outputs"
+  affects: [async-callback-lifetime-token]
+
+- time: 2026-12-16T08:07:43
+  kind: evidence
+  summary: "2026-12-16: 新增用例：race 对已拒绝参与者传播拒绝（combined rejected、错误码与消息一致）。220/220 含 memcheck"
+  source: "2026-12-16 Quadra 任务 / race rejection"
   affects: [async-callback-lifetime-token]
