@@ -195,3 +195,34 @@ TEST_F(UVBUSTest, SetEmptyAddress) {
     
     uvbus_config_free(config);
 }
+
+/* The TLS setter is the gate that keeps a no-TLS build from marking a config
+ * as encrypted: the transports trust tls_enabled, and the implementation behind
+ * it is a stub in that build. It is also the documented way to turn TLS back
+ * off, so both directions are pinned, in whichever build this runs. */
+TEST_F(UVBUSTest, SetTlsObeysTheBuildAndCanBeTurnedOff) {
+    uvbus_config_t* config = uvbus_config_new();
+    ASSERT_NE(config, nullptr);
+
+    uvbus_tls_config_t tls = {};
+
+    /* No config: refused in every build. */
+    EXPECT_EQ(uvbus_config_set_tls(nullptr, &tls), nullptr);
+
+#ifdef UVRPC_ENABLE_TLS
+    EXPECT_EQ(uvbus_config_set_tls(config, &tls), config);
+    EXPECT_EQ(config->tls_enabled, 1);
+
+    /* NULL is the documented "disable", not a no-op. */
+    EXPECT_EQ(uvbus_config_set_tls(config, nullptr), config);
+    EXPECT_EQ(config->tls_enabled, 0);
+#else
+    /* Refusal must leave the config alone: a set tls_enabled would send the
+     * transports into a TLS path whose functions all return
+     * UVBUS_ERROR_NOT_IMPLEMENTED. */
+    EXPECT_EQ(uvbus_config_set_tls(config, &tls), nullptr);
+    EXPECT_EQ(config->tls_enabled, 0);
+#endif
+
+    uvbus_config_free(config);
+}

@@ -1,0 +1,7 @@
+# Targeted mutation set for the TLS gate on uvbus_config_t.
+# Run with: tests/run_mutation_control.sh <build-dir> tests/mutations/tls-setter.txt
+
+# Without TLS support the setter must refuse without touching the config; a
+# build that flips tls_enabled anyway sends the transports into a TLS path
+# whose functions are all stubs.
+tls-setter-refuses|uvbus.c|(void)tls;|config->tls = *tls; config->tls_enabled = 1;|UVBUSTest.SetTlsObeysTheBuildAndCanBeTurnedOff
