@@ -5,7 +5,7 @@ category: concept
 status: active
 tags: [libuv, promise, memory-safety, valgrind, testing]
 created: "2026-10-11T04:13:02"
-updated: "2026-12-17T08:42:24"
+updated: "2026-12-17T15:16:53"
 ---
 
 <!-- compiled_truth -->
@@ -70,4 +70,10 @@ Each defect was reinjected to verify the gate (reinject → run ctest → confir
   kind: evidence
   summary: "all() 与 race 同规：上下文释放前先摘除仍指向它的参与者。旧实现按 remaining 倒数，永不 settle 的参与者把 ctx 和已拷贝结果永久钉住；valgrind 实测 120 bytes（56 direct + 64 indirect）definitely lost，修复后 0。摘除用 no-op 并清空 callback_data，default.txt 的 all-detach 变异守住该断言。"
   source: 8d487ce
+  affects: [promise-handle-lifetime]
+
+- time: 2026-12-17T15:16:53
+  kind: evidence
+  summary: "等待侧同理：uvasync_submit_and_wait / uvasync_submit_batch_and_wait 超时放弃时，不能销毁任务仍持有的 result promise。未获 permit 先 cancel 等待项并就地释放；已获 permit 则标 abandoned，由任务自己归还 permit、结清 waitgroup、销毁 promise，且不再执行 fn()。否则 permit 唤醒后经悬空指针装回调、写入已返回的栈帧；批量场景还会让 pending 计数和 loop 关闭永远不成立。"
+  source: "5b4b685；tests/unit/test_async.cpp TimedOut*"
   affects: [promise-handle-lifetime]
