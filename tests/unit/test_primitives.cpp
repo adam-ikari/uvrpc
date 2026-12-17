@@ -1096,6 +1096,47 @@ TEST_F(Promises, SemaphoreSetPermitsResizesAndWakesWaiters) {
     semaphore_armed = false;
 }
 
+/* cancel_wait() removes exactly the named waiter and leaves its promise
+ * alone: a caller that gave up owns the promise and decides when to release
+ * it. Without this the semaphore keeps a pointer into memory the caller may
+ * already have freed. */
+TEST_F(Promises, SemaphoreCancelWaitDetachesOnlyTheNamedWaiter) {
+    InitSemaphore(0);
+    auto* first = uvrpc_promise_create(&loop);
+    auto* second = uvrpc_promise_create(&loop);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+
+    ASSERT_EQ(uvrpc_semaphore_acquire_async(&semaphore, first), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_acquire_async(&semaphore, second), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 2);
+
+    EXPECT_EQ(uvrpc_semaphore_cancel_wait(&semaphore, first), UVRPC_OK);
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 1);
+    EXPECT_EQ(uvrpc_promise_is_pending(first), 1);
+
+    /* Already detached: a second cancel finds nothing, and the other waiter
+     * is untouched. */
+    EXPECT_EQ(uvrpc_semaphore_cancel_wait(&semaphore, first),
+              UVRPC_ERROR_NOT_FOUND);
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 1);
+
+    EXPECT_EQ(uvrpc_semaphore_release(&semaphore), UVRPC_OK);
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_fulfilled(second); }));
+    EXPECT_EQ(uvrpc_promise_is_pending(first), 1)
+        << "the cancelled promise must not be resolved by a later permit";
+
+    EXPECT_EQ(uvrpc_semaphore_cancel_wait(nullptr, first),
+              UVRPC_ERROR_INVALID_PARAM);
+    EXPECT_EQ(uvrpc_semaphore_cancel_wait(&semaphore, nullptr),
+              UVRPC_ERROR_INVALID_PARAM);
+
+    uvrpc_promise_destroy(first);
+    uvrpc_promise_destroy(second);
+    uvrpc_semaphore_cleanup(&semaphore);
+    semaphore_armed = false;
+}
+
 TEST_F(Promises, SemaphoreTryAcquireNeverBlocks) {
     InitSemaphore(2);
 

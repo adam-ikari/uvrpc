@@ -542,6 +542,31 @@ int uvrpc_semaphore_acquire_async(uvrpc_semaphore_t* semaphore,
     return UVRPC_OK;
 }
 
+/* Cancel a queued acquire. Only the queue entry is removed: the promise is the
+ * caller's and stays pending, so a caller that gives up can release it on its
+ * own schedule instead of the semaphore waking it later with a pointer into
+ * freed memory. */
+int uvrpc_semaphore_cancel_wait(uvrpc_semaphore_t* semaphore,
+                                uvrpc_promise_t* promise) {
+    if (!semaphore || !promise) {
+        return UVRPC_ERROR_INVALID_PARAM;
+    }
+
+    semaphore_waiter_t** link = &semaphore->waiter_head;
+    while (*link) {
+        semaphore_waiter_t* waiter = *link;
+        if (waiter->promise == promise) {
+            *link = waiter->next;
+            uvrpc_free(waiter);
+            semaphore->waiting--;
+            return UVRPC_OK;
+        }
+        link = &waiter->next;
+    }
+
+    return UVRPC_ERROR_NOT_FOUND;
+}
+
 /* ============================================================================
  * WaitGroup Implementation
  * ============================================================================ */

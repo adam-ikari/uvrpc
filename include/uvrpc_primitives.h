@@ -483,6 +483,23 @@ int uvrpc_semaphore_acquire_async(uvrpc_semaphore_t* semaphore,
                                     uvrpc_promise_t* promise);
 
 /**
+ * @brief Cancel a pending acquire
+ *
+ * Removes @p promise from the semaphore's waiter queue if it is still there.
+ * The promise itself is left untouched -- it stays pending and its owner
+ * decides what to do with it -- so this is the way for a caller that has
+ * given up waiting to detach without leaving the semaphore holding a pointer
+ * into memory it is about to release.
+ *
+ * @param semaphore Semaphore instance
+ * @param promise Promise previously passed to uvrpc_semaphore_acquire_async()
+ * @return UVRPC_OK if the waiter was removed, UVRPC_ERROR_NOT_FOUND if the
+ *         promise is not queued (already admitted, or never queued)
+ */
+int uvrpc_semaphore_cancel_wait(uvrpc_semaphore_t* semaphore,
+                               uvrpc_promise_t* promise);
+
+/**
  * @brief Release a semaphore permit
  * 
  * Wakes up one waiting operation if any.

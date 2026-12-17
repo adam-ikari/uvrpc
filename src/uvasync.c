@@ -119,7 +119,7 @@ void* uvasync_context_get_user_data(uvasync_context_t* ctx) {
  * Task Execution Context
  * ============================================================================ */
 
-typedef struct {
+typedef struct task_context {
     uvasync_task_fn_t fn;
     void* data;
     uvrpc_promise_t* promise;
@@ -130,6 +130,17 @@ typedef struct {
      * the scheduler's bookkeeping instead of overwriting it. */
     uvrpc_promise_callback_t previous_callback;
     void* previous_data;
+    /* The permit this task is queued for, and whether it has been granted.
+     * uvasync_submit_and_wait() needs both when it gives up: before the
+     * grant it can cancel the queue entry, after it the task owns the
+     * promise until it completes. */
+    uvrpc_promise_t* permit_promise;
+    int permit_acquired;
+    int abandoned;
+    /* Where a batch waiter stores this context, so a task that completes can
+     * clear its own slot. A timeout must not abandon a context that is
+     * already gone. NULL when the submitter did not ask to track it. */
+    struct task_context** owner_slot;
 } task_context_t;
 
 /* Forward declaration */
@@ -321,7 +332,25 @@ static uint64_t get_time_ms(void) {
 
 static void on_task_permit_acquired(uvrpc_promise_t* permit_promise, void* user_data) {
     task_context_t* task_ctx = (task_context_t*)user_data;
-    
+
+    /* The waiter that submitted this task has already returned. The permit was
+     * granted anyway, so hand it back and settle the books without running
+     * fn(): its data belongs to a caller that has every right to have freed it
+     * once the wait reported a timeout. */
+    if (task_ctx->abandoned) {
+        uvrpc_semaphore_release(&task_ctx->scheduler->concurrency_limit);
+        uvrpc_waitgroup_done(&task_ctx->scheduler->waitgroup);
+        ++task_ctx->scheduler->failed_tasks;
+        uvrpc_promise_destroy(task_ctx->promise);
+        uvrpc_promise_destroy(permit_promise);
+        if (task_ctx->owner_slot) {
+            *task_ctx->owner_slot = NULL;
+        }
+        UVASYNC_FREE(task_ctx);
+        return;
+    }
+    task_ctx->permit_acquired = 1;
+
     /* Increment active tasks counter */
     ++task_ctx->scheduler->active_tasks;
 
@@ -387,20 +416,35 @@ static void on_task_complete(uvrpc_promise_t* result_promise, void* user_data) {
         ++task_ctx->scheduler->completed_tasks;
     }
     
-    /* Notify the caller's callback before the context goes away. */
-    if (task_ctx->previous_callback) {
+    /* Notify the caller's callback before the context goes away. An abandoned
+     * task has no caller left: its wait already returned and may have released
+     * the stack the callback pointed at. The promise is ours to release then,
+     * and this callback is the last thing that will ever touch it. */
+    if (task_ctx->abandoned) {
+        uvrpc_promise_destroy(result_promise);
+    } else if (task_ctx->previous_callback) {
         task_ctx->previous_callback(result_promise, task_ctx->previous_data);
+    }
+
+    /* A waiter may still hold a slot pointing here; it must not see a context
+     * that has already been released. */
+    if (task_ctx->owner_slot) {
+        *task_ctx->owner_slot = NULL;
     }
 
     /* Cleanup task context */
     UVASYNC_FREE(task_ctx);
 }
 
-int uvasync_submit(
+/* Shared body of submit(): the public entry point drops the task context,
+ * while uvasync_submit_and_wait() keeps it to be able to give the task up on
+ * timeout. */
+static int submit_task(
     uvasync_scheduler_t* scheduler,
     uvasync_task_fn_t fn,
     void* data,
-    uvrpc_promise_t* promise
+    uvrpc_promise_t* promise,
+    task_context_t** out_ctx
 ) {
     if (!scheduler || !fn || !promise) {
         return UVASYNC_ERROR_INVALID_PARAM;
@@ -419,6 +463,10 @@ int uvasync_submit(
     task_ctx->submit_time_ms = get_time_ms();
     task_ctx->previous_callback = NULL;
     task_ctx->previous_data = NULL;
+    task_ctx->permit_promise = NULL;
+    task_ctx->permit_acquired = 0;
+    task_ctx->abandoned = 0;
+    task_ctx->owner_slot = NULL;
     
     /* Acquire permit through semaphore */
     uvrpc_promise_t* permit_promise = (uvrpc_promise_t*)UVASYNC_MALLOC(sizeof(uvrpc_promise_t));
@@ -433,6 +481,7 @@ int uvasync_submit(
         UVASYNC_FREE(task_ctx);
         return ret;
     }
+    task_ctx->permit_promise = permit_promise;
 
     uvrpc_promise_set_callback(permit_promise, on_task_permit_acquired, task_ctx);
 
@@ -453,7 +502,20 @@ int uvasync_submit(
      * counted each task twice in the snapshot (and reset_stats() could not
      * clear it either). One source of truth, refreshed on read. */
 
+    task_ctx->owner_slot = out_ctx;
+    if (out_ctx) {
+        *out_ctx = task_ctx;
+    }
     return UVASYNC_OK;
+}
+
+int uvasync_submit(
+    uvasync_scheduler_t* scheduler,
+    uvasync_task_fn_t fn,
+    void* data,
+    uvrpc_promise_t* promise
+) {
+    return submit_task(scheduler, fn, data, promise, NULL);
 }
 
 int uvasync_submit_batch(
@@ -630,6 +692,53 @@ static void on_task_done(uvrpc_promise_t* p, void* user_data) {
     *done_ptr = 1;
 }
 
+/* Give up on a task whose waiter is returning.
+ *
+ * The task can still hold the result promise -- it may be queued for a permit
+ * or have run with its completion callback still pending -- so the promise
+ * must not simply be destroyed: the scheduler would wake later with a pointer
+ * into freed memory, and the completion would call back into a stack frame
+ * that no longer exists.
+ *
+ * If the task has not been admitted yet, its queue entry is removed and
+ * everything is released right here. Otherwise the task is marked abandoned:
+ * the permit callback (or the completion callback) settles the books, skips
+ * fn(), and destroys the promise itself. */
+static void abandon_task_wait(task_context_t* task_ctx) {
+    uvasync_scheduler_t* scheduler = task_ctx->scheduler;
+
+    if (!task_ctx->permit_acquired &&
+        uvrpc_semaphore_cancel_wait(&scheduler->concurrency_limit,
+                                    task_ctx->permit_promise) == UVRPC_OK) {
+        uvrpc_waitgroup_done(&scheduler->waitgroup);
+        ++scheduler->failed_tasks;
+        uvrpc_promise_destroy(task_ctx->permit_promise);
+        uvrpc_promise_destroy(task_ctx->promise);
+        if (task_ctx->owner_slot) {
+            *task_ctx->owner_slot = NULL;
+        }
+        UVASYNC_FREE(task_ctx);
+        return;
+    }
+
+    /* Whoever asked to track this context is about to stop looking; a later
+     * completion must not write into a slot that no longer exists. */
+    task_ctx->owner_slot = NULL;
+    task_ctx->abandoned = 1;
+    if (task_ctx->permit_acquired) {
+        /* on_task_complete is pending; its saved callback is the stack
+         * pointer the caller of this wait is about to drop. */
+        task_ctx->previous_callback = NULL;
+        task_ctx->previous_data = NULL;
+    } else {
+        /* The permit callback is already queued. It will see the abandoned
+         * flag; until then the result promise must not run the stack
+         * callback either. */
+        task_ctx->promise->callback = NULL;
+        task_ctx->promise->callback_data = NULL;
+    }
+}
+
 int uvasync_submit_and_wait(
     uvasync_scheduler_t* scheduler,
     uvasync_task_fn_t fn,
@@ -648,8 +757,9 @@ int uvasync_submit_and_wait(
         return UVASYNC_ERROR_NO_MEMORY;
     }
 
-    /* Submit task */
-    int ret = uvasync_submit(scheduler, fn, data, promise);
+    /* Submit task, keeping the context so a timeout can detach it safely. */
+    task_context_t* task_ctx = NULL;
+    int ret = submit_task(scheduler, fn, data, promise, &task_ctx);
     if (ret != UVASYNC_OK) {
         uvrpc_promise_destroy(promise);
         return ret;
@@ -666,7 +776,9 @@ int uvasync_submit_and_wait(
     while (!done) {
         uint64_t elapsed = get_time_ms() - start_time;
         if (timeout_ms > 0 && elapsed >= timeout_ms) {
-            uvrpc_promise_destroy(promise);
+            abandon_task_wait(task_ctx);
+            *result = NULL;
+            *result_size = 0;
             return UVASYNC_ERROR_WAIT_TIMEOUT;
         }
 
@@ -677,6 +789,16 @@ int uvasync_submit_and_wait(
         if (ran == 0) {
             break;
         }
+    }
+
+    /* The loop ran dry before the task settled: nothing will wake it unless
+     * someone outside resolves it, so this wait has to let go the same way a
+     * timeout does. */
+    if (!done) {
+        abandon_task_wait(task_ctx);
+        *result = NULL;
+        *result_size = 0;
+        return UVASYNC_ERROR;
     }
 
     /* Copy the result out before the promise goes away. get_result() returns
@@ -711,6 +833,18 @@ int uvasync_submit_and_wait(
     return ret;
 }
 
+/* Release a promise the waiter is giving up on. While the task context is
+ * alive the task owns the promise and knows how to detach it; only when the
+ * task has already completed does the waiter release the promise itself. */
+static void release_unwaited(uvrpc_promise_t* promise,
+                             task_context_t* task_ctx) {
+    if (task_ctx) {
+        abandon_task_wait(task_ctx);
+    } else {
+        uvrpc_promise_destroy(promise);
+    }
+}
+
 int uvasync_submit_batch_and_wait(
     uvasync_scheduler_t* scheduler,
     uvasync_task_t* tasks,
@@ -723,31 +857,55 @@ int uvasync_submit_batch_and_wait(
         return UVASYNC_ERROR_INVALID_PARAM;
     }
 
+    /* Clear the outputs before anything can fail: on the error paths below
+     * they would otherwise keep whatever the caller passed in. */
+    *results = NULL;
+    *result_sizes = NULL;
+
     /* Allocate promise array */
     uvrpc_promise_t** promises = (uvrpc_promise_t**)UVASYNC_MALLOC(sizeof(uvrpc_promise_t*) * count);
     if (!promises) {
         return UVASYNC_ERROR_NO_MEMORY;
     }
-    
+
+    /* One slot per task, so a timeout can tell a live task from a finished
+     * one instead of destroying promises tasks still hold. */
+    task_context_t** contexts =
+        (task_context_t**)UVASYNC_MALLOC(sizeof(task_context_t*) * count);
+    if (!contexts) {
+        UVASYNC_FREE(promises);
+        return UVASYNC_ERROR_NO_MEMORY;
+    }
+
     /* Create promises */
     for (int i = 0; i < count; i++) {
         promises[i] = uvrpc_promise_create(scheduler->ctx->loop);
+        contexts[i] = NULL;
         if (!promises[i]) {
             /* Cleanup created promises */
             for (int j = 0; j < i; j++) {
                 uvrpc_promise_destroy(promises[j]);
             }
+            UVASYNC_FREE(contexts);
             UVASYNC_FREE(promises);
             return UVASYNC_ERROR_NO_MEMORY;
         }
     }
 
-    /* Submit batch */
-    int ret = uvasync_submit_batch(scheduler, tasks, count, promises);
+    /* Submit one by one, keeping each task context. */
+    int ret = UVASYNC_OK;
+    for (int i = 0; i < count; i++) {
+        ret = submit_task(scheduler, tasks[i].fn, tasks[i].data,
+                          promises[i], &contexts[i]);
+        if (ret != UVASYNC_OK) {
+            break;
+        }
+    }
     if (ret != UVASYNC_OK) {
         for (int i = 0; i < count; i++) {
-            uvrpc_promise_destroy(promises[i]);
+            release_unwaited(promises[i], contexts[i]);
         }
+        UVASYNC_FREE(contexts);
         UVASYNC_FREE(promises);
         return ret;
     }
@@ -756,11 +914,16 @@ int uvasync_submit_batch_and_wait(
     ret = uvasync_scheduler_wait_all(scheduler, timeout_ms);
     if (ret != UVASYNC_OK) {
         for (int i = 0; i < count; i++) {
-            uvrpc_promise_destroy(promises[i]);
+            release_unwaited(promises[i], contexts[i]);
         }
+        UVASYNC_FREE(contexts);
         UVASYNC_FREE(promises);
         return ret;
     }
+
+    /* Every task completed, so every context slot was cleared by its
+     * completion callback. */
+    UVASYNC_FREE(contexts);
 
     /* Allocate result arrays */
     *results = (uint8_t**)UVASYNC_MALLOC(sizeof(uint8_t*) * count);
