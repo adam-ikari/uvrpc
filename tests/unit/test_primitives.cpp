@@ -473,6 +473,50 @@ TEST_F(Promises, AllRejectsWhenAnyPromiseRejects) {
     uvrpc_promise_destroy(b);
 }
 
+/* Once all() is rejected the combined promise can never change again, so the
+ * context must not wait for participants that may never report. Waiting is
+ * what leaked it: a promise that never settles never runs its callback, and
+ * the context was freed only by the last report. Detach first, then free --
+ * nothing may still point at the context afterwards. */
+TEST_F(Promises, AllDetachesRemainingParticipantsAfterRejection) {
+    auto* a = uvrpc_promise_create(&loop);
+    auto* b = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+
+    InitCombined();
+
+    uvrpc_promise_t* promises[] = {a, b};
+    ASSERT_EQ(uvrpc_promise_all(promises, 2, &combined, &loop), UVRPC_OK);
+
+    uvrpc_promise_callback_t all_callback = b->callback;
+
+    uvrpc_promise_reject(a, UVRPC_ERROR_NOT_FOUND, "missing");
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_rejected(&combined); }));
+
+    /* b never reported, yet the decision is already made. Its callback must be
+     * detached from the context that was just freed: a surviving data pointer
+     * is exactly the leak -- the context stays alive waiting for a promise
+     * that may never settle -- and a surviving callback would later call into
+     * freed memory. Assert directly, because both failure modes are silent in
+     * a normal build. */
+    EXPECT_EQ(b->callback_data, nullptr)
+        << "all() left a participant pointing at the context it freed";
+    EXPECT_NE(b->callback, all_callback)
+        << "all() left the participant's callback in place";
+
+    /* b settling afterwards must not reach the freed context. */
+    uvrpc_promise_resolve(b, (const uint8_t*)"bb", 2);
+    for (int i = 0; i < 10; i++) {
+        if (uv_run(&loop, UV_RUN_ONCE) == 0) break;
+    }
+    EXPECT_EQ(uvrpc_promise_is_fulfilled(b), 1);
+
+    FinishCombined();
+    uvrpc_promise_destroy(a);
+    uvrpc_promise_destroy(b);
+}
+
 TEST_F(Promises, AllSettledCompletesEvenWhenOneRejects) {
     auto* a = uvrpc_promise_create(&loop);
     auto* b = uvrpc_promise_create(&loop);

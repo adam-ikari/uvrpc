@@ -689,16 +689,15 @@ typedef struct promise_all_context {
     uvrpc_promise_t* combined;
     int total_count;
     int completed_count;
-    int rejected;
-    /* How many promises have not reported yet. Every one of them holds this
-     * pointer, so the context is freed only once the last one is done -- which
-     * is also what makes the early return on rejection safe. */
-    int remaining;
     uint8_t** results;
     size_t* result_sizes;
     /* One slot per input promise. Each callback receives &slots[i], so a
      * result lands at its input position instead of at callback arrival order. */
     promise_all_slot_t* slots;
+    /* A copy of the caller's array, not a pointer to it: the context has to
+     * reach every participant when it is released, and the caller's array has
+     * no reason to outlive the call. */
+    uvrpc_promise_t** participants;
     uv_loop_t* loop;
 } promise_all_context_t;
 
@@ -715,15 +714,15 @@ typedef struct {
     int participant_count;
 } promise_race_context_t;
 
-/* Stands in for on_promise_race_callback() once the race is over.
+/* Stands in for a combinator's callback once its context is about to go.
  *
  * Not NULL, deliberately. promise_async_callback() only runs its uv_unref()
  * for a handle whose callback is set, and a participant is uv_ref()'d the
  * moment it resolves or rejects. Replacing the callback with NULL instead of
- * with this would leave the loser with a ref that nobody ever drops, and a
- * loop with a referenced handle and nothing pending blocks forever in
+ * with this would leave the participant with a ref that nobody ever drops, and
+ * a loop with a referenced handle and nothing pending blocks forever in
  * uv_run(UV_RUN_ONCE) -- the next wait would hang rather than fail. */
-static void promise_race_noop(uvrpc_promise_t* promise, void* user_data) {
+static void promise_detached_noop(uvrpc_promise_t* promise, void* user_data) {
     (void)promise;
     (void)user_data;
 }
@@ -747,8 +746,29 @@ typedef struct promise_all_settled_context {
     uv_loop_t* loop;
 } promise_all_settled_context_t;
 
-/* Release a Promise.all() context and the result copies it holds. */
+/* Forward declaration: releasing the context has to detach the participants,
+ * and "is this still our callback?" can only be answered by comparing with the
+ * real function. */
+static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data);
+
+/* Release a Promise.all() context and the result copies it holds.
+ *
+ * Nothing may still point at the context when it goes, so every participant
+ * still running our callback is detached first. The callback is swapped to a
+ * no-op rather than NULL for the reason promise_detached_noop() documents: a
+ * settled participant holds a uv_ref() that only a non-NULL callback drops. A
+ * participant whose callback the caller replaced in the meantime is left
+ * alone -- it no longer points here. */
 static void promise_all_context_free(promise_all_context_t* ctx) {
+    for (int i = 0; i < ctx->total_count; i++) {
+        uvrpc_promise_t* participant = ctx->participants ? ctx->participants[i] : NULL;
+        if (participant && participant->callback == on_promise_all_callback
+            && participant->callback_data == &ctx->slots[i]) {
+            participant->callback = promise_detached_noop;
+            participant->callback_data = NULL;
+        }
+    }
+
     for (int i = 0; i < ctx->total_count; i++) {
         if (ctx->results && ctx->results[i]) {
             UVRPC_FREE(ctx->results[i]);
@@ -757,6 +777,7 @@ static void promise_all_context_free(promise_all_context_t* ctx) {
     if (ctx->results) UVRPC_FREE(ctx->results);
     if (ctx->result_sizes) UVRPC_FREE(ctx->result_sizes);
     if (ctx->slots) UVRPC_FREE(ctx->slots);
+    if (ctx->participants) UVRPC_FREE(ctx->participants);
     UVRPC_FREE(ctx);
 }
 
@@ -766,32 +787,21 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
     promise_all_context_t* ctx = slot->ctx;
     int index = slot->index;
 
-    /* Once one promise has rejected the combined one is already rejected, but
-     * this context still has to outlive the promises that have not reported
-     * yet -- they all hold this pointer. So every path below ends by counting
-     * one down, and the last one out frees. */
-    if (ctx->rejected) {
-        if (--ctx->remaining == 0) {
-            promise_all_context_free(ctx);
-        }
-        return;
-    }
-
-    /* Check if this promise rejected */
+    /* One rejection decides the combined promise for good, so release the
+     * context right away instead of counting the rest down. A participant that
+     * never settles never reports, and waiting for it leaked the context and
+     * every copied result: measured under valgrind, 120 bytes (56 direct, 64
+     * indirect) definitely lost, allocated by uvrpc_promise_all(). The free
+     * detaches the remaining participants first, so nothing points at the
+     * context afterwards -- see promise_all_context_free(). */
     if (uvrpc_promise_is_rejected(promise)) {
-        /* Mark as rejected and reject combined promise */
-        ctx->rejected = 1;
-
         const char* error = uvrpc_promise_get_error(promise);
         int32_t error_code = uvrpc_promise_get_error_code(promise);
         uvrpc_promise_reject(ctx->combined, error_code, error);
-
-        if (--ctx->remaining == 0) {
-            promise_all_context_free(ctx);
-        }
+        promise_all_context_free(ctx);
         return;
     }
-    
+
     /* Get result from fulfilled promise */
     uint8_t* result = NULL;
     size_t result_size = 0;
@@ -812,11 +822,10 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
             ctx->result_sizes[index] = result_size;
         }
     }
-    
+
     /* Increment completed count */
     int completed = ++ctx->completed_count;
-    --ctx->remaining;
-    
+
     /* If all completed, resolve combined promise */
     if (completed == ctx->total_count) {
         /* Create combined result: array of all results */
@@ -824,15 +833,15 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
         for (int i = 0; i < ctx->total_count; i++) {
             total_size += ctx->result_sizes[i];
         }
-        
+
         uint8_t* combined_result = UVRPC_MALLOC(total_size);
         if (combined_result) {
             uint8_t* ptr = combined_result;
-            
+
             /* Write count */
             memcpy(ptr, &ctx->total_count, sizeof(int));
             ptr += sizeof(int);
-            
+
             /* Write result sizes and data */
             for (int i = 0; i < ctx->total_count; i++) {
                 memcpy(ptr, &ctx->result_sizes[i], sizeof(size_t));
@@ -842,13 +851,13 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
                     ptr += ctx->result_sizes[i];
                 }
             }
-            
+
             uvrpc_promise_resolve(ctx->combined, combined_result, total_size);
             UVRPC_FREE(combined_result);
         } else {
             uvrpc_promise_reject(ctx->combined, UVRPC_ERROR_NO_MEMORY, "Failed to allocate combined result");
         }
-        
+
         /* Cleanup context */
         promise_all_context_free(ctx);
     }
@@ -869,24 +878,27 @@ int uvrpc_promise_all(uvrpc_promise_t** promises, int count, uvrpc_promise_t* co
     ctx->combined = combined;
     ctx->total_count = count;
     ctx->completed_count = 0;
-    ctx->rejected = 0;
-    ctx->remaining = count;
     ctx->loop = loop;
     ctx->results = NULL;
     ctx->result_sizes = NULL;
     ctx->slots = NULL;
+    ctx->participants = NULL;
 
     /* Allocate result arrays */
     ctx->results = (uint8_t**)UVRPC_MALLOC(count * sizeof(uint8_t*));
     ctx->result_sizes = (size_t*)UVRPC_MALLOC(count * sizeof(size_t));
     ctx->slots = (promise_all_slot_t*)UVRPC_MALLOC(count * sizeof(promise_all_slot_t));
-    if (!ctx->results || !ctx->result_sizes || !ctx->slots) {
+    ctx->participants = (uvrpc_promise_t**)UVRPC_MALLOC(count * sizeof(uvrpc_promise_t*));
+    if (!ctx->results || !ctx->result_sizes || !ctx->slots || !ctx->participants) {
         if (ctx->results) UVRPC_FREE(ctx->results);
         if (ctx->result_sizes) UVRPC_FREE(ctx->result_sizes);
         if (ctx->slots) UVRPC_FREE(ctx->slots);
+        if (ctx->participants) UVRPC_FREE(ctx->participants);
         UVRPC_FREE(ctx);
         return UVRPC_ERROR_NO_MEMORY;
     }
+
+    memcpy(ctx->participants, promises, count * sizeof(uvrpc_promise_t*));
     
     memset(ctx->results, 0, count * sizeof(uint8_t*));
     memset(ctx->result_sizes, 0, count * sizeof(size_t));
@@ -960,15 +972,15 @@ static void on_promise_race_callback(uvrpc_promise_t* promise, void* user_data) 
          * nothing crashes and the block is small.
          *
          * Detaching is what makes freeing here sound. Each participant is
-         * swapped to promise_race_noop() *only* where it is still running this
-         * race's callback -- same callback, same context -- so a callback the
-         * caller installed afterwards is left untouched, and nothing that
+         * swapped to promise_detached_noop() *only* where it is still running
+         * this race's callback -- same callback, same context -- so a callback
+         * the caller installed afterwards is left untouched, and nothing that
          * points at this context survives the free. */
         for (int i = 0; i < ctx->participant_count; i++) {
             uvrpc_promise_t* participant = ctx->participants[i];
             if (participant && participant->callback == on_promise_race_callback
                 && participant->callback_data == ctx) {
-                participant->callback = promise_race_noop;
+                participant->callback = promise_detached_noop;
                 participant->callback_data = NULL;
             }
         }

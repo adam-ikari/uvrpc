@@ -25,3 +25,8 @@ async-user-data|uvasync.c|ctx->user_data = user_data;|(void)user_data;|UVRPCAsyn
 
 # Raising the limit must wake the waiters the new permits cover.
 sem-set-permits-wake|uvrpc_primitives.c|if (permits > previous && semaphore->waiter_head) {|if (permits < previous && semaphore->waiter_head) {|Promises.SemaphoreSetPermitsResizesAndWakesWaiters
+
+# all() must detach the participants it is about to stop owning. Without the
+# detach they keep pointing at a freed context, and a never-settling one keeps
+# the context alive forever.
+all-detach|uvrpc_primitives.c|if (participant && participant->callback == on_promise_all_callback|if (0 && participant->callback == on_promise_all_callback|Promises.AllDetachesRemainingParticipantsAfterRejection
