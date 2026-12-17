@@ -54,6 +54,7 @@ add_executable(uvrpc_integration_tests
     unit/test_client_concurrency.cpp
     unit/test_client_guards.cpp
     unit/test_server_stats.cpp
+    unit/test_server_response.cpp
 )
 
 # Link against UVRPC library

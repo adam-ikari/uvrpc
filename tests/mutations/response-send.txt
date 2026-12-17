@@ -1,0 +1,7 @@
+# Targeted mutation set for uvrpc_response_send().
+# Run with: tests/run_mutation_control.sh <build-dir> tests/mutations/response-send.txt
+
+# The response must carry the request's own msgid: the client matches an
+# answer to its pending slot by it, so a shifted id leaves the caller waiting
+# and its callback never runs.
+response-send-msgid|uvrpc_server.c|int uvrpc_response_send(uvrpc_request_t* req, const uint8_t* result, size_t result_size) {|int uvrpc_response_send(uvrpc_request_t* req, const uint8_t* result, size_t result_size) { req->msgid++;|UVRPCResponseSendTest.DeliversTheHandlersPayloadAndCountsTheResponse
