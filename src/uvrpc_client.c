@@ -128,6 +128,25 @@ static void pending_slot_release(uvrpc_client_t* client, uint32_t idx,
     cleanup_pending_callback(pending);
 }
 
+/* Undo the slots a refused batch registered. The caller is told the batch
+ * failed, so none of it may stay registered: a slot left behind is held until a
+ * response -- or forever, on a transport that loses one. Keyed by msgid, so a
+ * slot a response already completed (and a later call reused) is left alone. */
+static int call_batch_refuse(uvrpc_client_t* client, uint32_t* sent,
+                             uint32_t* stack_sent, int registered, int error) {
+    for (int i = registered - 1; i >= 0; i--) {
+        uint32_t idx = sent[i] & (client->max_pending_callbacks - 1);
+        pending_callback_t* pending = client->pending_callbacks[idx];
+        if (pending && pending->msgid == sent[i]) {
+            pending_slot_release(client, idx, pending);
+        }
+    }
+    if (sent != stack_sent) {
+        uvrpc_free(sent);
+    }
+    return error;
+}
+
 /* Monotonic milliseconds, same clock the async layer and uvasync use. Only
  * ever compared against a stored deadline, so it does not have to be the
  * libuv clock. */
@@ -965,6 +984,11 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
         return UVRPC_ERROR_INVALID_PARAM;
     }
 
+    /* Entries registered and sent so far. A refusal after the first one has to
+     * undo all of them: the caller is told the batch failed, so nothing of it
+     * may stay in flight or hold a slot. */
+    int registered = 0;
+
     /* Check concurrency limit. Expired slots are reclaimed first, exactly as
      * the single-call path does: without the sweep an expired request still
      * counted against the quota and the whole batch was refused with
@@ -990,7 +1014,16 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
         }
     }
 
-    /* Send all requests */
+    /* Send all requests. The entries this call registered, oldest first, so a
+     * refusal partway can release exactly them -- never a slot a response
+     * already completed and a later call reused. */
+    uint32_t sent_msgids[64];
+    uint32_t* sent = count <= 64 ? sent_msgids
+                                : (uint32_t*)uvrpc_alloc(sizeof(uint32_t) * count);
+    if (!sent) {
+        return UVRPC_ERROR_NO_MEMORY;
+    }
+
     for (int i = 0; i < count; i++) {
 
         /* Generate message ID */
@@ -1003,7 +1036,7 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
         int encode_status = uvrpc_encode_request(msgid, methods[i], params_array[i],
                                                   params_sizes[i], &req_data, &req_size);
         if (encode_status != UVRPC_OK) {
-            return encode_status;
+            return call_batch_refuse(client, sent, sent_msgids, registered, encode_status);
         }
 
         /* Register callback. No sweep here: the pre-flight pass above already
@@ -1013,7 +1046,7 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
             pending_callback_t* pending = uvrpc_calloc(1, sizeof(pending_callback_t));
             if (!pending) {
                 uvrpc_free_encoded(req_data);
-                return UVRPC_ERROR_NO_MEMORY;
+                return call_batch_refuse(client, sent, sent_msgids, registered, UVRPC_ERROR_NO_MEMORY);
             }
 
             /* Direct indexing with bitmask - O(1). A live entry here means the
@@ -1023,7 +1056,7 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
             if (client->pending_callbacks[idx] != NULL) {
                 uvrpc_free(pending);
                 uvrpc_free_encoded(req_data);
-                return UVRPC_ERROR_CALLBACK_LIMIT;
+                return call_batch_refuse(client, sent, sent_msgids, registered, UVRPC_ERROR_CALLBACK_LIMIT);
             }
 
             pending->msgid = (uint32_t)msgid;
@@ -1048,14 +1081,17 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
                                          client->pending_callbacks[idx]);
                 }
                 uvrpc_free_encoded(req_data);
-                return (send_err == UVBUS_ERROR_BUFFER_FULL) ? UVRPC_ERROR_TRANSPORT_BUSY
-                                                             : UVRPC_ERROR_TRANSPORT;
+                return call_batch_refuse(client, sent, sent_msgids, registered, (send_err == UVBUS_ERROR_BUFFER_FULL) ? UVRPC_ERROR_TRANSPORT_BUSY : UVRPC_ERROR_TRANSPORT);
             }
         }
 
+        if (callbacks[i]) {
+            sent[registered++] = msgid;
+        }
         uvrpc_free_encoded(req_data);
     }
 
+    if (sent != sent_msgids) uvrpc_free(sent);
     return UVRPC_OK;
 }
 

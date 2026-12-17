@@ -343,6 +343,13 @@ static void case_batch(uv_loop_t* loop, uv_timer_t* timer, int port) {
                                          2),
                  UVRPC_ERROR_CALLBACK_LIMIT,
                  "a batch that cannot register every slot is refused");
+        /* The refusal must leave the client as it found it. The batch's first
+         * entry is already registered and sent when the second one collides,
+         * so without a rollback the caller is told the whole batch failed
+         * while one of its slots stays taken until a response -- or forever
+         * on a transport that loses the response. */
+        check_eq(uvrpc_client_get_pending_count(wide), RING_SLOTS - 1,
+                 "the refused batch returned the slot it had taken");
         drain(loop, timer);
         check_eq(uvrpc_client_get_pending_count(wide), 0, "wide client drained");
         uvrpc_client_free(wide);
