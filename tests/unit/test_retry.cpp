@@ -79,7 +79,11 @@ protected:
             if (uv_run(&loop, UV_RUN_ONCE) == 0) break;
         }
         uvbus_loop_registry_free(registry);
-        uv_loop_close(&loop);
+        /* Checked, not ignored: "the loop is closable" is exactly what the
+         * retry tests claim, and uv_loop_close() is the only observer of a
+         * leaked handle. It used to return UV_EBUSY here after any retry and
+         * nothing noticed, because the return value was dropped. */
+        EXPECT_EQ(0, uv_loop_close(&loop));
     }
 
     static void handler(uvrpc_request_t* req, void* ctx) {
