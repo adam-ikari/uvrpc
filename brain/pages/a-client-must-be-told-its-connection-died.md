@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [client, transport, uvbus, lifecycle, error-reporting]
 created: "2026-10-17T18:22:59"
-updated: "2026-12-16T12:40:37"
+updated: "2026-12-17T17:12:22"
 ---
 
 <!-- compiled_truth -->
@@ -80,4 +80,10 @@ Regression matrix (each half is load-bearing, neither is optional): revert only 
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [a-client-must-be-told-its-connection-died]
+
+- time: 2026-12-17T17:12:22
+  kind: note
+  summary: "本轮修掉了「Deliberately not done」里留的 uvbus 层缺陷：对端消失后 transport->is_connected 仍为 1，uvbus_is_connected() 说已连接，uvbus_send() 在 INPROC/SAMELOOP 丢弃帧、在 TCP/IPC 写半关闭连接，却都返回 UVBUS_OK。INPROC/SAMELOOP 在服务端 detach 循环里清客户端 transport 的标志；TCP/IPC 在客户端读到 EOF 时清。新增 UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess（四种传输，UDP 因无连接例外），四条变异各自变红。"
+  source: "tests/unit/test_uvbus.cpp + tests/mutations/default.txt（4 条 peer-gone 变异）"
   affects: [a-client-must-be-told-its-connection-died]
