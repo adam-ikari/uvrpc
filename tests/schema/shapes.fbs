@@ -9,10 +9,17 @@ namespace sh;
  * response was read by casting the raw vector to <type>* (only correct on a
  * little-endian host, with a -Wincompatible-pointer-types warning). Both are
  * shape-dependent, so this schema exercises int32, double and bool vectors
- * next to the string and table vectors.
+ * next to the string and table vectors, and an enum vector -- the one
+ * element type that is neither primitive nor table, so flatcc names its
+ * vector type after the enum rather than after a flatbuffers_<T> typedef.
  *
  * Built by generated_shapes_test.
  */
+
+enum Level:byte {
+    LOW = 0,
+    HIGH = 1
+}
 
 table Item {
     label: string;
@@ -20,6 +27,7 @@ table Item {
 }
 
 table ShapesRequest {
+    levels: [Level];
     values: [int32];
     scores: [double];
     flags: [bool];
@@ -28,6 +36,7 @@ table ShapesRequest {
 }
 
 table ShapesResponse {
+    levels: [Level];
     values: [int32];
     scores: [double];
     flags: [bool];

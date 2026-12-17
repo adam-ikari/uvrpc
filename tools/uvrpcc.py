@@ -219,6 +219,12 @@ class RPCParser:
                     flatcc_vec_type = '{}_{}'.format(ns, base)
                 elif is_string_array:
                     flatcc_vec_type = 'flatbuffers_string'
+                elif base in self.enum_names:
+                    # An enum is not a primitive: flatcc names its vector type
+                    # after the enum ({ns}_{E}_vec_t), so 'flatbuffers_' + base
+                    # named a typedef that does not exist and the generated
+                    # file did not compile.
+                    flatcc_vec_type = '{}_{}'.format(ns, base)
                 else:
                     flatcc_vec_type = scalar_vec_names.get(base, 'flatbuffers_' + base)
 

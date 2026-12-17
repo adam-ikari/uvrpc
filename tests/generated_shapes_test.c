@@ -47,6 +47,7 @@ uvrpc_error_t uvrpc_shapeservice_handle_request(const char* method_name,
 
     sh_ShapesRequest_table_t in = sh_ShapesRequest_as_root(request);
 
+    sh_Level_vec_t levels = sh_ShapesRequest_levels(in);
     flatbuffers_int32_vec_t values = sh_ShapesRequest_values(in);
     flatbuffers_double_vec_t scores = sh_ShapesRequest_scores(in);
     flatbuffers_uint8_vec_t flags = sh_ShapesRequest_flags(in);
@@ -57,7 +58,22 @@ uvrpc_error_t uvrpc_shapeservice_handle_request(const char* method_name,
     flatcc_builder_init(&builder);
     sh_ShapesResponse_start_as_root(&builder);
 
-    size_t n = flatbuffers_vec_len(values);
+    size_t n = flatbuffers_vec_len(levels);
+    if (n > 0) {
+        sh_Level_enum_t* flipped = malloc(n * sizeof(*flipped));
+        if (!flipped) {
+            flatcc_builder_clear(&builder);
+            return UVRPC_ERROR_NO_MEMORY;
+        }
+        for (size_t i = 0; i < n; i++) {
+            flipped[i] = sh_Level_vec_at(levels, i) == sh_Level_LOW ? sh_Level_HIGH
+                                                                   : sh_Level_LOW;
+        }
+        sh_ShapesResponse_levels_create(&builder, flipped, n);
+        free(flipped);
+    }
+
+    n = flatbuffers_vec_len(values);
     if (n > 0) {
         int32_t* doubled = malloc(n * sizeof(*doubled));
         if (!doubled) {
@@ -176,6 +192,7 @@ int main(void) {
 
     /* --- _sync: every shape in one round trip ------------------------ */
     {
+        sh_Level_enum_t levels[3] = { sh_Level_LOW, sh_Level_HIGH, sh_Level_HIGH };
         int32_t values[3] = { 7, -3, 42 };
         double scores[2] = { 1.5, 2.25 };
         bool flags[2] = { false, true };
@@ -183,6 +200,7 @@ int main(void) {
         sh_Item_t items[2] = { make_item("bolt", 12), make_item("nut", 7) };
 
         sh_ShapesRequest_t request = {
+            .levels = levels, .levels_size = 3,
             .values = values, .values_size = 3,
             .scores = scores, .scores_size = 2,
             .flags = flags, .flags_size = 2,
@@ -197,6 +215,13 @@ int main(void) {
 
         /* Read after _sync() returned: these are copies, so a truncated or
          * byte-swapped vector shows up as a wrong value, not as a crash. */
+        check("enum vector keeps all three elements",
+              response.levels_size == 3 && response.levels);
+        check("enum vector values survive the round trip",
+              response.levels_size == 3 &&
+              response.levels[0] == sh_Level_HIGH &&
+              response.levels[1] == sh_Level_LOW &&
+              response.levels[2] == sh_Level_LOW);
         check("int32 vector keeps all three elements",
               response.values_size == 3 && response.values);
         check("int32 vector values survive the round trip",
@@ -222,6 +247,7 @@ int main(void) {
 
         uvrpc_shapeservice_Echo_response_free(&response);
         check("response_free clears every vector",
+              response.levels == NULL && response.levels_size == 0 &&
               response.values == NULL && response.values_size == 0 &&
               response.scores == NULL && response.scores_size == 0 &&
               response.flags == NULL && response.flags_size == 0 &&
@@ -238,6 +264,7 @@ int main(void) {
                                                          &request, CALL_TIMEOUT_MS);
         check("empty request returns UVRPC_OK", ret == UVRPC_OK);
         check("empty vectors arrive as NULL with size 0",
+              response.levels == NULL && response.levels_size == 0 &&
               response.values == NULL && response.values_size == 0 &&
               response.scores == NULL && response.scores_size == 0 &&
               response.flags == NULL && response.flags_size == 0 &&
