@@ -1,0 +1,120 @@
+"""Parser contracts pinned on the schemas that ship.
+
+The C tests compile generated output for a service or two; nothing runs the
+parser over the whole schema/ directory. A regression that drops a field, reads
+a service out of a comment, or forgets the oneway attribute would therefore
+stay invisible until someone regenerates that particular schema by hand. These
+tests are cheap enough to run on every change.
+
+Run from the repository root:  python3 -m pytest tests/python -q
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+from uvrpcc import RPCParser  # noqa: E402  (path has to be set up first)
+
+SCHEMAS = sorted((ROOT / 'schema').glob('*.fbs'))
+
+
+def parse(path):
+    return RPCParser(str(path)).parse()
+
+
+def write_schema(tmp_path, text):
+    path = tmp_path / 'probe.fbs'
+    path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize('schema', SCHEMAS, ids=lambda p: p.stem)
+def test_every_shipped_schema_parses(schema):
+    data = parse(schema)
+    assert data['namespace'], 'a schema without a namespace names nothing'
+    for service in data['services']:
+        assert service['name']
+        for method in service['methods']:
+            assert method['name'] and method['request'] and method['response']
+
+
+def test_block_comment_is_not_a_service():
+    # schema/rpc_api.fbs documents the syntax with "rpc_service ServiceName {"
+    # inside a block comment. Before comments were stripped first, that was
+    # parsed as a real service whose generated code could not compile.
+    names = [s['name'] for s in parse(ROOT / 'schema/rpc_api.fbs')['services']]
+    assert names == ['MathService', 'UserService', 'EchoService']
+
+
+def test_oneway_comes_from_the_attribute_not_the_response_name():
+    # Every LogService method returns EmptyResponse and is oneway; the shop's
+    # Record also returns EmptyResponse and is oneway, while History is not.
+    # Reading oneway off the response table name cannot tell those apart.
+    log = parse(ROOT / 'schema/log_service.fbs')
+    assert log['services']
+    assert all(m['is_oneway'] for s in log['services'] for m in s['methods'])
+
+    shop = {
+        m['name']: m['is_oneway']
+        for s in parse(ROOT / 'schema/shop.fbs')['services']
+        for m in s['methods']
+    }
+    assert shop['Record'] is True
+    assert shop['History'] is False
+
+
+def test_enum_field_uses_the_flatcc_suffix():
+    # flatcc 0.6 spells an enum field log_LogLevel_enum_t; a bare LogLevel_t is
+    # the pre-fix spelling and does not exist in the generated header.
+    tables = parse(ROOT / 'schema/log_service.fbs')['tables']
+    level = [f for f in tables['LogEntry'] if f['name'] == 'level']
+    assert level and level[0]['type'] == 'log_LogLevel_enum_t'
+
+
+def test_fields_on_one_line_all_survive(tmp_path):
+    # A field ends at ';', not at a newline: this table used to lose b.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table T { a: int; b: string; }\n'
+        'table R { ok: bool; }\n'
+        'rpc_service S { M(T):R; }\n',
+    )
+    fields = [f['name'] for f in parse(schema)['tables']['T']]
+    assert fields == ['a', 'b']
+
+
+def test_forward_declared_table_and_enum_resolve(tmp_path):
+    # Names are collected before any field is parsed, so a table may reference
+    # a table or enum declared after it.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table First { later: Later; kind: Kind; }\n'
+        'enum Kind:byte { A = 0 }\n'
+        'table Later { value: int; }\n'
+        'table Resp { ok: bool; }\n'
+        'rpc_service S { M(First):Resp; }\n',
+    )
+    fields = {f['name']: f['type'] for f in parse(schema)['tables']['First']}
+    assert fields['later'] == 'probe_Later_t'
+    assert fields['kind'] == 'probe_Kind_enum_t'
+
+
+def test_struct_array_element_with_array_field_is_refused(tmp_path):
+    # Only scalar and string elements have a copy path; an array inside one
+    # would alias the response buffer, so the parser refuses it up front.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Item { tags: [string]; }\n'
+        'table Req { items: [Item]; }\n'
+        'table Resp { ok: bool; }\n'
+        'rpc_service S { M(Req):Resp; }\n',
+    )
+    with pytest.raises(ValueError, match='arrays inside a struct-array element'):
+        parse(schema)

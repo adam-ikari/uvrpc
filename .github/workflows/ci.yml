@@ -37,7 +37,12 @@ jobs:
       # unnoticed. Installing it makes "the generated code builds and passes"
       # a gate instead of a claim about someone's workstation.
       - name: Install codegen dependencies
-        run: python3 -m pip install --quiet --disable-pip-version-check jinja2
+        run: python3 -m pip install --quiet --disable-pip-version-check jinja2 pytest
+
+      # The parser feeds every generated file, but the C tests only compile a
+      # service or two. tests/python pins its contracts on all shipped schemas.
+      - name: Run codegen parser tests
+        run: python3 -m pytest tests/python -q
 
       - name: Configure
         run: |
