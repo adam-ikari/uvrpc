@@ -203,15 +203,17 @@ static int sameloop_connect(void* impl_ptr, const char* address) {
     client->recv_cb = transport->recv_cb;
     client->callback_ctx = transport->recv_ctx;
 
-    transport->is_connected = 1;
-
-    /* Register client with server for broadcast support */
+    /* Register client with server for broadcast support. The capacity check
+     * comes before the transport reports a connection: it used to follow the
+     * assignment, so a refused connect left is_connected set with no client
+     * in the table behind it. */
     if (server->client_count >= SAMELOOP_MAX_CLIENTS) {
         uvrpc_free(client);
         transport->impl.sameloop_client = NULL;
         uvbus_loop_registry_release(transport->registry);
         return UVBUS_ERROR_MAX_CLIENTS;
     }
+    transport->is_connected = 1;
     server->clients[server->client_count] = client;
     server->client_count++;
 

@@ -30,3 +30,8 @@ sem-set-permits-wake|uvrpc_primitives.c|if (permits > previous && semaphore->wai
 # detach they keep pointing at a freed context, and a never-settling one keeps
 # the context alive forever.
 all-detach|uvrpc_primitives.c|if (participant && participant->callback == on_promise_all_callback|if (0 && participant->callback == on_promise_all_callback|Promises.AllDetachesRemainingParticipantsAfterRejection
+
+# The capacity refusal must come before the transport reports a connection:
+# setting is_connected first left uvbus_is_connected() true with no client in
+# the table behind it.
+sameloop-capacity-connected|uvbus_transport_sameloop.c|        return UVBUS_ERROR_MAX_CLIENTS;|        transport->is_connected = 1; return UVBUS_ERROR_MAX_CLIENTS;|UVBUSTest.SameloopConnectAtCapacityDoesNotReportConnected

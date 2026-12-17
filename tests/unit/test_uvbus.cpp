@@ -196,6 +196,75 @@ TEST_F(UVBUSTest, SetEmptyAddress) {
     uvbus_config_free(config);
 }
 
+/* A failed connect must not leave the transport claiming it succeeded.
+ *
+ * SAMELOOP keeps a fixed table of 64 clients (SAMELOOP_MAX_CLIENTS in the
+ * transport). The 65th connect reports UVBUS_ERROR_MAX_CLIENTS, but it set
+ * is_connected before checking the table, so uvbus_is_connected() answered 1
+ * for a transport with no client registered behind it -- and uvbus_client_send
+ * then passed its own connected check only to fail deeper down.
+ *
+ * The capacity is the transport's private constant, so the test fills the
+ * table until it refuses instead of hard-coding how big it is. */
+TEST_F(UVBUSTest, SameloopConnectAtCapacityDoesNotReportConnected) {
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+    ASSERT_NE(registry, nullptr);
+
+    uvbus_config_t* server_config = uvbus_config_new();
+    ASSERT_NE(server_config, nullptr);
+    uvbus_config_set_loop(server_config, &loop);
+    uvbus_config_set_loop_registry(server_config, registry);
+    uvbus_config_set_address(server_config, "sameloop://capacity");
+    uvbus_config_set_transport(server_config, UVBUS_TRANSPORT_SAMELOOP);
+    uvbus_t* server = uvbus_server_new(server_config);
+    uvbus_config_free(server_config);
+    ASSERT_NE(server, nullptr);
+    ASSERT_EQ(uvbus_listen(server), UVBUS_OK);
+
+    auto make_client = [&]() -> uvbus_t* {
+        uvbus_config_t* config = uvbus_config_new();
+        if (!config) return nullptr;
+        uvbus_config_set_loop(config, &loop);
+        uvbus_config_set_loop_registry(config, registry);
+        uvbus_config_set_address(config, "sameloop://capacity");
+        uvbus_config_set_transport(config, UVBUS_TRANSPORT_SAMELOOP);
+        uvbus_t* client = uvbus_client_new(config);
+        uvbus_config_free(config);
+        return client;
+    };
+
+    enum { kMaxTracked = 256 };
+    uvbus_t* connected[kMaxTracked];
+    int connected_count = 0;
+    uvbus_t* refused = nullptr;
+
+    for (int i = 0; i < kMaxTracked; i++) {
+        uvbus_t* client = make_client();
+        ASSERT_NE(client, nullptr) << i;
+        uvbus_error_t err = uvbus_connect(client);
+        if (err == UVBUS_OK) {
+            ASSERT_TRUE(uvbus_is_connected(client)) << i;
+            connected[connected_count++] = client;
+            continue;
+        }
+        EXPECT_EQ(err, UVBUS_ERROR_MAX_CLIENTS);
+        /* The transport refused; it must not claim a connection exists. */
+        EXPECT_FALSE(uvbus_is_connected(client));
+        refused = client;
+        break;
+    }
+
+    ASSERT_NE(refused, nullptr) << "the transport never refused a connect";
+    ASSERT_EQ(connected_count, 64) << "SAMELOOP_MAX_CLIENTS changed; update the pin";
+
+    uvbus_free(refused);
+    for (int i = 0; i < connected_count; i++) {
+        uvbus_free(connected[i]);
+    }
+    uvbus_free(server);
+    uvbus_loop_registry_free(registry);
+}
+
 /* The TLS setter is the gate that keeps a no-TLS build from marking a config
  * as encrypted: the transports trust tls_enabled, and the implementation behind
  * it is a stub in that build. It is also the documented way to turn TLS back
