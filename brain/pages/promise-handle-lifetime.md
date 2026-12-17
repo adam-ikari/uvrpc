@@ -5,7 +5,7 @@ category: concept
 status: active
 tags: [libuv, promise, memory-safety, valgrind, testing]
 created: "2026-10-11T04:13:02"
-updated: "2026-12-16T13:22:30"
+updated: "2026-12-17T08:42:24"
 ---
 
 <!-- compiled_truth -->
@@ -64,4 +64,10 @@ Each defect was reinjected to verify the gate (reinject → run ctest → confir
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [promise-handle-lifetime]
+
+- time: 2026-12-17T08:42:24
+  kind: evidence
+  summary: "all() 与 race 同规：上下文释放前先摘除仍指向它的参与者。旧实现按 remaining 倒数，永不 settle 的参与者把 ctx 和已拷贝结果永久钉住；valgrind 实测 120 bytes（56 direct + 64 indirect）definitely lost，修复后 0。摘除用 no-op 并清空 callback_data，default.txt 的 all-detach 变异守住该断言。"
+  source: 8d487ce
   affects: [promise-handle-lifetime]
