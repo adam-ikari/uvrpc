@@ -337,7 +337,16 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
          * layer a connect outcome. This call may release the client and the
          * transport, so nothing below may run for it. */
         if (!transport->is_server) {
-            tls_report_connect_failed(transport, client);
+            if (!transport->is_connected) {
+                tls_report_connect_failed(transport, client);
+                return;
+            }
+            /* The peer closed our connection. Clear the flag the send path
+             * reads, or the next send is written into a half-closed socket and
+             * reported as UVBUS_OK. A connected TLS client must not go through
+             * tls_report_connect_failed(): it would report the connect a second
+             * time, as a failure. */
+            transport->is_connected = 0;
             return;
         }
 

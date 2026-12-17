@@ -230,6 +230,11 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
              * so the connection stayed counted, and stayed counted for good. */
             client->parent_transport = NULL;
             uv_close((uv_handle_t*)&client->pipe_handle, on_ipc_client_closed);
+        } else {
+            /* The peer closed our connection. Clear the flag the send path
+             * reads, or the next send is written into a half-closed pipe and
+             * reported as UVBUS_OK. */
+            transport->is_connected = 0;
         }
         return;
     }

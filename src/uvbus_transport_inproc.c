@@ -380,9 +380,15 @@ static void inproc_disconnect(void* impl_ptr) {
                  * read. */
                 uvbus_transport_t* client_transport =
                     (uvbus_transport_t*)client->client_transport;
-                if (client_transport && client_transport->conn_close_cb) {
-                    client_transport->conn_close_cb(client,
-                                                    client_transport->conn_close_ctx);
+                if (client_transport) {
+                    if (client_transport->conn_close_cb) {
+                        client_transport->conn_close_cb(client,
+                                                        client_transport->conn_close_ctx);
+                    }
+                    /* The connection this flag describes is over: without
+                     * this, uvbus_is_connected() kept saying yes and
+                     * inproc_send() dropped the frame yet returned UVBUS_OK. */
+                    client_transport->is_connected = 0;
                 }
                 client->is_active = 0;
                 client->server_endpoint = NULL;  /* detach; endpoint is going away */

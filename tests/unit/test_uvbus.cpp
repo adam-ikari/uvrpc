@@ -265,6 +265,109 @@ TEST_F(UVBUSTest, SameloopConnectAtCapacityDoesNotReportConnected) {
     uvbus_loop_registry_free(registry);
 }
 
+/* A send to a peer that is gone must not report success.
+ *
+ * When the server is freed, every transport detaches or closes its clients and
+ * tells the layer above (that report is what client_sees_close pins). The
+ * transport's own is_connected flag was left alone, though: uvbus_is_connected()
+ * kept answering 1, and a send to the departed peer walked into the transport
+ * and returned UVBUS_OK -- INPROC and SAMELOOP had no endpoint/callback left
+ * and dropped the frame, the socket transports wrote into a half-closed
+ * connection. Success for a frame nobody can receive is the same lie as a
+ * connection flag that outlives its connection.
+ *
+ * UDP is absent on purpose: it has no connection to lose, so there is no close
+ * to observe and a datagram to a departed peer is indistinguishable from one
+ * that arrives. */
+TEST_F(UVBUSTest, SendAfterPeerGoneDoesNotReportSuccess) {
+    struct Case {
+        uvbus_transport_type_t type;
+        const char* label;
+    };
+    const Case cases[] = {
+        {UVBUS_TRANSPORT_INPROC, "INPROC"},
+        {UVBUS_TRANSPORT_SAMELOOP, "SAMELOOP"},
+        {UVBUS_TRANSPORT_TCP, "TCP"},
+        {UVBUS_TRANSPORT_IPC, "IPC"},
+    };
+
+    for (const Case& c : cases) {
+        uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+        ASSERT_NE(registry, nullptr) << c.label;
+
+        char address[200];
+        char ipc_path[128] = {0};
+        if (c.type == UVBUS_TRANSPORT_TCP) {
+            int port = acceptance_free_port();
+            ASSERT_GT(port, 0) << c.label;
+            snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+        } else if (c.type == UVBUS_TRANSPORT_IPC) {
+            snprintf(ipc_path, sizeof(ipc_path), "/tmp/uvrpc_peer_gone_%d.sock",
+                     static_cast<int>(getpid()));
+            unlink(ipc_path);
+            snprintf(address, sizeof(address), "ipc://%s", ipc_path);
+        } else if (c.type == UVBUS_TRANSPORT_INPROC) {
+            snprintf(address, sizeof(address), "inproc://peer_gone");
+        } else {
+            snprintf(address, sizeof(address), "sameloop://peer_gone");
+        }
+
+        uvbus_config_t* server_config = uvbus_config_new();
+        ASSERT_NE(server_config, nullptr) << c.label;
+        uvbus_config_set_loop(server_config, &loop);
+        uvbus_config_set_loop_registry(server_config, registry);
+        uvbus_config_set_address(server_config, address);
+        uvbus_config_set_transport(server_config, c.type);
+        uvbus_t* server = uvbus_server_new(server_config);
+        uvbus_config_free(server_config);
+        ASSERT_NE(server, nullptr) << c.label;
+        ASSERT_EQ(uvbus_listen(server), UVBUS_OK) << c.label;
+
+        uvbus_config_t* client_config = uvbus_config_new();
+        ASSERT_NE(client_config, nullptr) << c.label;
+        uvbus_config_set_loop(client_config, &loop);
+        uvbus_config_set_loop_registry(client_config, registry);
+        uvbus_config_set_address(client_config, address);
+        uvbus_config_set_transport(client_config, c.type);
+        uvbus_t* client = uvbus_client_new(client_config);
+        uvbus_config_free(client_config);
+        ASSERT_NE(client, nullptr) << c.label;
+        ASSERT_EQ(uvbus_connect(client), UVBUS_OK) << c.label;
+
+        /* TCP/IPC finish the connect from the loop; the in-process pair does it
+         * on the spot. */
+        for (int i = 0; i < 500 && !uvbus_is_connected(client); i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+            usleep(1000);
+        }
+        ASSERT_TRUE(uvbus_is_connected(client)) << c.label;
+
+        uvbus_free(server);
+
+        /* Socket transports learn about the close from the loop, so give the
+         * EOF a bounded chance to arrive. */
+        for (int i = 0; i < 500 && uvbus_is_connected(client); i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+            usleep(1000);
+        }
+        EXPECT_FALSE(uvbus_is_connected(client))
+            << c.label << ": the peer is gone but the transport still reports connected";
+
+        uvbus_error_t err = uvbus_send(client, reinterpret_cast<const uint8_t*>("ping"), 5);
+        EXPECT_NE(err, UVBUS_OK)
+            << c.label << ": a send to a departed peer reported success";
+
+        uvbus_free(client);
+        for (int i = 0; i < 20; i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+        }
+        uvbus_loop_registry_free(registry);
+        if (ipc_path[0]) {
+            unlink(ipc_path);
+        }
+    }
+}
+
 /* The TLS setter is the gate that keeps a no-TLS build from marking a config
  * as encrypted: the transports trust tls_enabled, and the implementation behind
  * it is a stub in that build. It is also the documented way to turn TLS back

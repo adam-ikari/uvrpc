@@ -257,9 +257,15 @@ static void sameloop_disconnect(void* impl_ptr) {
                  * later call was handed to sameloop_send() with nowhere to go. */
                 uvbus_transport_t* client_transport =
                     (uvbus_transport_t*)client->client_transport;
-                if (client_transport && client_transport->conn_close_cb) {
-                    client_transport->conn_close_cb(client,
-                                                    client_transport->conn_close_ctx);
+                if (client_transport) {
+                    if (client_transport->conn_close_cb) {
+                        client_transport->conn_close_cb(client,
+                                                        client_transport->conn_close_ctx);
+                    }
+                    /* The connection this flag describes is over: without
+                     * this, uvbus_is_connected() kept saying yes and
+                     * sameloop_send() dropped the frame yet returned UVBUS_OK. */
+                    client_transport->is_connected = 0;
                 }
                 client->server = NULL;
                 /* The hot client->server path uses these cached pointers, not

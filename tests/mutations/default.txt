@@ -35,3 +35,11 @@ all-detach|uvrpc_primitives.c|if (participant && participant->callback == on_pro
 # setting is_connected first left uvbus_is_connected() true with no client in
 # the table behind it.
 sameloop-capacity-connected|uvbus_transport_sameloop.c|        return UVBUS_ERROR_MAX_CLIENTS;|        transport->is_connected = 1; return UVBUS_ERROR_MAX_CLIENTS;|UVBUSTest.SameloopConnectAtCapacityDoesNotReportConnected
+
+# A departed peer must clear the transport's connected flag, or the send path
+# drops the frame (in-process) or writes into a half-closed socket and reports
+# UVBUS_OK. One entry per transport that has a close to observe.
+inproc-peer-gone-connected|uvbus_transport_inproc.c|                    client_transport->is_connected = 0;|                    (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
+sameloop-peer-gone-connected|uvbus_transport_sameloop.c|                    client_transport->is_connected = 0;|                    (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
+tcp-peer-gone-connected|uvbus_transport_tcp.c|            transport->is_connected = 0;|            (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
+ipc-peer-gone-connected|uvbus_transport_ipc.c|            transport->is_connected = 0;|            (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
