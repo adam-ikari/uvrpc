@@ -289,7 +289,8 @@ struct uvrpc_response {
  * - req->method and req->params point to frame data and are ONLY VALID during the handler callback
  * - Do NOT store these pointers for later use - they will be freed after the callback returns
  * - If you need to use the data later, make a copy using uvrpc_strdup() for method or uvrpc_alloc() + memcpy() for params
- * - req->client_stream can be used to send responses during the callback
+ * - To answer, use uvrpc_request_send_response() (or _more() for stream chunks) during the callback;
+ *   there is no req->client_stream member
  *
  * Client Response (uvrpc_response_t):
  * - resp->result points to copied data that is valid until the callback returns

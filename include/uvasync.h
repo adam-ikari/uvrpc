@@ -277,16 +277,6 @@ struct uvasync_scheduler {
     int failed_tasks;                     /**< @brief Total tasks failed */
     uvasync_stats_t* stats;              /**< @brief Detailed statistics (pointer to avoid incomplete type) */
     /**
-     * @brief Closes queued on handles embedded in this block, still owed one
-     *
-     * The semaphore and the waitgroup each hold a uv_async_t *inside* this
-     * struct, and uv_close() only queues the close -- libuv keeps pointing at
-     * the handle until a later loop turn. So this block cannot go back before
-     * those closes have run, and because there are two of them the last close
-     * to fire is what frees it. See uvasync_scheduler_destroy().
-     */
-    int pending_closes;
-    /**
      * @brief Configured concurrency limit
      *
      * Kept because the semaphore only knows how many permits are free right

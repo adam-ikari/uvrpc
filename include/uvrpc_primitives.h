@@ -575,8 +575,6 @@ int uvrpc_semaphore_set_permits(uvrpc_semaphore_t* semaphore, int permits);
 struct uvrpc_waitgroup {
     uv_loop_t* loop;                          /**< @brief libuv event loop */
     int count;                                /**< @brief Operation count */
-    uv_async_t async_handle;                  /**< @brief Async handle for notification */
-    int is_callback_scheduled;                /**< @brief Whether callback is scheduled */
     /* Set by uvrpc_waitgroup_get_promise(), cleared once the count reaches
      * zero and the promise has been settled. It belongs to the caller: init did
      * not allocate it and cleanup does not free it. Without this field the

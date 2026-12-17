@@ -571,18 +571,6 @@ int uvrpc_semaphore_cancel_wait(uvrpc_semaphore_t* semaphore,
  * WaitGroup Implementation
  * ============================================================================ */
 
-/* Async callback for waitgroup */
-static void waitgroup_async_callback(uv_async_t* handle) {
-    uvrpc_waitgroup_t* wg = (uvrpc_waitgroup_t*)handle->data;
-    
-    /* Resolve completion promise if set */
-    /* Note: In a real implementation, we would track the completion promise here */
-    /* For now, this is a simplified version */
-    
-    /* Mark callback as not scheduled */
-    wg->is_callback_scheduled = 0;
-}
-
 /* Initialize waitgroup */
 int uvrpc_waitgroup_init(uvrpc_waitgroup_t* wg, uv_loop_t* loop) {
     if (!wg || !loop) {
@@ -592,15 +580,10 @@ int uvrpc_waitgroup_init(uvrpc_waitgroup_t* wg, uv_loop_t* loop) {
     memset(wg, 0, sizeof(uvrpc_waitgroup_t));
     wg->loop = loop;
     wg->count = 0;
-    wg->is_callback_scheduled = 0;
     
-    int ret = uv_async_init(loop, &wg->async_handle, waitgroup_async_callback);
-    if (ret != 0) {
-        return UVRPC_ERROR_IO;
-    }
-    wg->async_handle.data = wg;
-    uv_unref((uv_handle_t*)&wg->async_handle);
-    
+    /* No async handle: nothing here is ever deferred. done() settles the
+     * completion promise inline when the count reaches zero, so a handle with
+     * no sender was just another open descriptor to close. */
     return UVRPC_OK;
 }
 
@@ -613,10 +596,6 @@ void uvrpc_waitgroup_cleanup(uvrpc_waitgroup_t* wg) {
      * have nothing left to settle. */
     wg->completion_promise = NULL;
 
-    if (!uv_is_closing((uv_handle_t*)&wg->async_handle)) {
-        uv_close((uv_handle_t*)&wg->async_handle, NULL);
-    }
-    
     wg->count = 0;
 }
 

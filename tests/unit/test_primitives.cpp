@@ -1096,6 +1096,40 @@ TEST_F(Promises, SemaphoreSetPermitsResizesAndWakesWaiters) {
     semaphore_armed = false;
 }
 
+/* Several releases before the loop runs coalesce into ONE async callback
+ * (libuv does not queue a send twice), and that callback is the only place a
+ * waiter gets a permit. With permits clamped to the single callback, two
+ * released permits handed out one: the second permit stayed in the pool while
+ * the second waiter sat queued forever, even though both were free. The
+ * callback must keep handing out waiters until either the queue or the pool
+ * is empty, not do one round. */
+TEST_F(Promises, SemaphoreCoalescedWakeHandsOutEveryReleasedPermit) {
+    InitSemaphore(0);
+    auto* first = uvrpc_promise_create(&loop);
+    auto* second = uvrpc_promise_create(&loop);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+
+    ASSERT_EQ(uvrpc_semaphore_acquire_async(&semaphore, first), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_acquire_async(&semaphore, second), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 2);
+
+    /* Two releases, no loop iteration in between: one coalesced callback. */
+    ASSERT_EQ(uvrpc_semaphore_release(&semaphore), UVRPC_OK);
+    ASSERT_EQ(uvrpc_semaphore_release(&semaphore), UVRPC_OK);
+
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_fulfilled(second); }))
+        << "the second released permit never reached its waiter";
+    EXPECT_TRUE(uvrpc_promise_is_fulfilled(first));
+    EXPECT_EQ(uvrpc_semaphore_get_waiting_count(&semaphore), 0);
+    EXPECT_EQ(uvrpc_semaphore_get_available(&semaphore), 0);
+
+    uvrpc_promise_destroy(first);
+    uvrpc_promise_destroy(second);
+    uvrpc_semaphore_cleanup(&semaphore);
+    semaphore_armed = false;
+}
+
 /* cancel_wait() removes exactly the named waiter and leaves its promise
  * alone: a caller that gave up owns the promise and decides when to release
  * it. Without this the semaphore keeps a pointer into memory the caller may
