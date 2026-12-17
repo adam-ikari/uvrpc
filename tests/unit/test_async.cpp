@@ -15,7 +15,7 @@ protected:
         for (int i = 0; i < 10; i++) {
             uv_run(&loop, UV_RUN_DEFAULT);
         }
-        uv_loop_close(&loop);
+        EXPECT_EQ(0, uv_loop_close(&loop));
     }
 };
 

@@ -96,5 +96,5 @@ TEST_F(UVRPCConfigTest, SetLoop) {
     uvrpc_config_t* result = uvrpc_config_set_loop(config, &loop);
     EXPECT_EQ(result, config);
     
-    uv_loop_close(&loop);
+    EXPECT_EQ(0, uv_loop_close(&loop));
 }

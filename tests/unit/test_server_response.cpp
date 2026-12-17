@@ -128,7 +128,7 @@ TEST(UVRPCResponseSendTest, DeliversTheHandlersPayloadAndCountsTheResponse) {
     uvrpc_config_free(client_config);
     uvrpc_config_free(server_config);
     uv_run(&loop, UV_RUN_DEFAULT);
-    uv_loop_close(&loop);
+    EXPECT_EQ(0, uv_loop_close(&loop));
 }
 
 TEST(UVRPCResponseSendTest, RefusesARequestThatCannotBeAnswered) {

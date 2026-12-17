@@ -104,7 +104,7 @@ protected:
             if (uv_run(&loop, UV_RUN_ONCE) == 0) break;
         }
         uvbus_loop_registry_free(registry);
-        uv_loop_close(&loop);
+        EXPECT_EQ(0, uv_loop_close(&loop));
     }
 
     static void handler(uvrpc_request_t* req, void* ctx) {

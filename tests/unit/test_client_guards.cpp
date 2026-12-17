@@ -43,7 +43,7 @@ protected:
         if (registry) {
             uvbus_loop_registry_free(registry);
         }
-        uv_loop_close(&loop);
+        EXPECT_EQ(0, uv_loop_close(&loop));
     }
 };
 

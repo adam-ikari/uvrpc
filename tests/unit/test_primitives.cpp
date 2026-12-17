@@ -97,7 +97,9 @@ protected:
         for (int i = 0; i < 20; i++) {
             if (uv_run(&loop, UV_RUN_ONCE) == 0) break;
         }
-        uv_loop_close(&loop);
+        /* Checked: a handle still open here is the leak this drain exists to
+         * prevent, and uv_loop_close() is the only thing that notices it. */
+        EXPECT_EQ(0, uv_loop_close(&loop));
     }
 
     void StartDelayedResolve(uvrpc_promise_t* promise,
