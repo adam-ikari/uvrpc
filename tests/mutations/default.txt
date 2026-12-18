@@ -64,6 +64,10 @@ uvbus-connect-cb-restore|uvbus.c|if (err != UVBUS_OK) {|if (0) {|UVBUSTest.Conne
 # front rather than wait forever.
 race-null-participant|uvrpc_primitives.c|if (!promises[i]) {|if (!promises[i] && 0) {|Promises.RaceRefusesNullParticipants
 
+# The batch validates every method name before sending; without the pre-flight
+# check a NULL element reaches strlen() in the encoder.
+batch-null-method|uvrpc_client.c|if (!methods[i]) {|if (0) {|UVRPCClientGuardTest.BatchRefusesANullMethodName
+
 # Config setters clamp invalid input to the documented default. Each of these
 # was only checked for its return pointer before, so any stored value passed.
 config-pending-minimum|uvrpc_config.c|max_pending >= 64 &&|max_pending >= 32 &&|UVRPCConfigTest.SetMaxPendingCallbacksAcceptsOnlyPowerOfTwoInRange|uvrpc_tests

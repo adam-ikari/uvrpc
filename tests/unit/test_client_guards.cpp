@@ -165,6 +165,39 @@ TEST_F(UVRPCClientGuardTest, ConnectWithCallbackOnAConnectedClientStillReports) 
     uvbus_free(server);
 }
 
+/* A batch element with no method name is refused, not encoded.
+ *
+ * The batch checks that the arrays are non-NULL, but each element went
+ * straight to uvrpc_encode_request(), which builds the method string with
+ * strlen() -- a NULL method was a segfault in the caller's process, not an
+ * error return. The single-call entry points check the method; the batch has
+ * to give the same answer for the same bad argument. */
+TEST_F(UVRPCClientGuardTest, BatchRefusesANullMethodName) {
+    uvbus_config_t* server_config = uvbus_config_new();
+    uvbus_config_set_loop(server_config, &loop);
+    uvbus_config_set_loop_registry(server_config, registry);
+    uvbus_config_set_address(server_config, "inproc://client_guards");
+    uvbus_config_set_transport(server_config, UVBUS_TRANSPORT_INPROC);
+    uvbus_t* server = uvbus_server_new(server_config);
+    uvbus_config_free(server_config);
+    ASSERT_NE(server, nullptr);
+    ASSERT_EQ(uvbus_listen(server), UVBUS_OK);
+    ASSERT_EQ(uvrpc_client_connect(client), UVRPC_OK);
+
+    const char* methods[] = {nullptr};
+    const uint8_t* params[] = {nullptr};
+    size_t sizes[] = {0};
+    uvrpc_callback_t callbacks[] = {nullptr};
+    void* contexts[] = {nullptr};
+
+    EXPECT_EQ(uvrpc_client_call_batch(client, methods, params, sizes, callbacks,
+                                      contexts, 1),
+              UVRPC_ERROR_INVALID_PARAM);
+    EXPECT_EQ(uvrpc_client_get_pending_count(client), 0);
+
+    uvbus_free(server);
+}
+
 /* The client's receive path is a response parser: anything else arriving on
  * the connection is not its business. If the frame-type guard were missing,
  * a REQUEST frame would be decoded as a response, match the pending slot by
