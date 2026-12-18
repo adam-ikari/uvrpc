@@ -801,6 +801,10 @@ int uvrpc_promise_all_settled(
  * @note On failure @p result and @p result_size are left untouched: only a
  *       successful call writes them, so initialize them to NULL/0 before
  *       calling if you read them afterwards.
+ *
+ * @note On failure the combined promise has already been released. Do not
+ *       settle the input promises afterwards: their callbacks still reference
+ *       the combinator context that pointed at it.
  */
 int uvrpc_promise_all_sync(
     uvrpc_promise_t** promises,
@@ -825,6 +829,10 @@ int uvrpc_promise_all_sync(
  * @note On failure @p result and @p result_size are left untouched: only a
  *       successful call writes them, so initialize them to NULL/0 before
  *       calling if you read them afterwards.
+ *
+ * @note On failure the combined promise has already been released. Do not
+ *       settle the input promises afterwards: their callbacks still reference
+ *       the combinator context that pointed at it.
  */
 int uvrpc_promise_race_sync(
     uvrpc_promise_t** promises,

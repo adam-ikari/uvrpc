@@ -426,6 +426,12 @@ uvbus_error_t uvbus_connect(uvbus_t* bus);
 
 /**
  * Connect to server with callback
+ *
+ * The callback reports this attempt only. It runs once: the transport's
+ * previous callback pair is restored before it is invoked, so a later
+ * connect on the same bus does not report through it again. A callback armed
+ * for an attempt that was refused synchronously is dropped before this
+ * returns the error.
  */
 uvbus_error_t uvbus_connect_with_callback(uvbus_t* bus, uvbus_connect_callback_t callback, void* ctx);
 
