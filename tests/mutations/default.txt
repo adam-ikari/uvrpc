@@ -84,3 +84,11 @@ encode-clears-outputs-on-refusal|uvrpc_flatbuffers.c|if (out_data) *out_data = N
 config-pending-minimum|uvrpc_config.c|max_pending >= 64 &&|max_pending >= 32 &&|UVRPCConfigTest.SetMaxPendingCallbacksAcceptsOnlyPowerOfTwoInRange|uvrpc_tests
 config-timeout-negative|uvrpc_config.c|config->timeout_ms = (timeout_ms > 0) ? timeout_ms : 0;|config->timeout_ms = timeout_ms;|UVRPCConfigTest.SetTimeoutKeepsOnlyPositiveValues|uvrpc_tests
 config-concurrent-clamp|uvrpc_config.c|config->max_concurrent = (max_concurrent > 0) ? max_concurrent : UVRPC_MAX_CONCURRENT_REQUESTS;|config->max_concurrent = max_concurrent;|UVRPCConfigTest.SetMaxConcurrentClampsNonPositiveToDefault|uvrpc_tests
+
+# A synchronously refused call is not an answer. any() must not hand its
+# synthesized slot out as the winner while a live answer sits in a higher slot,
+# and once every call of a combinator was refused the wait is over -- the
+# deadline is not what ends it (and with no deadline, nothing would).
+any-refused-not-winner|uvrpc_async.c|if (ctx->concurrent_results[i] && !ctx->concurrent_refused[i]) {|if (ctx->concurrent_results[i]) {|Combinators.AnyPrefersALiveAnswerOverARefusedCall
+any-refused-ends-wait|uvrpc_async.c|while (!ctx->any_completed && ctx->refused_count < count &&|while (!ctx->any_completed &&|Combinators.AnyReportsARefusedCallInsteadOfWaitingForTheDeadline
+all-refused-ends-wait|uvrpc_async.c|while (ctx->completed_count < count && ctx->refused_count < count &&|while (ctx->completed_count < count &&|Combinators.AllReportsARefusedCallInsteadOfWaitingForTheDeadline

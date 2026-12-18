@@ -148,6 +148,12 @@ struct uvrpc_async_ctx {
     /* First synchronous refusal in the current combinator. A call that was
      * refused before it entered the transport will never produce a callback. */
     int first_sync_error;
+    /* How many calls of the current combinator were refused that way, and
+     * which slots hold their synthesized results. A refusal is not an answer:
+     * any() must not hand its slot out as the winner, and once every call is
+     * refused there is nothing left for the wait to wait for. */
+    int refused_count;
+    uint8_t concurrent_refused[UVRPC_MAX_CONCURRENT_CALLS];
 };
 
 /* End the wait that uvrpc_client_call_async() is running.
@@ -463,21 +469,25 @@ void uvrpc_async_result_free(uvrpc_async_result_t* result) {
 }
 
 /* A synchronous call refusal never produces a response callback, so the
- * combinator would wait for a result that cannot arrive. Synthesize one in the
- * same slot the callback would have used, carrying the specific error code. */
+ * combinator would wait for a result that cannot arrive. Record the refusal
+ * first -- the accounting that ends the wait and reports the error must not
+ * depend on an allocation -- then synthesize a result in the same slot the
+ * callback would have used, so teardown has something to release. */
 static void async_note_failure(uvrpc_async_ctx_t* ctx, int index, int status) {
     if (index < 0 || index >= UVRPC_MAX_CONCURRENT_CALLS) return;
+    ctx->concurrent_refused[index] = 1;
+    ctx->refused_count++;
+    if (ctx->first_sync_error == 0) ctx->first_sync_error = status;
+
     uvrpc_async_result_t* result = uvrpc_alloc(sizeof(uvrpc_async_result_t));
     if (!result) return;
     memset(result, 0, sizeof(uvrpc_async_result_t));
     result->status = status;
     result->error_code = status;
     ctx->concurrent_results[index] = result;
-    if (ctx->first_sync_error == 0) ctx->first_sync_error = status;
     /* Do not count this as a delivered answer: an unconnected client is the
      * fixture's "nobody will answer" case, and a combinator with a deadline
-     * must still give up on it rather than report OK. The slot is filled only
-     * so teardown has something to release. */
+     * must still give up on it rather than report OK. */
 }
 
 static void async_release_concurrent_results(uvrpc_async_ctx_t* ctx) {
@@ -647,6 +657,8 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
     ctx->first_sync_error = 0;
     ctx->any_completed = 0;
     ctx->concurrent_active = 1;
+    ctx->refused_count = 0;
+    memset(ctx->concurrent_refused, 0, sizeof(ctx->concurrent_refused));
     for (int i = 0; i < UVRPC_MAX_CONCURRENT_CALLS; i++) {
         /* Free rather than null: a response that landed after a previous
          * combinator timed out is still here, and nulling would drop it. */
@@ -683,8 +695,13 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
     }
     
     /* Wait for all to complete. UV_RUN_ONCE returns after each batch of
-     * events; DEFAULT would not return at all while any client is connected. */
-    while (ctx->completed_count < count && !(deadline && deadline->timed_out)) {
+     * events; DEFAULT would not return at all while any client is connected.
+     * A refused call never completes, so once every call has been refused the
+     * wait is over -- the error below is the answer. Without that clause the
+     * loop waited for a deadline that may not exist while any other handle
+     * kept the loop alive. */
+    while (ctx->completed_count < count && ctx->refused_count < count &&
+           !(deadline && deadline->timed_out)) {
         if (uv_run(ctx->loop, UV_RUN_ONCE) == 0) {
             break;
         }
@@ -751,6 +768,8 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
     ctx->first_sync_error = 0;
     ctx->any_completed = 0;
     ctx->concurrent_active = 1;
+    ctx->refused_count = 0;
+    memset(ctx->concurrent_refused, 0, sizeof(ctx->concurrent_refused));
     for (int i = 0; i < UVRPC_MAX_CONCURRENT_CALLS; i++) {
         if (ctx->concurrent_results[i]) {
             uvrpc_async_result_free(ctx->concurrent_results[i]);
@@ -786,8 +805,11 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
 
     /* Wait for any to complete. UV_RUN_ONCE, not DEFAULT -- see the note in
      * uvrpc_client_call_async(): DEFAULT does not return while a client
-     * connection is still open. */
-    while (!ctx->any_completed && !(deadline && deadline->timed_out)) {
+     * connection is still open. A refused call is not something to wait for:
+     * when every call was refused the deadline (which may not exist) is not
+     * what ends the wait. */
+    while (!ctx->any_completed && ctx->refused_count < count &&
+           !(deadline && deadline->timed_out)) {
         if (uv_run(ctx->loop, UV_RUN_ONCE) == 0) {
             break;
         }
@@ -816,10 +838,13 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
     }
 
     /* Hand out the winner, and take it out of the array so the sweep below
-     * cannot release it. */
+     * cannot release it. A refused call has a synthesized result in its slot
+     * for teardown, but it is not an answer and must not win: doing so
+     * reported UVRPC_OK for a call that never ran, and released the real
+     * answer as a loser. */
     int winner = -1;
     for (int i = 0; i < count; i++) {
-        if (ctx->concurrent_results[i]) {
+        if (ctx->concurrent_results[i] && !ctx->concurrent_refused[i]) {
             *result = ctx->concurrent_results[i];
             *completed_index = i;
             ctx->concurrent_results[i] = NULL;

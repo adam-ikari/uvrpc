@@ -114,6 +114,14 @@ protected:
         uvrpc_request_free(req);
     }
 
+    /* Accepts the request and never answers it: the client's pending slot
+     * stays occupied until its deadline, which is the only way to make a
+     * combinator time out with the call actually in flight. */
+    static void silent_handler(uvrpc_request_t* req, void* ctx) {
+        (void)ctx;
+        uvrpc_request_free(req);
+    }
+
     uvrpc_client_t* MakeClient(const char* addr) {
         uvrpc_config_t* cc = uvrpc_config_new();
         uvrpc_config_set_loop(cc, &loop);
@@ -138,6 +146,7 @@ protected:
         uvrpc_config_free(sc);
         ASSERT_NE(server, nullptr);
         uvrpc_server_register(server, "echo", handler, this);
+        uvrpc_server_register(server, "silent", silent_handler, this);
         ASSERT_EQ(uvrpc_server_start(server), UVRPC_OK);
         for (int i = 0; i < 10; i++) uv_run(&loop, UV_RUN_NOWAIT);
 
@@ -245,6 +254,32 @@ TEST_F(Combinators, AllTimeoutReleasesTheResultsThatLanded) {
     /* The two live calls did reach the service. */
     EXPECT_EQ(served, 2);
     /* On failure the out-parameter is left alone, not half-filled. */
+    EXPECT_EQ(results, reinterpret_cast<uvrpc_async_result_t**>(0x1));
+
+    uvrpc_async_ctx_free(ctx);
+}
+
+/* all() needs the same accounting: a refused call never completes, so it is
+ * the refusal -- not the deadline -- that ends the wait once every call has
+ * been refused. Without the clause this waited the full deadline (or forever,
+ * with none) only because the fixture keeps other handles alive, then reported
+ * TIMEOUT instead of the error that actually happened. */
+TEST_F(Combinators, AllReportsARefusedCallInsteadOfWaitingForTheDeadline) {
+    BringUp();
+
+    uvrpc_async_ctx_t* ctx = uvrpc_async_ctx_new(&loop);
+    ASSERT_NE(ctx, nullptr);
+
+    uvrpc_client_t* clients[1] = {dead};
+    const char* methods[1] = {"echo"};
+    const uint8_t* params[1] = {reinterpret_cast<const uint8_t*>("a")};
+    size_t sizes[1] = {1};
+    uvrpc_async_result_t** results =
+        reinterpret_cast<uvrpc_async_result_t**>(0x1);
+
+    EXPECT_EQ(uvrpc_async_all(ctx, clients, methods, params, sizes, &results, 1,
+                              300),
+              UVRPC_ERROR_NOT_CONNECTED);
     EXPECT_EQ(results, reinterpret_cast<uvrpc_async_result_t**>(0x1));
 
     uvrpc_async_ctx_free(ctx);
@@ -360,20 +395,46 @@ TEST_F(Combinators, AnyReleasesTheCallsThatLost) {
     uvrpc_async_ctx_free(ctx);
 }
 
-/* any() times out only when nobody answers. Unlike all(), it returns the
- * moment one call completes -- so a live client alongside a dead one is a
- * success, not a timeout, which is what the first draft of this test asserted
- * and got wrong. */
-TEST_F(Combinators, AnyTimeoutReleasesWhatLanded) {
+/* A call that never entered the transport cannot answer, so the deadline is
+ * not what should end the wait -- the refusal is. With every call refused, the
+ * wait used to run until its deadline (or forever with no deadline, while any
+ * other handle kept the loop alive) and then reported TIMEOUT, hiding the
+ * actual error. */
+TEST_F(Combinators, AnyReportsARefusedCallInsteadOfWaitingForTheDeadline) {
     BringUp();
 
     uvrpc_async_ctx_t* ctx = uvrpc_async_ctx_new(&loop);
     ASSERT_NE(ctx, nullptr);
 
-    /* Both calls pointed at ports with nothing listening: no answer can arrive
-     * at all, so the deadline is the only thing that ends the wait. */
     uvrpc_client_t* clients[2] = {dead, dead};
     const char* methods[2] = {"echo", "echo"};
+    const uint8_t* params[2] = {reinterpret_cast<const uint8_t*>("a"),
+                                reinterpret_cast<const uint8_t*>("b")};
+    size_t sizes[2] = {1, 1};
+    uvrpc_async_result_t* result = reinterpret_cast<uvrpc_async_result_t*>(0x1);
+    int index = -1;
+
+    EXPECT_EQ(uvrpc_async_any(ctx, clients, methods, params, sizes, &result,
+                              &index, 2, 300),
+              UVRPC_ERROR_NOT_CONNECTED);
+    EXPECT_EQ(result, reinterpret_cast<uvrpc_async_result_t*>(0x1));
+    EXPECT_EQ(index, -1);
+    EXPECT_EQ(served, 0);
+
+    uvrpc_async_ctx_free(ctx);
+}
+
+/* The real deadline path: calls that were sent (so no refusal is recorded) and
+ * that nobody answers. The service accepts both requests and stays silent, so
+ * the only thing that can end the wait is the timer. */
+TEST_F(Combinators, AnyTimesOutWhenSentCallsAreNeverAnswered) {
+    BringUp();
+
+    uvrpc_async_ctx_t* ctx = uvrpc_async_ctx_new(&loop);
+    ASSERT_NE(ctx, nullptr);
+
+    uvrpc_client_t* clients[2] = {live[0], live[1]};
+    const char* methods[2] = {"silent", "silent"};
     const uint8_t* params[2] = {reinterpret_cast<const uint8_t*>("a"),
                                 reinterpret_cast<const uint8_t*>("b")};
     size_t sizes[2] = {1, 1};
@@ -385,8 +446,44 @@ TEST_F(Combinators, AnyTimeoutReleasesWhatLanded) {
               UVRPC_ERROR_TIMEOUT);
     EXPECT_EQ(result, reinterpret_cast<uvrpc_async_result_t*>(0x1));
     EXPECT_EQ(index, -1);
-    EXPECT_EQ(served, 0);
 
+    uvrpc_async_ctx_free(ctx);
+}
+
+/* A call that was refused synchronously is not an answer, and any() must not
+ * hand it out as the winner of the race. The refused call fills its slot with
+ * a synthesized error result so teardown has something to release; the winner
+ * scan used to take the first filled slot, so a refusal at a lower index than
+ * the live answer was returned as UVRPC_OK -- with completed_index pointing at
+ * the call that never ran, and the real answer released as a loser.
+ *
+ * The refusal has to come first for the defect to show: with the live call at
+ * index 0 the scan finds it before it ever looks at the refusal. */
+TEST_F(Combinators, AnyPrefersALiveAnswerOverARefusedCall) {
+    BringUp();
+
+    uvrpc_async_ctx_t* ctx = uvrpc_async_ctx_new(&loop);
+    ASSERT_NE(ctx, nullptr);
+
+    /* dead is created but never connected, so its call is refused before it
+     * reaches the transport; live[0] answers from the service. */
+    uvrpc_client_t* clients[2] = {dead, live[0]};
+    const char* methods[2] = {"echo", "echo"};
+    const uint8_t* params[2] = {reinterpret_cast<const uint8_t*>("a"),
+                                reinterpret_cast<const uint8_t*>("b")};
+    size_t sizes[2] = {1, 1};
+    uvrpc_async_result_t* result = nullptr;
+    int index = -1;
+
+    EXPECT_EQ(uvrpc_async_any(ctx, clients, methods, params, sizes, &result,
+                              &index, 2, 5000),
+              UVRPC_OK);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(index, 1) << "the refusal at index 0 was reported as the winner";
+    EXPECT_EQ(result->status, UVRPC_OK);
+    EXPECT_EQ(result->result_size, 4u);
+
+    uvrpc_async_result_free(result);
     uvrpc_async_ctx_free(ctx);
 }
 
