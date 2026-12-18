@@ -134,9 +134,10 @@ server-restart-relisten|uvrpc_server.c|if (!server->is_bound) {|if (1) {|UVRPCSe
 await-timeout-cancel|uvrpc_async.c|uvrpc_client_cancel_pending(client, ref);|(void)0;|Endpoint.ATimedOutCallReleasesItsQuota
 combinator-timeout-cancel|uvrpc_async.c|uvrpc_client_cancel_pending(clients[i], ctx->concurrent_slots[i]);|(void)clients[i];|Combinators.ATimeoutReleasesTheQuotaOfCallsStillInFlight
 
-# A second connect on a connected bus must be a no-op, not a second endpoint:
-# the first is leaked and every send is delivered twice.
-double-connect-guard|uvbus.c|if (bus->transport->is_connected) {|if (0) {|UVBUSTest.ConnectTwiceDoesNotRegisterTwice
+# A second connect/listen on an up bus must be a no-op, not a second endpoint:
+# the first is leaked, every send is delivered twice, and a re-listen cannot
+# bind the address the first handle owns.
+transport-is-up-guard|uvbus.c|return bus && bus->transport && bus->transport->is_connected;|return bus && 0;|UVBUSTest.ConnectTwiceDoesNotRegisterTwice:UVBUSTest.ListenAfterStopResumesInsteadOfRebinding
 
 # A rejection is never success, even with code 0 -- the caller would read a
 # result that was never produced.

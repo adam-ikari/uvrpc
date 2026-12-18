@@ -662,3 +662,30 @@ TEST_F(UVBUSTest, ConnectTwiceDoesNotRegisterTwice) {
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
     uvbus_loop_registry_free(registry);
 }
+
+/* uvbus_stop() is documented as "Stop listening", and the listener is not
+ * unbound by it -- the transports have no unbind that keeps the bus. So a
+ * following uvbus_listen() must resume admission, not try to bind the same
+ * address a second time (which fails with ALREADY_EXISTS / EADDRINUSE).
+ * This is the uvbus-level half of the uvrpc_server stop/start contract. */
+TEST_F(UVBUSTest, ListenAfterStopResumesInsteadOfRebinding) {
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+    ASSERT_NE(registry, nullptr);
+
+    uvbus_config_t* config = uvbus_config_new();
+    uvbus_config_set_loop(config, &loop);
+    uvbus_config_set_loop_registry(config, registry);
+    uvbus_config_set_address(config, "inproc://listen_resume");
+    uvbus_config_set_transport(config, UVBUS_TRANSPORT_INPROC);
+    uvbus_t* server = uvbus_server_new(config);
+    uvbus_config_free(config);
+    ASSERT_NE(server, nullptr);
+
+    ASSERT_EQ(uvbus_listen(server), UVBUS_OK);
+    uvbus_stop(server);
+    EXPECT_EQ(uvbus_listen(server), UVBUS_OK);
+
+    uvbus_free(server);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    uvbus_loop_registry_free(registry);
+}

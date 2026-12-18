@@ -277,6 +277,13 @@ uvbus_t* uvbus_client_new(uvbus_config_t* config) {
     return bus;
 }
 
+/* True once this transport is up: a listening server or a connected client.
+ * The two public entry points below use it to stay idempotent -- starting or
+ * connecting again would otherwise allocate a second endpoint over the first. */
+static int transport_is_up(uvbus_t* bus) {
+    return bus && bus->transport && bus->transport->is_connected;
+}
+
 uvbus_error_t uvbus_listen(uvbus_t* bus) {
     if (!bus || !bus->transport || !bus->transport->vtable) {
         return UVBUS_ERROR_INVALID_PARAM;
@@ -284,6 +291,14 @@ uvbus_error_t uvbus_listen(uvbus_t* bus) {
     
     if (!bus->transport->is_server) {
         return UVBUS_ERROR_INVALID_PARAM;
+    }
+
+    /* Already listening: uvbus_stop() only closes admission, it does not
+     * unbind (the transports have no unbind that keeps the bus). Listening a
+     * second time would fail with the address in use, so resume instead. */
+    if (transport_is_up(bus)) {
+        bus->is_active = 1;
+        return UVBUS_OK;
     }
     
     if (bus->transport->vtable->listen) {
@@ -397,7 +412,7 @@ uvbus_error_t uvbus_connect(uvbus_t* bus) {
      * connection block and leak the first one -- and every server send would
      * be delivered through both. Idempotent matches what the layer above
      * promises its callers (uvrpc_client_connect returns OK when connected). */
-    if (bus->transport->is_connected) {
+    if (transport_is_up(bus)) {
         return UVBUS_OK;
     }
     

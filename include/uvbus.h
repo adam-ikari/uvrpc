@@ -381,6 +381,11 @@ uvbus_error_t uvbus_listen(uvbus_t* bus);
 
 /**
  * Stop listening
+ *
+ * Marks the bus inactive: sends are refused until uvbus_listen() is called
+ * again. The listener itself stays bound (the transports have no unbind that
+ * keeps the bus), so uvbus_listen() resumes admission rather than rebinding
+ * the address.
  */
 void uvbus_stop(uvbus_t* bus);
 
