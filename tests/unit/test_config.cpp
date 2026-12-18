@@ -56,6 +56,53 @@ TEST_F(UVRPCConfigTest, SetMaxConcurrent) {
     EXPECT_EQ(result, config);
 }
 
+/* The setters clamp instead of storing nonsense, and the clamp is the
+ * contract callers rely on: zero or negative means "use the default", not
+ * "allow nothing". The case above only checked the returned pointer, so any
+ * stored value would have passed. */
+TEST_F(UVRPCConfigTest, SetMaxConcurrentClampsNonPositiveToDefault) {
+    EXPECT_EQ(uvrpc_config_set_max_concurrent(config, 7), config);
+    EXPECT_EQ(config->max_concurrent, 7);
+
+    EXPECT_EQ(uvrpc_config_set_max_concurrent(config, 0), config);
+    EXPECT_EQ(config->max_concurrent, UVRPC_MAX_CONCURRENT_REQUESTS);
+
+    EXPECT_EQ(uvrpc_config_set_max_concurrent(config, -3), config);
+    EXPECT_EQ(config->max_concurrent, UVRPC_MAX_CONCURRENT_REQUESTS);
+}
+
+TEST_F(UVRPCConfigTest, SetTimeoutKeepsOnlyPositiveValues) {
+    EXPECT_EQ(uvrpc_config_set_timeout(config, 250), config);
+    EXPECT_EQ(config->timeout_ms, 250);
+
+    EXPECT_EQ(uvrpc_config_set_timeout(config, 0), config);
+    EXPECT_EQ(config->timeout_ms, 0);
+
+    EXPECT_EQ(uvrpc_config_set_timeout(config, -1), config);
+    EXPECT_EQ(config->timeout_ms, 0);
+}
+
+/* The callback table is indexed with a bitmask, so a size that is not a power
+ * of two would map two msgids onto one slot. Invalid sizes fall back to the
+ * documented default instead of being stored. */
+TEST_F(UVRPCConfigTest, SetMaxPendingCallbacksAcceptsOnlyPowerOfTwoInRange) {
+    EXPECT_EQ(uvrpc_config_set_max_pending_callbacks(config, 256), config);
+    EXPECT_EQ(config->max_pending_callbacks, 256);
+
+    EXPECT_EQ(uvrpc_config_set_max_pending_callbacks(config, 1000), config);
+    EXPECT_EQ(config->max_pending_callbacks, UVRPC_DEFAULT_PENDING_CALLBACKS);
+
+    EXPECT_EQ(uvrpc_config_set_max_pending_callbacks(config, 32), config);
+    EXPECT_EQ(config->max_pending_callbacks, UVRPC_DEFAULT_PENDING_CALLBACKS);
+
+    EXPECT_EQ(uvrpc_config_set_max_pending_callbacks(
+                  config, UVRPC_MAX_PENDING_CALLBACKS * 2),
+              config);
+    EXPECT_EQ(config->max_pending_callbacks, UVRPC_DEFAULT_PENDING_CALLBACKS);
+
+    EXPECT_EQ(uvrpc_config_set_max_pending_callbacks(nullptr, 256), nullptr);
+}
+
 TEST_F(UVRPCConfigTest, SetMsgidOffset) {
     uvrpc_config_t* result = uvrpc_config_set_msgid_offset(config, 1000);
     EXPECT_EQ(result, config);

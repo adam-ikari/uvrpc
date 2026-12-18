@@ -13,7 +13,9 @@
 # Usage: tests/run_mutation_control.sh [build-dir] [mutation-file]
 #
 # The mutation file is one entry per line, `#` comments allowed:
-#   name|source-file|anchor text|replacement|gtest filter
+#   name|source-file|anchor text|replacement|gtest filter[|test binary]
+# The sixth field is optional and defaults to uvrpc_integration_tests; name
+# uvrpc_tests for tests that live in the other binary.
 # Without it the built-in table below is used.
 set -u
 
@@ -26,7 +28,10 @@ if [ -z "$MUTATION_FILE" ] && [ -f "$ROOT/tests/mutations/default.txt" ]; then
 fi
 LIB=$ROOT/dist/lib/libuvrpc.a
 BIN=$ROOT/dist/bin
-TEST_BIN=$BIN/uvrpc_integration_tests
+DEFAULT_TEST_BIN=uvrpc_integration_tests
+# Every binary a mutation can target: settled before the archive is touched
+# and rebuilt by restore(), so whichever one ran last is left intact.
+TEST_TARGETS="uvrpc_integration_tests uvrpc_tests"
 TMP=$(mktemp -d /tmp/uvrpc-mutation.XXXXXX)
 FLAGS_FILE=$BUILD/CMakeFiles/uvrpc.dir/flags.make
 
@@ -43,17 +48,21 @@ fi
 # generated/flatbuffers_common_builder.h turned the first mutation into a
 # false red. After this the archive is the newest output and the per-mutation
 # build only relinks the test binary.
-if ! cmake --build "$BUILD" --target uvrpc_integration_tests -j4 >/dev/null 2>&1; then
-    echo "cannot settle the build in $BUILD" >&2
-    exit 2
-fi
+for target in $TEST_TARGETS; do
+    if ! cmake --build "$BUILD" --target "$target" -j4 >/dev/null 2>&1; then
+        echo "cannot settle the build in $BUILD" >&2
+        exit 2
+    fi
+done
 
 cp "$LIB" "$TMP/lib_backup.a"
 
 restore() {
     cp "$TMP/lib_backup.a" "$LIB"
-    rm -f "$TEST_BIN"
-    cmake --build "$BUILD" --target uvrpc_integration_tests -j4 >/dev/null 2>&1 || true
+    for target in $TEST_TARGETS; do
+        rm -f "$BIN/$target"
+        cmake --build "$BUILD" --target "$target" -j4 >/dev/null 2>&1 || true
+    done
     rm -rf "$TMP"
 }
 trap restore EXIT
@@ -80,8 +89,10 @@ if [ -n "$MUTATION_FILE" ]; then
     MUTATIONS=$(grep -vE '^[[:space:]]*(#|$)' "$MUTATION_FILE")
 fi
 
-while IFS='|' read -r name file anchor replacement filter; do
+while IFS='|' read -r name file anchor replacement filter test_target; do
     [ -z "$name" ] && continue
+    test_target=${test_target:-$DEFAULT_TEST_BIN}
+    TEST_BIN=$BIN/$test_target
 
     cp "$ROOT/src/$file" "$TMP/$file"
     if ! python3 - "$TMP/$file" "$anchor" "$replacement" <<'PY'
@@ -111,7 +122,7 @@ PY
 
     mutated_sum=$(md5sum "$LIB" | cut -d' ' -f1)
     rm -f "$TEST_BIN"
-    cmake --build "$BUILD" --target uvrpc_integration_tests -j4 >/dev/null 2>&1
+    cmake --build "$BUILD" --target "$test_target" -j4 >/dev/null 2>&1
 
     # The build must have kept the archive as it was: if it re-archived from
     # unmutated objects, the test below would pass for the wrong reason. Say

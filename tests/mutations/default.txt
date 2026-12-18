@@ -63,3 +63,9 @@ uvbus-connect-cb-restore|uvbus.c|if (err != UVBUS_OK) {|if (0) {|UVBUSTest.Conne
 # A NULL participant can never report; every combinator must refuse it up
 # front rather than wait forever.
 race-null-participant|uvrpc_primitives.c|if (!promises[i]) {|if (!promises[i] && 0) {|Promises.RaceRefusesNullParticipants
+
+# Config setters clamp invalid input to the documented default. Each of these
+# was only checked for its return pointer before, so any stored value passed.
+config-pending-minimum|uvrpc_config.c|max_pending >= 64 &&|max_pending >= 32 &&|UVRPCConfigTest.SetMaxPendingCallbacksAcceptsOnlyPowerOfTwoInRange|uvrpc_tests
+config-timeout-negative|uvrpc_config.c|config->timeout_ms = (timeout_ms > 0) ? timeout_ms : 0;|config->timeout_ms = timeout_ms;|UVRPCConfigTest.SetTimeoutKeepsOnlyPositiveValues|uvrpc_tests
+config-concurrent-clamp|uvrpc_config.c|config->max_concurrent = (max_concurrent > 0) ? max_concurrent : UVRPC_MAX_CONCURRENT_REQUESTS;|config->max_concurrent = max_concurrent;|UVRPCConfigTest.SetMaxConcurrentClampsNonPositiveToDefault|uvrpc_tests
