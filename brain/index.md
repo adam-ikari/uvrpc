@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-18T08:12:57.973Z._
+_Auto-generated. Last updated 2026-12-18T08:19:32.052Z._
 
 - [a-client-must-be-told-its-connection-died](pages/a-client-must-be-told-its-connection-died.md) — category: decision | tags: [client, transport, uvbus, lifecycle, error-reporting] | ## Constraint
 - [async-callback-lifetime-token](pages/async-callback-lifetime-token.md) — category: decision | tags: [libuv, lifetime, async, callback, refcount] | ## Constraint
