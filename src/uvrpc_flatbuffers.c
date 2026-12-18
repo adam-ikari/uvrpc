@@ -30,6 +30,19 @@ struct uvrpc_server;
  * payload at offset 36 (4-mod-8) regardless of create_payload_vec's align. */
 #define UVRPC_PAYLOAD_ALIGNMENT 8
 
+/* Common preamble of the encoders: clear both outputs, then require them.
+ * Every encoder writes them on success and leaves them cleared on any
+ * refusal, so a caller may read or release them without initializing them
+ * first. The failure paths used to clear them in one place only (the flatcc
+ * finalize failure), which made the contract depend on where the failure
+ * happened.
+ * Returns 0 when both output pointers are usable. */
+static int encoder_outputs_begin(uint8_t** out_data, size_t* out_size) {
+    if (out_data) *out_data = NULL;
+    if (out_size) *out_size = 0;
+    return (out_data && out_size) ? 0 : -1;
+}
+
 /* Start the frame buffer with block_align=8, then the root table. All three
  * encoders use this so the alignment invariant applies to none of them by
  * accident -- see sibling-transports-must-be-diffed. */
@@ -53,7 +66,9 @@ static flatbuffers_uint8_vec_ref_t create_payload_vec(flatcc_builder_t* builder,
 int uvrpc_encode_request(uint32_t msgid, const char* method,
                          const uint8_t* params, size_t params_size,
                          uint8_t** out_data, size_t* out_size) {
-    if (!out_data || !out_size) return UVRPC_ERROR_INVALID_PARAM;
+    if (encoder_outputs_begin(out_data, out_size) != 0) {
+        return UVRPC_ERROR_INVALID_PARAM;
+    }
     /* A size with no buffer is not an empty payload, it is a caller that
      * thinks it is sending bytes. Refuse instead of writing a frame without
      * them (the vector was skipped and UVRPC_OK returned). */
@@ -83,7 +98,8 @@ int uvrpc_encode_request(uint32_t msgid, const char* method,
     void* buf = flatcc_builder_finalize_buffer(&builder, out_size);
     flatcc_builder_clear(&builder);
     if (!buf) {
-        *out_data = NULL;
+        /* The outputs are already clear; only the size flatcc wrote, if any,
+         * has to go back to zero. */
         *out_size = 0;
         return UVRPC_ERROR_NO_MEMORY;
     }
@@ -97,7 +113,9 @@ int uvrpc_encode_request(uint32_t msgid, const char* method,
 static int encode_response_typed(uint32_t msgid, const uint8_t* result,
                                  size_t result_size, uint8_t type,
                                  uint8_t** out_data, size_t* out_size) {
-    if (!out_data || !out_size) return UVRPC_ERROR_INVALID_PARAM;
+    if (encoder_outputs_begin(out_data, out_size) != 0) {
+        return UVRPC_ERROR_INVALID_PARAM;
+    }
     if (result_size > 0 && !result) return UVRPC_ERROR_INVALID_PARAM;
 
     flatcc_builder_t builder;
@@ -120,7 +138,8 @@ static int encode_response_typed(uint32_t msgid, const uint8_t* result,
     void* buf = flatcc_builder_finalize_buffer(&builder, out_size);
     flatcc_builder_clear(&builder);
     if (!buf) {
-        *out_data = NULL;
+        /* The outputs are already clear; only the size flatcc wrote, if any,
+         * has to go back to zero. */
         *out_size = 0;
         return UVRPC_ERROR_NO_MEMORY;
     }
@@ -139,6 +158,10 @@ int uvrpc_encode_response(uint32_t msgid, const uint8_t* result, size_t result_s
  * from a result that happens to start with a small integer. */
 int uvrpc_encode_error(uint32_t msgid, int32_t error_code, const char* message,
                        uint8_t** out_data, size_t* out_size) {
+    if (encoder_outputs_begin(out_data, out_size) != 0) {
+        return UVRPC_ERROR_INVALID_PARAM;
+    }
+
     /* The message is NUL-terminated on the wire: the client treats the whole
      * payload after the code as the text (strlen there would run into the
      * next frame), and a handler that sends no message must still decode to

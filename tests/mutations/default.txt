@@ -76,6 +76,9 @@ encode-result-size-without-buffer|uvrpc_flatbuffers.c|if (result_size > 0 && !re
 # A successful decode writes both outputs, even when the frame has no data.
 decode-response-clears-outputs|uvrpc_flatbuffers.c|*out_result = NULL;|(void)0;|UVRPCClientGuardTest.DecodeResponseClearsOutputsWhenTheFrameHasNoData
 
+# A refusal clears the outputs, so a caller may release them unconditionally.
+encode-clears-outputs-on-refusal|uvrpc_flatbuffers.c|if (out_data) *out_data = NULL;|(void)0;|UVRPCClientGuardTest.EncodersClearOutputsWhenTheyRefuse
+
 # Config setters clamp invalid input to the documented default. Each of these
 # was only checked for its return pointer before, so any stored value passed.
 config-pending-minimum|uvrpc_config.c|max_pending >= 64 &&|max_pending >= 32 &&|UVRPCConfigTest.SetMaxPendingCallbacksAcceptsOnlyPowerOfTwoInRange|uvrpc_tests

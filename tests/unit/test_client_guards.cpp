@@ -225,6 +225,33 @@ TEST_F(UVRPCClientGuardTest, EncodersRefuseASizeWithoutABuffer) {
     data = nullptr;
 }
 
+/* Every refusal clears the outputs, not just the flatcc finalize failure the
+ * OOM test pins. A caller that releases the buffer on a non-OK return must not
+ * be handed a stale pointer from before the call. */
+TEST_F(UVRPCClientGuardTest, EncodersClearOutputsWhenTheyRefuse) {
+    uint8_t* data = (uint8_t*)0x1;
+    size_t size = 123;
+
+    EXPECT_EQ(uvrpc_encode_request(1, "m", nullptr, 4, &data, &size),
+              UVRPC_ERROR_INVALID_PARAM);
+    EXPECT_EQ(data, nullptr);
+    EXPECT_EQ(size, 0u);
+
+    data = (uint8_t*)0x1;
+    size = 123;
+    EXPECT_EQ(uvrpc_encode_response(1, nullptr, 4, &data, &size),
+              UVRPC_ERROR_INVALID_PARAM);
+    EXPECT_EQ(data, nullptr);
+    EXPECT_EQ(size, 0u);
+
+    /* The surviving output pointer is cleared even when its partner is NULL,
+     * i.e. the refusal happens in the preamble itself. */
+    data = (uint8_t*)0x1;
+    EXPECT_EQ(uvrpc_encode_request(1, "m", nullptr, 0, &data, nullptr),
+              UVRPC_ERROR_INVALID_PARAM);
+    EXPECT_EQ(data, nullptr);
+}
+
 /* decode_response writes both outputs on success, exactly as decode_request
  * does. A response frame with no data vector used to leave the caller's values
  * untouched, so a caller that did not pre-initialize them read stack garbage as
