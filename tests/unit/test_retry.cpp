@@ -26,6 +26,7 @@
 #include <uvrpc_async.h>
 #include "uvrpc_primitives.h"
 
+#include <chrono>
 #include <cstring>
 #include <unistd.h>
 
@@ -369,9 +370,16 @@ TEST_F(Endpoint, TimeoutInsideABlockGivesUpOnTheDeadline) {
     ASSERT_EQ(uvrpc_async_exec(ctx, 5000), UVRPC_OK);
 
     uvrpc_async_result_t* result = nullptr;
+    auto started = std::chrono::steady_clock::now();
     EXPECT_EQ(uvrpc_async_timeout(ctx, client, "echo", (const uint8_t*)"x", 1,
                                   &result, 100),
               UVRPC_ERROR_TIMEOUT);
+    auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started).count();
+    /* The block deadline is 5 s and the call's own is 100 ms. Both end in
+     * UVRPC_ERROR_TIMEOUT, so the status alone cannot tell which timer ended
+     * the wait -- the elapsed time is the assertion that can. */
+    EXPECT_LT(elapsed_ms, 2000) << "waited for the block deadline, not the call's";
     EXPECT_EQ(result, nullptr);
     EXPECT_EQ(served, 1) << "the handler should have run, just not answered";
 

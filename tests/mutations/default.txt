@@ -92,3 +92,8 @@ config-concurrent-clamp|uvrpc_config.c|config->max_concurrent = (max_concurrent 
 any-refused-not-winner|uvrpc_async.c|if (ctx->concurrent_results[i] && !ctx->concurrent_refused[i]) {|if (ctx->concurrent_results[i]) {|Combinators.AnyPrefersALiveAnswerOverARefusedCall
 any-refused-ends-wait|uvrpc_async.c|while (!ctx->any_completed && ctx->refused_count < count &&|while (!ctx->any_completed &&|Combinators.AnyReportsARefusedCallInsteadOfWaitingForTheDeadline
 all-refused-ends-wait|uvrpc_async.c|while (ctx->completed_count < count && ctx->refused_count < count &&|while (ctx->completed_count < count &&|Combinators.AllReportsARefusedCallInsteadOfWaitingForTheDeadline
+
+# The per-call deadline of uvrpc_async_timeout() must win over a longer block
+# deadline. Re-arming with the block's value still ends in UVRPC_ERROR_TIMEOUT,
+# so only the elapsed time can tell the two timers apart.
+timeout-call-wins|uvrpc_async.c|ctx->call_timeout_ms > 0 ? ctx->call_timeout_ms : ctx->timeout_ms;|ctx->timeout_ms;|Endpoint.TimeoutInsideABlockGivesUpOnTheDeadline

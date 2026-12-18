@@ -111,6 +111,10 @@ struct uvrpc_async_ctx {
      * failure instead of timing out with nothing to show. */
     int out_of_memory;
     uint64_t timeout_ms;
+    /* A deadline for the next await only, set by uvrpc_async_timeout(). Zero
+     * means "use the block's deadline". It is consumed and cleared by the
+     * call it was set for, so the block deadline is intact afterwards. */
+    uint64_t call_timeout_ms;
     /* Heap-allocated, not embedded. uvrpc_async_ctx_free() must be able to run
      * with the timer still armed -- an awaited call can succeed long before the
      * deadline -- and uv_close() only queues the close, so a handle inside this
@@ -337,6 +341,7 @@ int uvrpc_async_exec(uvrpc_async_ctx_t* ctx, uint64_t timeout_ms) {
     ctx->is_running = 1;
     ctx->timeout_ms = timeout_ms;
     ctx->timed_out = 0;
+    ctx->call_timeout_ms = 0;
     
     /* Start timeout timer if specified */
     if (timeout_ms > 0) {
@@ -398,9 +403,15 @@ int uvrpc_client_call_async(uvrpc_async_ctx_t* ctx, uvrpc_client_t* client,
     ctx->timed_out = 0;
     /* Give this await its own full slice of the block deadline. Starting an
      * already-armed timer re-arms it; stopping it here would cancel the
-     * deadline uvrpc_async_exec just started. */
-    if (ctx->timeout_ms > 0 && ctx->timeout_timer) {
-        uv_timer_start(ctx->timeout_timer, timeout_callback, ctx->timeout_ms, 0);
+     * deadline uvrpc_async_exec just started.
+     *
+     * A per-call deadline (uvrpc_async_timeout) wins over the block's for
+     * this one call: re-arming with the block's value here silently threw
+     * the tighter one away, and the call then waited for the block's. */
+    uint64_t deadline_ms =
+        ctx->call_timeout_ms > 0 ? ctx->call_timeout_ms : ctx->timeout_ms;
+    if (deadline_ms > 0 && ctx->timeout_timer) {
+        uv_timer_start(ctx->timeout_timer, timeout_callback, deadline_ms, 0);
     }
 
     /* Take a token reference before the call: SAMELOOP and INPROC dispatch
@@ -1076,8 +1087,19 @@ int uvrpc_async_timeout(uvrpc_async_ctx_t* ctx, uvrpc_client_t* client,
     }
 
     /* Make the call. It runs its own wait and reports the deadline itself, so
-     * there is nothing to jump back to here. */
-    return uvrpc_client_call_async(ctx, client, method, params, params_size, result);
+     * there is nothing to jump back to here. The per-call deadline is handed
+     * to uvrpc_client_call_async(), which re-arms the timer itself -- setting
+     * it here and letting the call re-arm with the block's value was the bug
+     * this field fixes. */
+    ctx->call_timeout_ms = timeout_ms;
+    int status = uvrpc_client_call_async(ctx, client, method, params, params_size, result);
+    ctx->call_timeout_ms = 0;
+    /* A call that never started (no slot, bad state) leaves the timer armed
+     * for a wait that is not happening; the next await would inherit it. */
+    if (status != UVRPC_OK && ctx->timeout_timer) {
+        uv_timer_stop(ctx->timeout_timer);
+    }
+    return status;
 }
 
 /* The exponential-backoff delay policy for retry_loop(). */
