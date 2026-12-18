@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [lifetime, refcount, async, client, uvbus]
 created: "2026-10-15T03:49:12"
-updated: "2026-12-16T12:47:15"
+updated: "2026-12-18T16:48:11"
 ---
 
 <!-- compiled_truth -->
@@ -71,4 +71,10 @@ Converge "return the reference" into one function (`client_drop_connect_hold()`)
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [callback-hold-refunded-on-synchronous-refusal]
+
+- time: 2026-12-18T16:48:11
+  kind: evidence
+  summary: "同一同步拒绝路径上的第二份资源：connect_with_callback 存的 callback/ctx 只有 client_connect_callback 会清，拒绝时没有回调，留下的是已武装的回调。之后普通 connect 成功会调用它，ctx 可能已释放（commit f71ab5c）。修复在退引用之前清空；connect_refund 新增一轮（64 槽满 → 第 65 个带回调被拒 → 释放一个 → 普通 connect 重试），修复前红。261/261。"
+  source: commit f71ab5c / tests/acceptance/connect_refund.c
   affects: [callback-hold-refunded-on-synchronous-refusal]
