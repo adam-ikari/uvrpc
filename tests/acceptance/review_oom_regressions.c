@@ -393,6 +393,67 @@ static void test_async_response_copy_alloc_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* A combinator waits on slots, not on the transport. When the result object
+ * for a response could not be allocated, the slot was left empty and the wait
+ * went on to its deadline -- or forever without one. An allocation failure has
+ * to end the wait and be named. */
+static void test_concurrent_result_alloc_failure(void) {
+    printf("[OOM9] concurrent result allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_loop_registry(cfg, registry);
+    uvrpc_config_set_address(cfg, "inproc://oom-concurrent");
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    check(server != NULL && client != NULL, "server and client created");
+    if (!server || !client) {
+        if (client) uvrpc_client_free(client);
+        if (server) uvrpc_server_free(server);
+        for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+        uvbus_loop_registry_free(registry);
+        uv_loop_close(&loop);
+        return;
+    }
+
+    check(uvrpc_server_register(server, "big", big_result_handler, NULL) == UVRPC_OK,
+          "handler registered");
+    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    uvrpc_async_ctx_t* actx = uvrpc_async_ctx_new(&loop);
+    check(actx != NULL, "async context created");
+    if (actx) {
+        uvrpc_client_t* clients[1] = {client};
+        const char* methods[1] = {"big"};
+        const uint8_t* params[1] = {NULL};
+        size_t sizes[1] = {0};
+        uvrpc_async_result_t** results = NULL;
+
+        fail_alloc_size = sizeof(uvrpc_async_result_t);
+        fail_alloc_skip = 0;
+        /* A deadline makes the old behaviour a TIMEOUT rather than a hang. */
+        int rc = uvrpc_async_all(actx, clients, methods, params, sizes,
+                                 &results, 1, 300);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(rc == UVRPC_ERROR_NO_MEMORY, "the allocation failure ends the wait");
+        check(results == NULL, "no results array is handed out");
+
+        uvrpc_async_ctx_free(actx);
+    }
+
+    uvrpc_client_free(client);
+    uvrpc_server_free(server);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uvbus_loop_registry_free(registry);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -402,6 +463,7 @@ int main(void) {
     test_submit_accounting_rollback();
     test_client_response_copy_alloc_failure();
     test_async_response_copy_alloc_failure();
+    test_concurrent_result_alloc_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

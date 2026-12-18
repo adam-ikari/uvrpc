@@ -538,7 +538,15 @@ static void concurrent_callback_inner(uvrpc_response_t* resp, void* data) {
     }
 
     uvrpc_async_result_t* result = uvrpc_alloc(sizeof(uvrpc_async_result_t));
-    if (!result) return;
+    if (!result) {
+        /* Same rule as a synchronous refusal: a call that cannot produce an
+         * answer must still end the wait. Returning silently left all()/any()
+         * waiting for a slot that could never be filled -- until the deadline,
+         * or forever when none was given. */
+        async_ctx->out_of_memory = 1;
+        wake_waiter(async_ctx);
+        return;
+    }
 
     result->status = resp->status;
     result->msgid = resp->msgid;
@@ -550,7 +558,12 @@ static void concurrent_callback_inner(uvrpc_response_t* resp, void* data) {
             memcpy(result->result, resp->result, resp->result_size);
             result->result_size = resp->result_size;
         } else {
-            result->result_size = 0;
+            /* The answer arrived but could not be copied. Do not store a
+             * half-filled result that reads as an empty success. */
+            uvrpc_free(result);
+            async_ctx->out_of_memory = 1;
+            wake_waiter(async_ctx);
+            return;
         }
     } else {
         result->result = NULL;
@@ -664,6 +677,7 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
     ctx->any_completed = 0;
     ctx->concurrent_active = 1;
     ctx->refused_count = 0;
+    ctx->out_of_memory = 0;
     memset(ctx->concurrent_refused, 0, sizeof(ctx->concurrent_refused));
     for (int i = 0; i < UVRPC_MAX_CONCURRENT_CALLS; i++) {
         /* Free rather than null: a response that landed after a previous
@@ -707,7 +721,7 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
      * loop waited for a deadline that may not exist while any other handle
      * kept the loop alive. */
     while (ctx->completed_count < count && ctx->refused_count < count &&
-           !(deadline && deadline->timed_out)) {
+           !ctx->out_of_memory && !(deadline && deadline->timed_out)) {
         if (uv_run(ctx->loop, UV_RUN_ONCE) == 0) {
             break;
         }
@@ -719,6 +733,14 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
      * have nowhere to go -- so disarm the slots before leaving, which is what
      * makes concurrent_callback() drop them. */
     ctx->concurrent_active = 0;
+
+    /* A local allocation failure is a definite event: report it, don't turn it
+     * into a timeout (which would also have been the old, silent outcome). */
+    if (ctx->out_of_memory) {
+        ctx->out_of_memory = 0;
+        async_release_concurrent_results(ctx);
+        return UVRPC_ERROR_NO_MEMORY;
+    }
 
     if (timed_out) {
         /* The results that did land before the deadline were never handed to
@@ -775,6 +797,7 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
     ctx->any_completed = 0;
     ctx->concurrent_active = 1;
     ctx->refused_count = 0;
+    ctx->out_of_memory = 0;
     memset(ctx->concurrent_refused, 0, sizeof(ctx->concurrent_refused));
     for (int i = 0; i < UVRPC_MAX_CONCURRENT_CALLS; i++) {
         if (ctx->concurrent_results[i]) {
@@ -815,7 +838,7 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
      * when every call was refused the deadline (which may not exist) is not
      * what ends the wait. */
     while (!ctx->any_completed && ctx->refused_count < count &&
-           !(deadline && deadline->timed_out)) {
+           !ctx->out_of_memory && !(deadline && deadline->timed_out)) {
         if (uv_run(ctx->loop, UV_RUN_ONCE) == 0) {
             break;
         }
@@ -827,6 +850,14 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
     /* Disarm the slots: the losers of this race are answered after this returns
      * and their results belong to nobody. */
     ctx->concurrent_active = 0;
+
+    /* A local allocation failure is a definite event: report it, don't turn it
+     * into a timeout (which would also have been the old, silent outcome). */
+    if (ctx->out_of_memory) {
+        ctx->out_of_memory = 0;
+        async_release_concurrent_results(ctx);
+        return UVRPC_ERROR_NO_MEMORY;
+    }
 
     if (timed_out) {
         /* Nothing is handed out on this path, so every result that landed is
