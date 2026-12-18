@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [transport, uvbus, maintenance, review-process]
 created: "2026-10-12T07:25:21"
-updated: "2026-12-18T15:05:57"
+updated: "2026-12-18T16:12:57"
 ---
 
 <!-- compiled_truth -->
@@ -168,4 +168,10 @@ Cross-transport semantics **should be written table-driven and run on every tran
   kind: evidence
   summary: "第十次漂移（send 方向）：uvbus_send 在 server 上，TCP/IPC/INPROC/SAMELOOP 都广播，UDP 返回 INVALID_PARAM。uvbus.h 一直写着 server-only 的广播语义，UDP 自己的 broadcast 也早就能用。补齐 UDP，并加五传输表驱动门禁 ServerSendReachesClientsOnEveryTransport（修复前只有 UDP 行红）。"
   source: "2c67155 + tests/unit/test_uvbus.cpp"
+  affects: [sibling-transports-must-be-diffed]
+
+- time: 2026-12-18T16:12:57
+  kind: evidence
+  summary: "uvbus_transport_tcp/udp 的 listen/connect 四处都丢弃了 uv_ip4_addr 的返回值。libuv 失败前先 memset sockaddr，坏 host 于是变成 0.0.0.0：listen 的通配 bind 成功并返回 OK（实际监听所有网卡），connect 静默连回环。两个 socket 传输同形，已统一校验并补 uv_tcp_connect 同步失败回滚；新增 address_validation（修复前四路径 rc=0 全红，修复后 -2），261/261。"
+  source: commit 955d8ce / tests/acceptance/address_validation.c
   affects: [sibling-transports-must-be-diffed]
