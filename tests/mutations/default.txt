@@ -127,3 +127,7 @@ server-restart-relisten|uvrpc_server.c|if (!server->is_bound) {|if (1) {|UVRPCSe
 # refused with RATE_LIMITED.
 await-timeout-cancel|uvrpc_async.c|uvrpc_client_cancel_pending(client, ref);|(void)0;|Endpoint.ATimedOutCallReleasesItsQuota
 combinator-timeout-cancel|uvrpc_async.c|uvrpc_client_cancel_pending(clients[i], ctx->concurrent_slots[i]);|(void)clients[i];|Combinators.ATimeoutReleasesTheQuotaOfCallsStillInFlight
+
+# A second connect on a connected bus must be a no-op, not a second endpoint:
+# the first is leaked and every send is delivered twice.
+double-connect-guard|uvbus.c|if (bus->transport->is_connected) {|if (0) {|UVBUSTest.ConnectTwiceDoesNotRegisterTwice

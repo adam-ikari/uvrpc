@@ -392,6 +392,14 @@ uvbus_error_t uvbus_connect(uvbus_t* bus) {
     if (bus->transport->is_server) {
         return UVBUS_ERROR_INVALID_PARAM;
     }
+
+    /* Already connected: connecting again would overwrite the transport's
+     * connection block and leak the first one -- and every server send would
+     * be delivered through both. Idempotent matches what the layer above
+     * promises its callers (uvrpc_client_connect returns OK when connected). */
+    if (bus->transport->is_connected) {
+        return UVBUS_OK;
+    }
     
     if (bus->transport->vtable->connect) {
         /* Note: Connection is asynchronous, is_connected will be set in the callback */

@@ -616,3 +616,49 @@ TEST_F(UVBUSTest, SetTlsObeysTheBuildAndCanBeTurnedOff) {
 
     uvbus_config_free(config);
 }
+/* Connecting an already-connected bus must not register a second endpoint.
+ * It used to overwrite the transport's client block: the first endpoint was
+ * leaked and every server send was delivered through both, so one send ran
+ * the receive callback twice. INPROC keeps that observable without a libuv
+ * handle that would hang the teardown when the test fails. */
+TEST_F(UVBUSTest, ConnectTwiceDoesNotRegisterTwice) {
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+    ASSERT_NE(registry, nullptr);
+
+    uvbus_config_t* server_config = uvbus_config_new();
+    uvbus_config_set_loop(server_config, &loop);
+    uvbus_config_set_loop_registry(server_config, registry);
+    uvbus_config_set_address(server_config, "inproc://double_connect");
+    uvbus_config_set_transport(server_config, UVBUS_TRANSPORT_INPROC);
+    uvbus_t* server = uvbus_server_new(server_config);
+    uvbus_config_free(server_config);
+    ASSERT_NE(server, nullptr);
+    ASSERT_EQ(uvbus_listen(server), UVBUS_OK);
+
+    RecvProbe probe;
+    uvbus_config_t* client_config = uvbus_config_new();
+    uvbus_config_set_loop(client_config, &loop);
+    uvbus_config_set_loop_registry(client_config, registry);
+    uvbus_config_set_address(client_config, "inproc://double_connect");
+    uvbus_config_set_transport(client_config, UVBUS_TRANSPORT_INPROC);
+    uvbus_config_set_recv_callback(client_config, RecordRecv, &probe);
+    uvbus_t* client = uvbus_client_new(client_config);
+    uvbus_config_free(client_config);
+    ASSERT_NE(client, nullptr);
+
+    ASSERT_EQ(uvbus_connect(client), UVBUS_OK);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    EXPECT_EQ(uvbus_connect(client), UVBUS_OK);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    const char payload[] = "once";
+    EXPECT_EQ(uvbus_send(server, reinterpret_cast<const uint8_t*>(payload),
+                         sizeof(payload) - 1),
+              UVBUS_OK);
+    EXPECT_EQ(probe.calls, 1) << "one send reached the client more than once";
+
+    uvbus_free(client);
+    uvbus_free(server);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    uvbus_loop_registry_free(registry);
+}
