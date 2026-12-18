@@ -35,6 +35,19 @@ if [ ! -f "$FLAGS_FILE" ] || [ ! -f "$LIB" ]; then
     exit 2
 fi
 
+# Settle the build graph before the archive is touched. If any dependency is
+# newer than the archive -- a generated header rewritten by another build
+# directory that shares dist/, a stale object -- the build below re-archives
+# the library from unmutated sources, silently discarding the mutation and
+# reporting it as "survived". Measured: touching
+# generated/flatbuffers_common_builder.h turned the first mutation into a
+# false red. After this the archive is the newest output and the per-mutation
+# build only relinks the test binary.
+if ! cmake --build "$BUILD" --target uvrpc_integration_tests -j4 >/dev/null 2>&1; then
+    echo "cannot settle the build in $BUILD" >&2
+    exit 2
+fi
+
 cp "$LIB" "$TMP/lib_backup.a"
 
 restore() {
@@ -96,8 +109,19 @@ PY
     ar d "$LIB" "$file.o"
     ar r "$LIB" "$TMP/$file.o"
 
+    mutated_sum=$(md5sum "$LIB" | cut -d' ' -f1)
     rm -f "$TEST_BIN"
     cmake --build "$BUILD" --target uvrpc_integration_tests -j4 >/dev/null 2>&1
+
+    # The build must have kept the archive as it was: if it re-archived from
+    # unmutated objects, the test below would pass for the wrong reason. Say
+    # so instead of calling it a surviving mutation.
+    if [ ! -x "$TEST_BIN" ] || [ "$(md5sum "$LIB" | cut -d' ' -f1)" != "$mutated_sum" ]; then
+        echo "SKIP $name: the build rewrote the mutated archive (stale build graph)"
+        failures=$((failures + 1))
+        cp "$TMP/lib_backup.a" "$LIB"
+        continue
+    fi
 
     "$TEST_BIN" --gtest_filter="$filter" >"$TMP/out.log" 2>&1
     rc=$?
