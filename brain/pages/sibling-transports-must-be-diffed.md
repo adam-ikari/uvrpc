@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [transport, uvbus, maintenance, review-process]
 created: "2026-10-12T07:25:21"
-updated: "2026-12-16T13:27:38"
+updated: "2026-12-18T15:05:57"
 ---
 
 <!-- compiled_truth -->
@@ -162,4 +162,10 @@ Cross-transport semantics **should be written table-driven and run on every tran
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [sibling-transports-must-be-diffed]
+
+- time: 2026-12-18T15:05:57
+  kind: evidence
+  summary: "第十次漂移（send 方向）：uvbus_send 在 server 上，TCP/IPC/INPROC/SAMELOOP 都广播，UDP 返回 INVALID_PARAM。uvbus.h 一直写着 server-only 的广播语义，UDP 自己的 broadcast 也早就能用。补齐 UDP，并加五传输表驱动门禁 ServerSendReachesClientsOnEveryTransport（修复前只有 UDP 行红）。"
+  source: "2c67155 + tests/unit/test_uvbus.cpp"
   affects: [sibling-transports-must-be-diffed]
