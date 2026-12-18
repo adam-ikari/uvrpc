@@ -130,7 +130,9 @@ void uvrpc_async_result_free(uvrpc_async_result_t* result);
  * @param methods array of method names
  * @param params_array array of parameters
  * @param params_sizes array of parameter sizes
- * @param results output array of results (caller must free each result)
+ * @param results output array of results. The array itself is released with
+ *        uvrpc_free() (see uvrpc_allocator.h); each element with
+ *        uvrpc_async_result_free(). It is left untouched on failure.
  * @param count number of calls
  * @param timeout_ms timeout in milliseconds (0 for no timeout)
  * @return UVRPC_OK on success, UVRPC_ERROR_TIMEOUT on timeout

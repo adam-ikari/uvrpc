@@ -53,6 +53,7 @@
 
 #include <uvrpc.h>
 #include <uvrpc_async.h>
+#include <uvrpc_allocator.h>
 
 #include <unistd.h>
 
@@ -276,7 +277,7 @@ TEST_F(Combinators, AllReturnsOneResultPerCall) {
         }
         uvrpc_async_result_free(results[i]);
     }
-    free(results);
+    uvrpc_free(results);
     uvrpc_async_ctx_free(ctx);
 }
 
@@ -305,7 +306,7 @@ TEST_F(Combinators, AllCountsCompletedCallsNotStreamFrames) {
     if (rc == UVRPC_OK) {
         /* Only on the broken path; keep a failing run free of leaks. */
         for (int i = 0; i < 2; i++) uvrpc_async_result_free(results[i]);
-        free(results);
+        uvrpc_free(results);
     }
     /* On failure the out-parameter is left alone, not half-filled. */
     EXPECT_EQ(results, reinterpret_cast<uvrpc_async_result_t**>(0x1));
@@ -360,7 +361,7 @@ TEST_F(Combinators, AllLateAnswerFromATimedOutCallDoesNotSettleTheNext) {
             << "the timed-out call's answer was handed out";
     }
     uvrpc_async_result_free(results[0]);
-    free(results);
+    uvrpc_free(results);
 
     uvrpc_async_ctx_free(ctx);
 }
@@ -496,7 +497,7 @@ TEST_F(Combinators, ContextIsReusableAfterATimedOutCombinator) {
         ASSERT_NE(results[i], nullptr);
         uvrpc_async_result_free(results[i]);
     }
-    free(results);
+    uvrpc_free(results);
     uvrpc_async_ctx_free(ctx);
 }
 
@@ -743,7 +744,7 @@ TEST_F(Combinators, ATimeoutReleasesTheQuotaOfCallsStillInFlight) {
         << "the timed-out call is still holding the only permit";
     if (results) {
         uvrpc_async_result_free(results[0]);
-        free(results);
+        uvrpc_free(results);
     }
     uvrpc_async_ctx_free(ctx);
 }
