@@ -181,3 +181,49 @@ TEST(UVRPCClientLifetime, AClientThatNeverConnectedLeavesNothingOnTheLoop) {
      * handles the client created for no reason. */
     EXPECT_EQ(0, uv_loop_close(&loop));
 }
+
+/* The config struct is public: a caller may build one by zero-initialization
+ * and never call the setters. Then max_pending_callbacks is 0, the routing
+ * mask becomes 0xFFFFFFFF, and the first call with a callback writes at
+ * pending_callbacks[msgid] -- far outside a zero-sized allocation. create()
+ * is the last gate before the ring is used, so it applies the setter's rule. */
+TEST(UVRPCClientLifetime, AZeroPendingRingFallsBackToTheDefault) {
+    uv_loop_t loop;
+    ASSERT_EQ(0, uv_loop_init(&loop));
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+    ASSERT_NE(registry, nullptr);
+
+    uvrpc_config_t* server_config = uvrpc_config_new();
+    uvrpc_config_set_loop(server_config, &loop);
+    uvrpc_config_set_loop_registry(server_config, registry);
+    uvrpc_config_set_address(server_config, "inproc://zero-ring");
+    uvrpc_server_t* server = uvrpc_server_create(server_config);
+    uvrpc_config_free(server_config);
+    ASSERT_NE(server, nullptr);
+    uvrpc_server_register(server, "ping", quota_ping_handler, nullptr);
+    ASSERT_EQ(uvrpc_server_start(server), UVRPC_OK);
+
+    uvrpc_config_t* client_config = uvrpc_config_new();
+    uvrpc_config_set_loop(client_config, &loop);
+    uvrpc_config_set_loop_registry(client_config, registry);
+    uvrpc_config_set_address(client_config, "inproc://zero-ring");
+    /* What a zero-initialized struct carries, plus a msgid that makes an
+     * unchecked mask index land far outside the ring. */
+    client_config->max_pending_callbacks = 0;
+    uvrpc_config_set_msgid_offset(client_config, 0xFFFFFFF0u);
+    uvrpc_client_t* client = uvrpc_client_create(client_config);
+    uvrpc_config_free(client_config);
+    ASSERT_NE(client, nullptr);
+
+    ASSERT_EQ(uvrpc_client_connect(client), UVRPC_OK);
+    EXPECT_EQ(uvrpc_client_call(client, "ping", nullptr, 0, quota_noop_response,
+                                nullptr),
+              UVRPC_OK);
+
+    uvrpc_client_free(client);
+    uvrpc_server_stop(server);
+    uvrpc_server_free(server);
+    uvbus_loop_registry_free(registry);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    EXPECT_EQ(0, uv_loop_close(&loop));
+}

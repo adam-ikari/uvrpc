@@ -111,3 +111,8 @@ stale-combinator-generation|uvrpc_async.c|if (slot->generation != async_ctx->gen
 # The one-shot connect callback must actually be stored and dispatched; if the
 # attempt never reports, the caller waits for a report that cannot come.
 connect-once-dispatched|uvbus.c|if (cb) {|if (0) {|UVBUSTest.ConnectWithCallbackReportsStatusOnEveryTransport
+
+# A zero-slot ring is not "no callbacks": the mask becomes 0xFFFFFFFF and the
+# first slot write is far outside a zero-sized array. create() must apply the
+# setter's fallback before the ring is indexed.
+pending-ring-zero-guard|uvrpc_client.c|client->max_pending_callbacks = max_pending;|client->max_pending_callbacks = config->max_pending_callbacks;|UVRPCClientLifetime.AZeroPendingRingFallsBackToTheDefault

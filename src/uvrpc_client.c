@@ -494,8 +494,18 @@ uvrpc_client_t* uvrpc_client_create(uvrpc_config_t* config) {
     client->sweep_min_deadline_ms = UINT64_MAX;
     client->ref_count = 1;
 
-    /* Initialize ring buffer with runtime size */
-    client->max_pending_callbacks = config->max_pending_callbacks;
+    /* Initialize ring buffer with runtime size. The config struct is public,
+     * so this value can arrive without uvrpc_config_set_max_pending_callbacks()
+     * having seen it -- a zero-initialized struct leaves 0, and the mask then
+     * becomes 0xFFFFFFFF while the array has zero slots. The setter already
+     * falls back to the default for anything invalid; create() is the last
+     * gate before the ring is indexed, so it applies the same rule. */
+    int max_pending = config->max_pending_callbacks;
+    if (max_pending < 64 || max_pending > UVRPC_MAX_PENDING_CALLBACKS ||
+        (max_pending & (max_pending - 1)) != 0) {
+        max_pending = UVRPC_DEFAULT_PENDING_CALLBACKS;
+    }
+    client->max_pending_callbacks = max_pending;
     
     /* Allocate ring buffer array */
     client->pending_callbacks = (pending_callback_t**)uvrpc_calloc(
