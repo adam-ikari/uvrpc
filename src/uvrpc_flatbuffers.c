@@ -238,10 +238,14 @@ int uvrpc_decode_request(const uint8_t* data, size_t size,
     *out_msgid = uvrpc_RpcFrame_msgid(frame);
 
     const char* method = uvrpc_RpcFrame_method(frame);
-    if (method) {
-        *out_method = uvrpc_strdup(method);
-    } else {
-        *out_method = uvrpc_strdup("");
+    *out_method = uvrpc_strdup(method ? method : "");
+    if (!*out_method) {
+        /* An allocation failure is not "the method was absent": reporting OK
+         * with a NULL method made the server answer METHOD_NOT_FOUND for a
+         * request whose method was right there. */
+        *out_params = NULL;
+        *out_params_size = 0;
+        return UVRPC_ERROR_NO_MEMORY;
     }
 
     flatbuffers_uint8_vec_t data_vec = uvrpc_RpcFrame_data(frame);

@@ -114,6 +114,33 @@ static void test_inproc_strdup_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* decode_request returned OK with *out_method = NULL when the method copy
+ * could not be allocated; the server then answered METHOD_NOT_FOUND for a
+ * request whose method was perfectly well there. An allocation failure is
+ * not "no method". */
+static void test_decode_request_method_alloc_failure(void) {
+    printf("[OOM4] decode request method allocation failure\n");
+    uint8_t* frame = NULL;
+    size_t frame_size = 0;
+    check(uvrpc_encode_request(1, "m", NULL, 0, &frame, &frame_size) == UVRPC_OK,
+          "frame encoded");
+
+    uint32_t msgid = 0;
+    char* method = (char*)0x1;
+    const uint8_t* params = NULL;
+    size_t params_size = 0;
+
+    fail_strdup = 1;
+    int rc = uvrpc_decode_request(frame, frame_size, &msgid, &method,
+                                  &params, &params_size);
+    check(fail_strdup == 0, "the injected failure was consumed");
+    check(rc == UVRPC_ERROR_NO_MEMORY,
+          "decode reports the allocation failure instead of OK");
+    check(method == NULL, "no half-written method is returned");
+
+    uvrpc_free_encoded(frame);
+}
+
 static void noop_task(void* data, uvrpc_promise_t* promise) {
     (void)data;
     (void)promise;
@@ -150,6 +177,7 @@ static void test_submit_accounting_rollback(void) {
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
+    test_decode_request_method_alloc_failure();
     test_submit_accounting_rollback();
 
     if (failures == 0) {
