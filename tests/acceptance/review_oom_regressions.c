@@ -904,6 +904,36 @@ static void test_reject_survives_message_alloc_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* A wait group settles its completion promise when the count reaches zero.
+ * If that settlement's allocation fails, the promise must not stay pending:
+ * the waiter has nothing else to wake it. */
+static void test_waitgroup_settle_alloc_failure(void) {
+    printf("[OOM20] waitgroup completion promise allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvrpc_waitgroup_t wg;
+    check(uvrpc_waitgroup_init(&wg, &loop) == UVRPC_OK, "waitgroup init");
+    uvrpc_promise_t* completion = uvrpc_promise_create(&loop);
+    check(completion != NULL, "promise created");
+    if (completion) {
+        check(uvrpc_waitgroup_add(&wg, 1) == UVRPC_OK, "add");
+        check(uvrpc_waitgroup_get_promise(&wg, completion) == UVRPC_OK,
+              "promise attached");
+        fail_alloc_size = sizeof(int);
+        fail_alloc_skip = 0;
+        check(uvrpc_waitgroup_done(&wg) == UVRPC_OK, "done");
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(!uvrpc_promise_is_pending(completion),
+              "the completion promise is settled anyway");
+        check(uvrpc_promise_is_rejected(completion),
+              "as a NO_MEMORY rejection");
+        uvrpc_promise_destroy(completion);
+    }
+    uvrpc_waitgroup_cleanup(&wg);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -924,6 +954,7 @@ int main(void) {
     test_semaphore_waiter_retry();
     test_all_sync_combined_alloc_failure();
     test_reject_survives_message_alloc_failure();
+    test_waitgroup_settle_alloc_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

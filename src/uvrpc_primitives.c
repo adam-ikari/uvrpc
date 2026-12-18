@@ -669,8 +669,14 @@ static void waitgroup_settle(uvrpc_waitgroup_t* wg) {
     if (wg->completion_promise->state != UVRPC_PROMISE_PENDING) return;
 
     int result = 0;
-    uvrpc_promise_resolve(wg->completion_promise, (uint8_t*)&result,
-                          sizeof(int));
+    if (uvrpc_promise_resolve(wg->completion_promise, (uint8_t*)&result,
+                              sizeof(int)) != UVRPC_OK) {
+        /* The result copy failed. Leaving the promise pending would hang the
+         * waiter, so reject it -- with no message, since the allocation that
+         * just failed is the same one a message would need. */
+        uvrpc_promise_reject(wg->completion_promise, UVRPC_ERROR_NO_MEMORY,
+                             NULL);
+    }
     /* Detached: a later cycle of add()/done() must not settle a promise the
      * caller has already been handed and may have cleaned up. */
     wg->completion_promise = NULL;
