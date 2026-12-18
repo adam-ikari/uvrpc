@@ -205,7 +205,13 @@ static void async_response_callback_inner(uvrpc_response_t* resp, void* ctx) {
             memcpy(result->result, resp->result, resp->result_size);
             result->result_size = resp->result_size;
         } else {
-            result->result_size = 0;
+            /* The answer arrived but could not be copied. Reporting OK with
+             * an empty result hides it; report it the same way the result
+             * object's own allocation failure is reported. */
+            uvrpc_free(result);
+            async_ctx->out_of_memory = 1;
+            wake_waiter(async_ctx);
+            return;
         }
     } else {
         result->result = NULL;

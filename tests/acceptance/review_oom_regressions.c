@@ -10,6 +10,7 @@
 
 #include "uvrpc.h"
 #include "uvrpc_allocator.h"
+#include "uvrpc_async.h"
 #include "uvrpc_primitives.h"
 #include "uvrpc_flatbuffers.h"
 #include "uvrpc_msgid.h"
@@ -25,6 +26,9 @@ static int fail_msgid_ctx;
 static int fail_bus_config;
 /* One-shot: fail the next uvrpc_alloc() of exactly this size. */
 static size_t fail_alloc_size;
+/* Skip this many matching allocations first (the same payload is copied more
+ * than once on the way to an async result). */
+static int fail_alloc_skip;
 
 void* __real_uvrpc_alloc(size_t size);
 char* __real_uvrpc_strdup(const char* s);
@@ -50,8 +54,12 @@ uvbus_config_t* __wrap_uvbus_config_new(void) {
 
 void* __wrap_uvrpc_alloc(size_t size) {
     if (fail_alloc_size != 0 && size == fail_alloc_size) {
-        fail_alloc_size = 0;
-        return NULL;
+        if (fail_alloc_skip > 0) {
+            fail_alloc_skip--;
+        } else {
+            fail_alloc_size = 0;
+            return NULL;
+        }
     }
     if (fail_promise_alloc && size == sizeof(uvrpc_promise_t)) {
         fail_promise_alloc = 0;
@@ -329,6 +337,62 @@ static void test_submit_accounting_rollback(void) {
     uv_loop_close(&loop);
 }
 
+/* The async path copies the response payload too. A failed copy used to be
+ * reported as a successful call carrying an empty result; it is the same
+ * allocation failure the result object's own allocation already reports. */
+static void test_async_response_copy_alloc_failure(void) {
+    printf("[OOM8] async response copy allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_loop_registry(cfg, registry);
+    uvrpc_config_set_address(cfg, "inproc://oom-async-response");
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    check(server != NULL && client != NULL, "server and client created");
+    if (!server || !client) {
+        if (client) uvrpc_client_free(client);
+        if (server) uvrpc_server_free(server);
+        for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+        uvbus_loop_registry_free(registry);
+        uv_loop_close(&loop);
+        return;
+    }
+
+    check(uvrpc_server_register(server, "big", big_result_handler, NULL) == UVRPC_OK,
+          "handler registered");
+    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    uvrpc_async_ctx_t* actx = uvrpc_async_ctx_new(&loop);
+    check(actx != NULL, "async context created");
+    if (actx) {
+        check(uvrpc_async_exec(actx, 1000) == UVRPC_OK, "async block started");
+        uvrpc_async_result_t* res = NULL;
+        /* The response payload is copied twice on this path: once by the
+         * client's response callback, once into the async result. Fail the
+         * second one -- the one this test is about. */
+        fail_alloc_size = OOM_RESULT_SIZE;
+        fail_alloc_skip = 1;
+        int rc = uvrpc_client_call_async(actx, client, "big", NULL, 0, &res);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(rc == UVRPC_ERROR_NO_MEMORY, "the allocation failure is reported");
+        check(res == NULL, "no result is handed out");
+        uvrpc_async_ctx_free(actx);
+    }
+
+    uvrpc_client_free(client);
+    uvrpc_server_free(server);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uvbus_loop_registry_free(registry);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -337,6 +401,7 @@ int main(void) {
     test_client_create_bus_config_alloc_failure();
     test_submit_accounting_rollback();
     test_client_response_copy_alloc_failure();
+    test_async_response_copy_alloc_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");
