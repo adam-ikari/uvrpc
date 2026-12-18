@@ -163,6 +163,61 @@ static void run_round(uv_loop_t* loop,
     pump(loop, 20);
 }
 
+/*
+ * A refused connect_with_callback must not leave its callback armed.
+ *
+ * The callback and its ctx are stored on the client before uvbus_connect(),
+ * and only client_connect_callback() clears them. When the transport refuses
+ * synchronously no callback runs, so the pair stayed stored -- and the next
+ * connect on the same client, through the plain entry point, succeeded and
+ * then invoked the callback of the attempt that had already returned an error,
+ * with a ctx the caller was entitled to free. One refused attempt is enough:
+ * the retry is the stale callback's only chance to fire.
+ */
+static void run_stale_callback_round(uv_loop_t* loop,
+                                     uvrpc_config_t* template_config) {
+    uvrpc_client_t* clients[SAMELOOP_CAPACITY];
+
+    for (int i = 0; i < SAMELOOP_CAPACITY; i++) {
+        clients[i] = uvrpc_client_create(template_config);
+        check(clients[i] != NULL, "client_create returned NULL");
+        if (!clients[i]) {
+            return;
+        }
+        check(uvrpc_client_connect(clients[i]) == UVRPC_OK,
+              "a connect below the limit was refused");
+    }
+
+    callback_fired = 0;
+    uvrpc_client_t* refused = uvrpc_client_create(template_config);
+    check(refused != NULL, "client_create returned NULL for the refused one");
+    if (!refused) {
+        return;
+    }
+
+    check(uvrpc_client_connect_with_callback(refused, on_connect, NULL) != UVRPC_OK,
+          "the connect over the limit was accepted");
+    pump(loop, 10);
+    check(callback_fired == 0, "the refused connect reported through its callback");
+
+    /* Make room, then retry through the other entry point. */
+    uvrpc_client_free(clients[0]);
+    clients[0] = NULL;
+    pump(loop, 10);
+
+    check(uvrpc_client_connect(refused) == UVRPC_OK,
+          "the retry after a slot freed was refused");
+    pump(loop, 20);
+    check(callback_fired == 0,
+          "the callback of a refused connect fired on a later connect");
+
+    uvrpc_client_free(refused);
+    for (int i = 1; i < SAMELOOP_CAPACITY; i++) {
+        uvrpc_client_free(clients[i]);
+    }
+    pump(loop, 20);
+}
+
 int main(void) {
     uv_loop_t loop;
     uv_timer_t watchdog;
@@ -213,6 +268,7 @@ int main(void) {
 
     run_round(&loop, client_config, "plain connect", 0);
     run_round(&loop, client_config, "with callback", 1);
+    run_stale_callback_round(&loop, client_config);
 
     uvrpc_config_free(client_config);
 

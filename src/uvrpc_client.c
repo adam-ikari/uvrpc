@@ -634,6 +634,13 @@ int uvrpc_client_connect_with_callback(uvrpc_client_t* client,
     uvbus_error_t err = uvbus_connect(uvbus);
     if (err != UVBUS_OK) {
         UVRPC_LOG_ERROR("uvbus_connect failed: %d", err);
+        /* This attempt is over and its callback was armed for it only: no
+         * callback is coming, so leaving the pair stored would let the next
+         * connect on this client invoke it -- with a ctx its owner was
+         * entitled to free once this call returned an error. Cleared before
+         * the hold is dropped, because that drop may be the last reference. */
+        client->user_connect_callback = NULL;
+        client->user_connect_ctx = NULL;
         /* No callback is coming, so the hold taken just above has to be
          * dropped here -- same reason as uvrpc_client_connect() above. */
         client_drop_connect_hold(client);
