@@ -261,14 +261,14 @@ int uvrpc_promise_reject(uvrpc_promise_t* promise, int32_t error_code, const cha
         return UVRPC_ERROR_INVALID_STATE;
     }
     
-    /* Copy error message */
+    /* Copy error message. The message is a convenience; the rejection is the
+     * contract. A failed copy used to return before setting the state, so the
+     * promise stayed pending forever under the very allocation pressure that
+     * made the copy fail. */
     if (error_message) {
         promise->error_message = uvrpc_strdup(error_message);
-        if (!promise->error_message) {
-            return UVRPC_ERROR_NO_MEMORY;
-        }
     }
-    
+
     promise->error_code = error_code;
     promise->state = UVRPC_PROMISE_REJECTED;
     
@@ -883,7 +883,13 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
                 }
             }
 
-            uvrpc_promise_resolve(ctx->combined, combined_result, total_size);
+            if (uvrpc_promise_resolve(ctx->combined, combined_result,
+                                      total_size) != UVRPC_OK) {
+                /* The combined promise's own copy failed. Leaving it pending
+                 * would hang every waiter: reject it instead. */
+                uvrpc_promise_reject(ctx->combined, UVRPC_ERROR_NO_MEMORY,
+                                     "Failed to store combined result");
+            }
             UVRPC_FREE(combined_result);
         } else {
             uvrpc_promise_reject(ctx->combined, UVRPC_ERROR_NO_MEMORY, "Failed to allocate combined result");
@@ -1013,7 +1019,12 @@ static void on_promise_race_callback(uvrpc_promise_t* promise, void* user_data) 
                     if (result_copy) {
                         memcpy(result_copy, result, result_size);
 
-                        uvrpc_promise_resolve(ctx->combined, result_copy, result_size);
+                        if (uvrpc_promise_resolve(ctx->combined, result_copy,
+                                                  result_size) != UVRPC_OK) {
+                            uvrpc_promise_reject(ctx->combined,
+                                                 UVRPC_ERROR_NO_MEMORY,
+                                                 "Failed to store race result");
+                        }
                         UVRPC_FREE(result_copy);
                     } else {
                         uvrpc_promise_reject(ctx->combined, UVRPC_ERROR_NO_MEMORY, "Failed to allocate result copy");
@@ -1214,7 +1225,13 @@ static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user
                 }
             }
             
-            uvrpc_promise_resolve(ctx->combined, combined_result, total_size);
+            if (uvrpc_promise_resolve(ctx->combined, combined_result,
+                                      total_size) != UVRPC_OK) {
+                /* The combined promise's own copy failed. Leaving it pending
+                 * would hang every waiter: reject it instead. */
+                uvrpc_promise_reject(ctx->combined, UVRPC_ERROR_NO_MEMORY,
+                                     "Failed to store combined result");
+            }
             UVRPC_FREE(combined_result);
         } else {
             uvrpc_promise_reject(ctx->combined, UVRPC_ERROR_NO_MEMORY, "Failed to allocate combined result");

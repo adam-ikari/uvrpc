@@ -844,6 +844,66 @@ static void test_semaphore_waiter_retry(void) {
     uv_loop_close(&loop);
 }
 
+/* The combined promise's own result copy can fail after every participant
+ * answered. Ignoring that return left it pending forever, and the sync helper
+ * reported a timeout for what was an allocation failure. */
+static void test_all_sync_combined_alloc_failure(void) {
+    printf("[OOM18] all_sync combined result allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvrpc_promise_t* p = uvrpc_promise_create(&loop);
+    check(p != NULL, "promise created");
+    if (p) {
+        uint8_t value[61];
+        memset(value, 0xab, sizeof(value));
+        uvrpc_promise_t* pair[1] = {p};
+        uint8_t* result = NULL;
+        size_t size = 0;
+
+        check(uvrpc_promise_resolve(p, value, sizeof(value)) == UVRPC_OK,
+              "participant resolved");
+        /* The packed blob is int count + size_t + payload, and it is copied
+         * twice: once into the combined promise by resolve(), once for the
+         * caller. Skip the first allocation and fail the copy resolve() makes
+         * -- that is the one whose error used to be ignored. */
+        fail_alloc_size = sizeof(int) + sizeof(size_t) + sizeof(value);
+        fail_alloc_skip = 1;
+        int rc = uvrpc_promise_all_sync(pair, 1, &result, &size, &loop);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(rc == UVRPC_ERROR_NO_MEMORY,
+              "the failure is reported, not a timeout");
+        check(result == NULL, "no result is handed out");
+        uvrpc_promise_destroy(p);
+    }
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
+/* The rejection is the contract; the message is a convenience. A failed
+ * message copy used to cancel the rejection, leaving the promise pending
+ * under exactly the allocation pressure that made the copy fail. */
+static void test_reject_survives_message_alloc_failure(void) {
+    printf("[OOM19] reject survives its message allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvrpc_promise_t* p = uvrpc_promise_create(&loop);
+    check(p != NULL, "promise created");
+    if (p) {
+        fail_strdup = 1;
+        int rc = uvrpc_promise_reject(p, UVRPC_ERROR_TIMEOUT, "timed out");
+        check(fail_strdup == 0, "the injected failure was consumed");
+        check(uvrpc_promise_is_rejected(p), "the promise is rejected anyway");
+        check(uvrpc_promise_get_error_code(p) == UVRPC_ERROR_TIMEOUT,
+              "with its error code");
+        check(uvrpc_promise_get_error(p) == NULL,
+              "and no message it could not copy");
+        (void)rc;
+        uvrpc_promise_destroy(p);
+    }
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -862,6 +922,8 @@ int main(void) {
     test_server_reports_decode_oom();
     test_semaphore_acquire_alloc_failure();
     test_semaphore_waiter_retry();
+    test_all_sync_combined_alloc_failure();
+    test_reject_survives_message_alloc_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");
