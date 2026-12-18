@@ -49,8 +49,12 @@ TEST_F(UVRPCClientRetryTest, SetMaxRetriesZero) {
 }
 
 TEST_F(UVRPCClientRetryTest, SetMaxRetriesNegative) {
-    int ret = uvrpc_client_set_max_retries(client, -1);
-    // Should handle negative values gracefully
+    /* Rejected, and the previous value survives the rejection: the guard
+     * returns before assigning. */
+    ASSERT_EQ(uvrpc_client_set_max_retries(client, 5), UVRPC_OK);
+    EXPECT_EQ(uvrpc_client_set_max_retries(client, -1),
+              UVRPC_ERROR_INVALID_PARAM);
+    EXPECT_EQ(uvrpc_client_get_max_retries(client), 5);
 }
 
 TEST_F(UVRPCClientRetryTest, SetMaxRetriesLarge) {
@@ -62,9 +66,10 @@ TEST_F(UVRPCClientRetryTest, SetMaxRetriesLarge) {
 }
 
 TEST_F(UVRPCClientRetryTest, GetDefaultMaxRetries) {
-    int max_retries = uvrpc_client_get_max_retries(client);
-    // Should have a default value (implementation-dependent)
-    EXPECT_GE(max_retries, 0);
+    /* Retry is off unless configured (src/uvrpc_client.c: "Default: no
+     * retry"). Pinned rather than ">= 0": a default that silently retried
+     * would change latency and duplicate side effects for every caller. */
+    EXPECT_EQ(uvrpc_client_get_max_retries(client), 0);
 }
 
 TEST_F(UVRPCClientRetryTest, UpdateMaxRetries) {

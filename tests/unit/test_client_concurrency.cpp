@@ -40,13 +40,14 @@ TEST_F(UVRPCClientConcurrencyTest, GetPendingCountInitial) {
 }
 
 TEST_F(UVRPCClientConcurrencyTest, SetMaxConcurrentZero) {
-    int ret = uvrpc_client_set_max_concurrent(client, 0);
-    // Should handle zero gracefully (implementation-dependent)
+    /* A value <= 0 restores the default (include/uvrpc.h). No getter exposes
+     * it, so the observable part of the contract is the OK return -- which is
+     * still more than the old test, that asserted nothing. */
+    EXPECT_EQ(uvrpc_client_set_max_concurrent(client, 0), UVRPC_OK);
 }
 
 TEST_F(UVRPCClientConcurrencyTest, SetMaxConcurrentNegative) {
-    int ret = uvrpc_client_set_max_concurrent(client, -1);
-    // Should handle negative values gracefully
+    EXPECT_EQ(uvrpc_client_set_max_concurrent(client, -1), UVRPC_OK);
 }
 
 TEST_F(UVRPCClientConcurrencyTest, SetMaxConcurrentLarge) {

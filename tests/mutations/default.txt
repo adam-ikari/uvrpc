@@ -43,3 +43,10 @@ inproc-peer-gone-connected|uvbus_transport_inproc.c|                    client_t
 sameloop-peer-gone-connected|uvbus_transport_sameloop.c|                    client_transport->is_connected = 0;|                    (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
 tcp-peer-gone-connected|uvbus_transport_tcp.c|            transport->is_connected = 0;|            (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
 ipc-peer-gone-connected|uvbus_transport_ipc.c|            transport->is_connected = 0;|            (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
+
+# A negative retry count is refused, and the old value survives the refusal.
+retry-negative-guard|uvrpc_client.c|if (max_retries < 0) return UVRPC_ERROR_INVALID_PARAM;|if (0) return UVRPC_ERROR_INVALID_PARAM;|UVRPCClientRetryTest.SetMaxRetriesNegative
+
+# Retry is off by default: a silent default of one retry would change latency
+# and duplicate side effects for every caller.
+retry-default-off|uvrpc_client.c|client->max_retries = 0;  /* Default: no retry */|client->max_retries = 1;|UVRPCClientRetryTest.GetDefaultMaxRetries
