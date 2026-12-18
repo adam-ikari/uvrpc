@@ -124,22 +124,49 @@ static int run_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
     reply_count = 0;
     reply_mismatches = 0;
 
-    uvrpc_config_t* scfg = uvrpc_config_set_loop_registry(
-        uvrpc_config_new(), registry);
-    scfg = uvrpc_config_set_loop(scfg, loop);
-    scfg = uvrpc_config_set_address(scfg, tc->address);
-    scfg = uvrpc_config_set_transport(scfg, tc->transport);
-    uvrpc_server_t* server = uvrpc_server_create(scfg);
-    uvrpc_config_free(scfg);
-    if (!server) {
-        *failure_reason = "uvrpc_server_create returned NULL";
-        return 0;
-    }
+    /* A port probed a moment ago can still be taken before bind: parallel
+     * tests call bind(0) at the same time and the kernel hands out the same
+     * candidate. Retry with a fresh port instead of failing the gate --
+     * observed as UDP EADDRINUSE even with the probe right before use. */
+    char address[64];
+    snprintf(address, sizeof(address), "%s", tc->address ? tc->address : "");
 
-    uvrpc_server_register(server, "echo", echo_handler, NULL);
-    if (uvrpc_server_start(server) != UVRPC_OK) {
-        *failure_reason = "uvrpc_server_start did not return UVRPC_OK";
+    uvrpc_server_t* server = NULL;
+    for (int attempt = 0; attempt < 10 && !server; attempt++) {
+        if (tc->transport == UVBUS_TRANSPORT_TCP ||
+            tc->transport == UVBUS_TRANSPORT_UDP) {
+            int port = acceptance_free_port();
+            if (port <= 0) {
+                *failure_reason = "no free port";
+                return 0;
+            }
+            snprintf(address, sizeof(address), "%s://127.0.0.1:%d",
+                     tc->transport == UVBUS_TRANSPORT_TCP ? "tcp" : "udp", port);
+        }
+
+        uvrpc_config_t* scfg = uvrpc_config_set_loop_registry(
+            uvrpc_config_new(), registry);
+        scfg = uvrpc_config_set_loop(scfg, loop);
+        scfg = uvrpc_config_set_address(scfg, address);
+        scfg = uvrpc_config_set_transport(scfg, tc->transport);
+        server = uvrpc_server_create(scfg);
+        uvrpc_config_free(scfg);
+        if (!server) {
+            *failure_reason = "uvrpc_server_create returned NULL";
+            return 0;
+        }
+
+        uvrpc_server_register(server, "echo", echo_handler, NULL);
+        if (uvrpc_server_start(server) == UVRPC_OK) {
+            break;
+        }
         uvrpc_server_free(server);
+        server = NULL;
+        /* Let the failed listen's queued close run before reusing the loop. */
+        uv_run(loop, UV_RUN_NOWAIT);
+    }
+    if (!server) {
+        *failure_reason = "uvrpc_server_start did not return UVRPC_OK";
         return 0;
     }
 
@@ -150,7 +177,7 @@ static int run_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
     uvrpc_config_t* ccfg = uvrpc_config_set_loop_registry(
         uvrpc_config_new(), registry);
     ccfg = uvrpc_config_set_loop(ccfg, loop);
-    ccfg = uvrpc_config_set_address(ccfg, tc->address);
+    ccfg = uvrpc_config_set_address(ccfg, address);
     ccfg = uvrpc_config_set_transport(ccfg, tc->transport);
     uvrpc_client_t* client = uvrpc_client_create(ccfg);
     uvrpc_config_free(ccfg);
@@ -228,20 +255,15 @@ int main(void) {
     snprintf(ipc_addr, sizeof(ipc_addr), "ipc:///tmp/uvrpc_span_%d.sock",
              (int)getpid());
 
-    /* Ports from the OS, not fixed: a hard-coded one fails for reasons that
-     * have nothing to do with span invariance. */
-    char tcp_addr[64];
-    char udp_addr[64];
-    snprintf(tcp_addr, sizeof(tcp_addr), "tcp://127.0.0.1:%d",
-             acceptance_free_port());
-    snprintf(udp_addr, sizeof(udp_addr), "udp://127.0.0.1:%d",
-             acceptance_free_port());
-
+    /* Ports come from the OS inside run_case, right before each bind, and a
+     * taken one is retried there. Fixed ports fail for reasons unrelated to
+     * span invariance, and ports picked once here go stale while the earlier
+     * transports run. */
     transport_case cases[] = {
         {"INPROC",   UVBUS_TRANSPORT_INPROC,   "inproc://uvrpc_span"},
         {"SAMELOOP", UVBUS_TRANSPORT_SAMELOOP, "sameloop://uvrpc_span"},
-        {"TCP",      UVBUS_TRANSPORT_TCP,      tcp_addr},
-        {"UDP",      UVBUS_TRANSPORT_UDP,      udp_addr},
+        {"TCP",      UVBUS_TRANSPORT_TCP,      NULL},
+        {"UDP",      UVBUS_TRANSPORT_UDP,      NULL},
         {"IPC",      UVBUS_TRANSPORT_IPC,      ipc_addr},
     };
     const int case_count = (int)(sizeof(cases) / sizeof(cases[0]));

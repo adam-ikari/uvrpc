@@ -101,26 +101,54 @@ static int run_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
     replies = 0;
     last_error_code = -1;
 
-    uvrpc_config_t* scfg = uvrpc_config_set_loop_registry(
-        uvrpc_config_new(), registry);
-    scfg = uvrpc_config_set_loop(scfg, loop);
-    scfg = uvrpc_config_set_address(scfg, tc->address);
-    scfg = uvrpc_config_set_transport(scfg, tc->transport);
-    uvrpc_server_t* server = uvrpc_server_create(scfg);
-    uvrpc_config_free(scfg);
-    if (!server) {
-        printf("      FAIL: %s: server create failed\n", tc->name);
-        failures++;
-        return 0;
-    }
+    /* A port probed a moment ago can still be taken before bind: parallel
+     * tests call bind(0) at the same time and the kernel hands out the same
+     * candidate. Retry with a fresh port instead of failing the gate --
+     * observed as UDP EADDRINUSE. */
+    char address[64];
+    snprintf(address, sizeof(address), "%s", tc->address ? tc->address : "");
 
-    /* Fixed name: it keeps the encoded payload at an 8-aligned offset, so
-     * this test isolates the transport's frame-start alignment. */
-    uvrpc_server_register(server, "payload8", handler, NULL);
-    if (uvrpc_server_start(server) != UVRPC_OK) {
+    uvrpc_server_t* server = NULL;
+    for (int attempt = 0; attempt < 10 && !server; attempt++) {
+        if (tc->transport == UVBUS_TRANSPORT_TCP ||
+            tc->transport == UVBUS_TRANSPORT_UDP) {
+            int port = acceptance_free_port();
+            if (port <= 0) {
+                printf("      FAIL: %s: no free port\n", tc->name);
+                failures++;
+                return 0;
+            }
+            snprintf(address, sizeof(address), "%s://127.0.0.1:%d",
+                     tc->transport == UVBUS_TRANSPORT_TCP ? "tcp" : "udp", port);
+        }
+
+        uvrpc_config_t* scfg = uvrpc_config_set_loop_registry(
+            uvrpc_config_new(), registry);
+        scfg = uvrpc_config_set_loop(scfg, loop);
+        scfg = uvrpc_config_set_address(scfg, address);
+        scfg = uvrpc_config_set_transport(scfg, tc->transport);
+        server = uvrpc_server_create(scfg);
+        uvrpc_config_free(scfg);
+        if (!server) {
+            printf("      FAIL: %s: server create failed\n", tc->name);
+            failures++;
+            return 0;
+        }
+
+        /* Fixed name: it keeps the encoded payload at an 8-aligned offset, so
+         * this test isolates the transport's frame-start alignment. */
+        uvrpc_server_register(server, "payload8", handler, NULL);
+        if (uvrpc_server_start(server) == UVRPC_OK) {
+            break;
+        }
+        uvrpc_server_free(server);
+        server = NULL;
+        /* Let the failed listen's queued close run before reusing the loop. */
+        uv_run(loop, UV_RUN_NOWAIT);
+    }
+    if (!server) {
         printf("      FAIL: %s: server start failed\n", tc->name);
         failures++;
-        uvrpc_server_free(server);
         return 0;
     }
     for (int i = 0; i < 10; i++) {
@@ -130,7 +158,7 @@ static int run_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
     uvrpc_config_t* ccfg = uvrpc_config_set_loop_registry(
         uvrpc_config_new(), registry);
     ccfg = uvrpc_config_set_loop(ccfg, loop);
-    ccfg = uvrpc_config_set_address(ccfg, tc->address);
+    ccfg = uvrpc_config_set_address(ccfg, address);
     ccfg = uvrpc_config_set_transport(ccfg, tc->transport);
     uvrpc_client_t* client = uvrpc_client_create(ccfg);
     uvrpc_config_free(ccfg);
@@ -182,8 +210,6 @@ int main(void) {
     uv_timer_t watchdog;
     uvbus_loop_registry_t* registry;
     char ipc_addr[128];
-    char tcp_addr[64];
-    char udp_addr[64];
 
     uv_loop_init(&loop);
     uv_timer_init(&loop, &pump_timer);
@@ -199,16 +225,12 @@ int main(void) {
 
     snprintf(ipc_addr, sizeof(ipc_addr), "ipc:///tmp/uvrpc_align_%d.sock",
              (int)getpid());
-    snprintf(tcp_addr, sizeof(tcp_addr), "tcp://127.0.0.1:%d",
-             acceptance_free_port());
-    snprintf(udp_addr, sizeof(udp_addr), "udp://127.0.0.1:%d",
-             acceptance_free_port());
 
     transport_case cases[] = {
         {"INPROC",   UVBUS_TRANSPORT_INPROC,   "inproc://uvrpc_align"},
         {"SAMELOOP", UVBUS_TRANSPORT_SAMELOOP, "sameloop://uvrpc_align"},
-        {"TCP",      UVBUS_TRANSPORT_TCP,      tcp_addr},
-        {"UDP",      UVBUS_TRANSPORT_UDP,      udp_addr},
+        {"TCP",      UVBUS_TRANSPORT_TCP,      NULL},
+        {"UDP",      UVBUS_TRANSPORT_UDP,      NULL},
         {"IPC",      UVBUS_TRANSPORT_IPC,      ipc_addr},
     };
     const int case_count = (int)(sizeof(cases) / sizeof(cases[0]));
