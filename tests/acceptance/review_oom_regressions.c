@@ -726,6 +726,58 @@ static void test_server_method_lower_alloc_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* When the decoder could not materialize the request, the msgid is already
+ * known. Dropping the frame silently leaves the caller waiting for its
+ * deadline even though the server could say what happened. A malformed frame
+ * -- msgid never decoded -- is still dropped. */
+static void test_server_reports_decode_oom(void) {
+    printf("[OOM15] server reports a decode allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_loop_registry(cfg, registry);
+    uvrpc_config_set_address(cfg, "inproc://oom-decode-report");
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    check(server != NULL && client != NULL, "server and client created");
+    if (!server || !client) {
+        if (client) uvrpc_client_free(client);
+        if (server) uvrpc_server_free(server);
+        for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+        uvbus_loop_registry_free(registry);
+        uv_loop_close(&loop);
+        return;
+    }
+
+    check(uvrpc_server_register(server, "big", big_result_handler, NULL) == UVRPC_OK,
+          "handler registered");
+    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    response_seen = 0;
+    response_status = 12345;
+    /* The decoder's own method-name copy is the first strdup. */
+    fail_strdup = 1;
+    fail_strdup_skip = 0;
+    int rc = uvrpc_client_call(client, "big", NULL, 0, big_result_callback, NULL);
+    check(fail_strdup == 0, "the injected failure was consumed");
+    check(rc == UVRPC_OK, "the call itself was accepted");
+    check(response_seen, "the callback ran");
+    check(response_status == UVRPC_ERROR_NO_MEMORY,
+          "the decode failure is reported to the caller");
+
+    uvrpc_client_free(client);
+    uvrpc_server_free(server);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uvbus_loop_registry_free(registry);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -741,6 +793,7 @@ int main(void) {
     test_batch_wait_result_copy_failure();
     test_combinator_deadline_setup_failure();
     test_server_method_lower_alloc_failure();
+    test_server_reports_decode_oom();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

@@ -202,9 +202,26 @@ static void server_recv_callback(const uint8_t* data, size_t size, void* client_
 
     UVRPC_LOG("Decoding request...");
     
-    if (uvrpc_decode_request(data, size, &msgid, &method, &params, &params_size) != UVRPC_OK) {
+    int decode_status = uvrpc_decode_request(data, size, &msgid, &method,
+                                             &params, &params_size);
+    if (decode_status != UVRPC_OK) {
         UVRPC_LOG("Failed to decode request (size=%zu)", size);
         UVRPC_LOG_ERROR("Failed to decode request (size=%zu)", size);
+        /* A frame that was structurally valid enough to yield a msgid but
+         * whose request could not be materialized (allocation failure) gets an
+         * answer: the caller would otherwise wait for its deadline with no
+         * way to learn why. A malformed frame never reaches a msgid and is
+         * still dropped -- there is nobody to address an answer to. */
+        if (decode_status == UVRPC_ERROR_NO_MEMORY && msgid != 0) {
+            uint8_t* resp_data = NULL;
+            size_t resp_size = 0;
+            if (uvrpc_encode_error(msgid, UVRPC_ERROR_NO_MEMORY,
+                                   "Out of memory decoding the request",
+                                   &resp_data, &resp_size) == UVRPC_OK) {
+                uvbus_send_to(server->uvbus, resp_data, resp_size, client_ctx);
+                uvrpc_free_encoded(resp_data);
+            }
+        }
         /* Note: client_ctx is managed by the transport layer, not freed here */
         return;
     }
