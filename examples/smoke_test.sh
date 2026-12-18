@@ -20,7 +20,6 @@ async_await_demo|
 async_chain_demo|
 concurrent_demo|
 debug_test|
-gateway_demo|
 log_service_demo|
 log_simple_demo|
 loop_injection_example|Response: Hello from injected loop!

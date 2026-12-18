@@ -99,7 +99,6 @@ set(UVRPC_SOURCES
     src/uvrpc_server.c
     src/uvrpc_client.c
     src/uvrpc_msgid.c
-    src/uvrpc_idmap.c
     src/uvrpc_allocator.c
     src/uvrpc_async.c
     src/uvrpc_primitives.c
@@ -122,7 +121,6 @@ set(UVRPC_HEADERS
     include/uvrpc_allocator.h
     include/uvrpc_context.h
     include/uvrpc_flatbuffers.h
-    include/uvrpc_idmap.h
     include/uvrpc_msgid.h
     include/uvrpc_primitives.h
     include/uvrpc_strerror.h
@@ -707,7 +705,6 @@ add_subdirectory(benchmark)
     create_example_target(debug_test)
     create_example_target(allocator_demo)
     create_example_target(msgid_demo)
-    create_example_target(gateway_demo)
     
 endif()
 

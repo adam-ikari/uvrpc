@@ -16,7 +16,6 @@
 #include "uvrpc_async.h"
 #include "uvasync.h"
 #include "uvrpc_primitives.h"
-#include "../src/uvrpc_idmap.h"
 #include "free_port.h"
 
 static int failures;
@@ -585,20 +584,6 @@ static void test_any_null_index(void) {
     close_loop(&loop);
 }
 
-/* A10: the gateway id wrapped to 0, the API's failure sentinel. */
-static void test_idmap_wrap(void) {
-    printf("[A10] gateway id wraparound\n");
-    uvrpc_idmap_ctx_t* map = uvrpc_idmap_ctx_new();
-    check(map != NULL, "idmap created");
-    if (!map) return;
-    map->next_gateway_id = 0;
-    uint32_t first = uvrpc_idmap_to_gateway(map, 11, NULL);
-    uint32_t second = uvrpc_idmap_to_gateway(map, 12, NULL);
-    check(first != 0 && second != 0 && first != second,
-          "wrapped ids stay non-zero and unique");
-    uvrpc_idmap_ctx_free(map);
-}
-
 int main(void) {
     test_permit_promise();
     test_timeout_is_per_call();
@@ -613,7 +598,6 @@ int main(void) {
     test_all_sync_refusal();
     test_promise_all_order();
     test_any_null_index();
-    test_idmap_wrap();
 
     if (failures == 0) {
         printf("review async regressions: OK\n");

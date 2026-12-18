@@ -410,7 +410,7 @@ UVRPC has only 3 runtime dependencies:
 2. **FlatCC**: FlatBuffers encoding/decoding (required, and must be built from source: no distro package exists)
 3. **mimalloc**: default allocator (switchable with `-DUVRPC_ALLOCATOR_DEFAULT=system`)
 
-**uthash** is a build-time header dependency used in two places: the server's `method name → handler` table (`src/uvrpc_server.c`) and the gateway ID map (`src/uvrpc_idmap.c`). It is not a counterexample to "the project avoids hash tables": in-flight callback routing on the client was deliberately changed to direct array indexing, for the reasons in the [single-threaded model](/guide/single-thread-model).
+**uthash** is a build-time header dependency used in one place: the server's `method name → handler` table (`src/uvrpc_server.c`). It is not a counterexample to "the project avoids hash tables": in-flight callback routing on the client was deliberately changed to direct array indexing, for the reasons in the [single-threaded model](/guide/single-thread-model). (The gateway ID map that also used it was removed: it had no consumer inside the library and was not part of the exported API in `include/`.)
 
 **GoogleTest** is needed only with `-DUVRPC_BUILD_TESTS=ON`, not by library users.
 
