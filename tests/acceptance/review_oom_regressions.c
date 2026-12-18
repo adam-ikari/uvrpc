@@ -542,6 +542,55 @@ static void test_promise_all_settled_result_copy_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* The batch waiter copies every task's payload into the caller's array. When
+ * one copy failed it returned an error but left the array (and the copies
+ * already made) with the caller, which has no way to know which entries are
+ * real -- the function had just told it the batch failed. */
+static uint8_t batch_copy_payload[512];
+
+static void batch_copy_task(void* data, uvrpc_promise_t* promise) {
+    size_t size = (size_t)(uintptr_t)data;
+    uvrpc_promise_resolve(promise, batch_copy_payload, size);
+}
+
+static void test_batch_wait_result_copy_failure(void) {
+    printf("[OOM12] batch wait result copy allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvasync_context_t* actx = uvasync_context_create(&loop);
+    uvasync_scheduler_t* sched = uvasync_scheduler_create(actx, 2);
+    check(sched != NULL, "scheduler created");
+    if (sched) {
+        memset(batch_copy_payload, 0x5a, sizeof(batch_copy_payload));
+        uvasync_task_t tasks[2];
+        memset(tasks, 0, sizeof(tasks));
+        tasks[0].fn = batch_copy_task;
+        tasks[0].data = (void*)(uintptr_t)71;
+        tasks[1].fn = batch_copy_task;
+        tasks[1].data = (void*)(uintptr_t)73;
+
+        uint8_t** results = (uint8_t**)0x1;
+        size_t* sizes = (size_t*)0x1;
+        /* The 73-byte payload is allocated twice: once by resolve() inside the
+         * task, once by the batch copy. Fail the second. */
+        fail_alloc_size = 73;
+        fail_alloc_skip = 1;
+        int rc = uvasync_submit_batch_and_wait(sched, tasks, 2, &results,
+                                              &sizes, 1000);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(rc != UVASYNC_OK, "the copy failure is reported");
+        check(results == NULL, "no half-filled results array is handed out");
+        check(sizes == NULL, "no sizes array is handed out");
+    }
+    uvasync_scheduler_destroy(sched);
+    for (int i = 0; i < 40; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    uvasync_context_destroy(actx);
+    for (int i = 0; i < 20; i++) {
+        if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break;
+    }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -554,6 +603,7 @@ int main(void) {
     test_concurrent_result_alloc_failure();
     test_promise_all_result_copy_failure();
     test_promise_all_settled_result_copy_failure();
+    test_batch_wait_result_copy_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

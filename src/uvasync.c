@@ -937,5 +937,21 @@ int uvasync_submit_batch_and_wait(
     
     UVASYNC_FREE(promises);
 
-    return error_count > 0 ? UVASYNC_ERROR : UVASYNC_OK;
+    if (error_count > 0) {
+        /* The caller is told the batch failed, so it must not be left holding
+         * a half-filled array it cannot interpret: release the copies that
+         * did succeed and clear the outputs, as the entry path promises.
+         * (Leaving them was a leak on every partial failure.) */
+        for (int i = 0; i < count; i++) {
+            if ((*results)[i]) {
+                UVASYNC_FREE((*results)[i]);
+            }
+        }
+        UVASYNC_FREE(*results);
+        UVASYNC_FREE(*result_sizes);
+        *results = NULL;
+        *result_sizes = NULL;
+        return UVASYNC_ERROR;
+    }
+    return UVASYNC_OK;
 }
