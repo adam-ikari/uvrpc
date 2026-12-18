@@ -107,16 +107,16 @@ Failed: 0
 ### Run all boundary value tests
 
 ```bash
-cd tests/unit
-./run_boundary_tests.sh
+# from the repository root, with a configured build
+ctest --test-dir build -R 'boundary_values|boundary_simple|stream_response' --output-on-failure
 ```
 
 ### Run a specific test
 
 ```bash
-cd tests/unit
-./test_boundary_simple
-./test_stream_response
+ctest --test-dir build -R boundary_simple --output-on-failure
+# or the binary itself (CMake writes test binaries to dist/bin)
+./dist/bin/boundary_simple
 ```
 
 ## Boundary value categories
