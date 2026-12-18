@@ -871,21 +871,19 @@ int uvrpc_client_call(uvrpc_client_t* client, const char* method,
     }
     
     /* Retry logic - just retry without running event loop */
-    /* The event loop is driven externally, retries will be handled naturally */
-    int ret;
-    int retries = 0;
-    
-    do {
+    /* The event loop is driven externally, retries will be handled naturally.
+     * max_retries counts retries after the first attempt, as include/uvrpc.h
+     * documents it and as uvrpc_async_retry implements it (attempt <=
+     * max_retries). The old do/while counted attempts, so max_retries = 1
+     * retried nothing at all and max_retries = N meant N attempts, not N+1. */
+    int ret = UVRPC_ERROR;
+    for (int attempt = 0; attempt <= client->max_retries; attempt++) {
         ret = uvrpc_client_call_no_retry_internal(client, method, params, params_size, callback, ctx, NULL);
-        
         if (ret == UVRPC_OK) {
             break;  /* Success - exit retry loop */
         }
-        
-        retries++;
-        
-    } while (retries < client->max_retries);
-    
+    }
+
     return ret;
 }
 

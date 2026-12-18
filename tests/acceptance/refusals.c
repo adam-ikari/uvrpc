@@ -48,10 +48,27 @@
 #include <uv.h>
 
 #include "uvrpc.h"
+#include "uvbus.h"
 #include "../free_port.h"
 
 #define WATCHDOG_MS 60000
 #define MAX_TURNS 400
+
+/* Synchronous send refusals, for the retry path. The wrapper is inert until a
+ * case arms it, so every other case in this binary runs unchanged. */
+static int fail_sends;
+static int send_attempts;
+
+uvbus_error_t __real_uvbus_send(uvbus_t* bus, const uint8_t* data, size_t size);
+
+uvbus_error_t __wrap_uvbus_send(uvbus_t* bus, const uint8_t* data, size_t size) {
+    send_attempts++;
+    if (fail_sends > 0) {
+        fail_sends--;
+        return UVBUS_ERROR_BUFFER_FULL;
+    }
+    return __real_uvbus_send(bus, data, size);
+}
 
 static int failures;
 
@@ -185,6 +202,26 @@ static void run_retry_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
     pump_until(loop, 1);
     check(retry_served == 1, "a successful call is sent once even with retries on");
     check(responses == 1, "the retrying call got one response");
+
+    /* A failed send is retried, and max_retries counts retries after the
+     * first attempt -- the meaning include/uvrpc.h documents and the one
+     * uvrpc_async_retry implements (attempt <= max_retries). The old sync
+     * loop was a do/while over attempts, so max_retries = 1 retried nothing
+     * and max_retries = N gave N attempts instead of N+1. Every send fails
+     * here, so the number of attempts is the number of calls into uvbus. */
+    check(uvrpc_client_set_max_retries(client, 2) == UVRPC_OK, "retries set to 2");
+    retry_served = 0;
+    responses = 0;
+    send_attempts = 0;
+    fail_sends = 1000;
+    int exhausted = uvrpc_client_call(client, "count", NULL, 0, on_response, NULL);
+    fail_sends = 0;
+    check(exhausted == UVRPC_ERROR_TRANSPORT_BUSY,
+          "an exhausted retry reports the last transport error");
+    check(send_attempts == 3, "one attempt plus max_retries retries");
+    check(retry_served == 0, "nothing was delivered while every send failed");
+    check(uvrpc_client_get_pending_count(client) == 0,
+          "every refused attempt returned its slot");
 
     uvrpc_client_free(client);
     uvrpc_server_stop(server);

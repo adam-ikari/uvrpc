@@ -1031,6 +1031,11 @@ target_include_directories(refusals
     ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
 )
 
+# Arm a synchronous send refusal for the retry case without touching a transport.
+target_link_options(refusals PRIVATE
+    -Wl,--wrap=uvbus_send
+)
+
 add_test(NAME refusals COMMAND refusals)
 set_tests_properties(refusals PROPERTIES
     LABELS "acceptance"
