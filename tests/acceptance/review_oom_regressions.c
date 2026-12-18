@@ -454,6 +454,94 @@ static void test_concurrent_result_alloc_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* A participant answer that cannot be copied must reject the combined
+ * promise. Recording size 0 instead made all() fulfil with that participant's
+ * bytes silently missing -- the same "OOM is not an empty answer" rule the
+ * response copy follows. */
+static void test_promise_all_result_copy_failure(void) {
+    printf("[OOM10] promise_all result copy allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    uvrpc_promise_t* participant = uvrpc_promise_create(&loop);
+    uvrpc_promise_t* combined = uvrpc_promise_create(&loop);
+    check(participant != NULL && combined != NULL, "promises created");
+    if (participant && combined) {
+        enum { PAYLOAD_SIZE = 61 };
+        uint8_t value[PAYLOAD_SIZE];
+        memset(value, 0xab, sizeof(value));
+
+        check(uvrpc_promise_all(&participant, 1, combined, &loop) == UVRPC_OK,
+              "all registered");
+        check(uvrpc_promise_resolve(participant, value, sizeof(value)) == UVRPC_OK,
+              "participant resolved");
+        /* The copy inside the combinator's callback is the next allocation of
+         * exactly this size (resolve's own copy has already happened). */
+        fail_alloc_size = PAYLOAD_SIZE;
+        for (int i = 0; i < 40 && uvrpc_promise_is_pending(combined); i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+        }
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(uvrpc_promise_is_rejected(combined),
+              "the combined promise is rejected, not fulfilled short");
+        check(uvrpc_promise_get_error_code(combined) == UVRPC_ERROR_NO_MEMORY,
+              "reported as NO_MEMORY");
+    }
+    if (participant) uvrpc_promise_destroy(participant);
+    if (combined) uvrpc_promise_destroy(combined);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
+/* Same rule for allSettled: the entry says "fulfilled" and carries a size, so
+ * a failed copy cannot be recorded as a zero-length answer. */
+static void test_promise_all_settled_result_copy_failure(void) {
+    printf("[OOM11] promise_all_settled result copy allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    uvrpc_promise_t* participant = uvrpc_promise_create(&loop);
+    uvrpc_promise_t* combined = uvrpc_promise_create(&loop);
+    check(participant != NULL && combined != NULL, "promises created");
+    if (participant && combined) {
+        enum { PAYLOAD_SIZE = 67 };
+        uint8_t value[PAYLOAD_SIZE];
+        memset(value, 0xcd, sizeof(value));
+
+        check(uvrpc_promise_all_settled(&participant, 1, combined, &loop) == UVRPC_OK,
+              "allSettled registered");
+        check(uvrpc_promise_resolve(participant, value, sizeof(value)) == UVRPC_OK,
+              "participant resolved");
+        fail_alloc_size = PAYLOAD_SIZE;
+        for (int i = 0; i < 40 && uvrpc_promise_is_pending(combined); i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+        }
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(uvrpc_promise_is_fulfilled(combined),
+              "allSettled still reports every outcome");
+        uint8_t* blob = NULL;
+        size_t blob_size = 0;
+        check(uvrpc_promise_get_result(combined, &blob, &blob_size) == UVRPC_OK,
+              "the combined result is readable");
+        int entry_count = 0;
+        if (blob && blob_size >= sizeof(int) + sizeof(uint8_t) + sizeof(int32_t)) {
+            memcpy(&entry_count, blob, sizeof(int));
+            uint8_t status = blob[sizeof(int)];
+            int32_t code = 0;
+            memcpy(&code, blob + sizeof(int) + sizeof(uint8_t), sizeof(code));
+            check(entry_count == 1, "one entry");
+            check(status == 2, "the entry is rejected, not a fulfilled empty one");
+            check(code == UVRPC_ERROR_NO_MEMORY, "the entry names NO_MEMORY");
+        } else {
+            check(0, "the combined result is readable");
+        }
+    }
+    if (participant) uvrpc_promise_destroy(participant);
+    if (combined) uvrpc_promise_destroy(combined);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -464,6 +552,8 @@ int main(void) {
     test_client_response_copy_alloc_failure();
     test_async_response_copy_alloc_failure();
     test_concurrent_result_alloc_failure();
+    test_promise_all_result_copy_failure();
+    test_promise_all_settled_result_copy_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

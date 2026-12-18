@@ -824,6 +824,16 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
                 memcpy(ctx->results[index], result, result_size);
             }
             ctx->result_sizes[index] = result_size;
+        } else {
+            /* The participant answered but its bytes could not be copied.
+             * Recording size 0 would fulfil the combined promise with that
+             * answer silently missing: an allocation failure is not an empty
+             * answer. Rejecting is final, so the context goes now -- the free
+             * detaches the participants that have not reported yet. */
+            uvrpc_promise_reject(ctx->combined, UVRPC_ERROR_NO_MEMORY,
+                                 "Failed to copy participant result");
+            promise_all_context_free(ctx);
+            return;
         }
     }
 
@@ -1102,9 +1112,17 @@ static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user
                     memcpy(ctx->results[index], result, result_size);
                 }
                 ctx->result_sizes[index] = result_size;
+                ctx->errors[index] = NULL;
+                ctx->error_codes[index] = 0;
+            } else {
+                /* The answer could not be copied. allSettled reports every
+                 * outcome instead of rejecting, so the failure becomes this
+                 * entry's outcome -- a fulfilled entry with size 0 would lose
+                 * the bytes silently. */
+                ctx->statuses[index] = 2; /* rejected */
+                ctx->errors[index] = uvrpc_strdup("Failed to copy participant result");
+                ctx->error_codes[index] = UVRPC_ERROR_NO_MEMORY;
             }
-            ctx->errors[index] = NULL;
-            ctx->error_codes[index] = 0;
         }
     } else if (uvrpc_promise_is_rejected(promise)) {
         ctx->statuses[index] = 2; /* rejected */
@@ -1138,9 +1156,9 @@ static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user
                 total_size += sizeof(size_t) + ctx->result_sizes[i];
             } else if (ctx->statuses[i] == 2) { /* rejected */
                 total_size += sizeof(int32_t);
-                if (ctx->errors[i]) {
-                    total_size += strlen(ctx->errors[i]) + 1;
-                }
+                /* The message is part of the entry's format (NUL-terminated),
+                 * so a rejection without one still carries the terminator. */
+                total_size += ctx->errors[i] ? strlen(ctx->errors[i]) + 1 : 1;
             }
         }
         
@@ -1171,6 +1189,10 @@ static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user
                         size_t error_len = strlen(ctx->errors[i]) + 1;
                         memcpy(ptr, ctx->errors[i], error_len);
                         ptr += error_len;
+                    } else {
+                        /* Keep the entry's documented NUL-terminated shape. */
+                        *ptr = '\0';
+                        ptr += 1;
                     }
                 }
             }
