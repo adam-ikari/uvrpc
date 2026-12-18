@@ -116,3 +116,8 @@ connect-once-dispatched|uvbus.c|if (cb) {|if (0) {|UVBUSTest.ConnectWithCallback
 # first slot write is far outside a zero-sized array. create() must apply the
 # setter's fallback before the ring is indexed.
 pending-ring-zero-guard|uvrpc_client.c|client->max_pending_callbacks = max_pending;|client->max_pending_callbacks = config->max_pending_callbacks;|UVRPCClientLifetime.AZeroPendingRingFallsBackToTheDefault
+
+# stop() closes admission, not the listener. Listening again on resume cannot
+# succeed while the first handle owns the address, so start() must be a no-op
+# for the bound part.
+server-restart-relisten|uvrpc_server.c|if (!server->is_bound) {|if (1) {|UVRPCServerTest.StartAfterStopResumesAdmission|uvrpc_tests

@@ -41,6 +41,11 @@ struct uvrpc_server {
     uvbus_t* uvbus;
     handler_entry_t* handlers;
     int is_running;
+    /* The listener is bound once and stays bound: stop() closes admission,
+     * not the socket (brain: server-stop-is-admission-not-unbind). Without
+     * this flag a start() after stop() called listen() again, which cannot
+     * succeed while the first handle owns the address. */
+    int is_bound;
     int current_clients;  /* Current connected clients */
     int max_clients;      /* Maximum clients; uvrpc_server_create clamps 0 to 1024 */
     
@@ -371,19 +376,26 @@ int uvrpc_server_start(uvrpc_server_t* server) {
 
     if (server->is_running) return UVRPC_OK;
 
-    uvbus_error_t err = uvbus_listen(server->uvbus);
-    if (err != UVBUS_OK) {
-        /* Map UVBus errors to UVRPC errors */
-        switch (err) {
-            case UVBUS_ERROR_ALREADY_EXISTS:
-                return UVRPC_ERROR_ALREADY_EXISTS;
-            case UVBUS_ERROR_NO_MEMORY:
-                return UVRPC_ERROR_NO_MEMORY;
-            case UVBUS_ERROR_INVALID_PARAM:
-                return UVRPC_ERROR_INVALID_PARAM;
-            default:
-                return UVRPC_ERROR_TRANSPORT;
+    /* Listen once. stop() only closes admission, so the handle from the first
+     * start is still bound; a second listen() would fail with the address in
+     * use (TCP/IPC) or ALREADY_EXISTS (INPROC/SAMELOOP) and turn a resume into
+     * an error. */
+    if (!server->is_bound) {
+        uvbus_error_t err = uvbus_listen(server->uvbus);
+        if (err != UVBUS_OK) {
+            /* Map UVBus errors to UVRPC errors */
+            switch (err) {
+                case UVBUS_ERROR_ALREADY_EXISTS:
+                    return UVRPC_ERROR_ALREADY_EXISTS;
+                case UVBUS_ERROR_NO_MEMORY:
+                    return UVRPC_ERROR_NO_MEMORY;
+                case UVBUS_ERROR_INVALID_PARAM:
+                    return UVRPC_ERROR_INVALID_PARAM;
+                default:
+                    return UVRPC_ERROR_TRANSPORT;
+            }
         }
+        server->is_bound = 1;
     }
     
     server->is_running = 1;

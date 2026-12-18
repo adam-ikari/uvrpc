@@ -479,7 +479,11 @@ uvrpc_server_t* uvrpc_server_create(uvrpc_config_t* config);
 
 /**
  * @brief Start the server
- * 
+ *
+ * Binds the address on the first call and resumes admission on later ones.
+ * Idempotent while running, and after uvrpc_server_stop() it reopens
+ * admission without listening a second time.
+ *
  * @param server Server instance
  * @return UVRPC_OK on success, error code on failure
  */
@@ -487,9 +491,10 @@ int uvrpc_server_start(uvrpc_server_t* server);
 
 /**
  * @brief Stop the server
- * 
+ *
  * Stops accepting new connections but allows existing connections to complete.
- * 
+ * The listener stays bound; uvrpc_server_start() resumes admission.
+ *
  * @param server Server instance
  */
 void uvrpc_server_stop(uvrpc_server_t* server);
