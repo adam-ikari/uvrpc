@@ -401,6 +401,27 @@ uvbus_error_t uvbus_connect(uvbus_t* bus) {
     return UVBUS_ERROR;
 }
 
+/* Dispatcher for the one-shot callback installed by
+ * uvbus_connect_with_callback(). It restores the transport's previous pair
+ * *before* invoking the caller's callback: the callback may connect again,
+ * and that attempt must not see this attempt's pair. */
+static void uvbus_connect_once_dispatch(uvbus_error_t status, void* ctx) {
+    uvbus_transport_t* transport = (uvbus_transport_t*)ctx;
+    uvbus_connect_callback_t cb = transport->connect_once_cb;
+    void* user_ctx = transport->connect_once_ctx;
+
+    transport->connect_cb = transport->connect_previous_cb;
+    transport->callback_ctx = transport->connect_previous_ctx;
+    transport->connect_once_cb = NULL;
+    transport->connect_once_ctx = NULL;
+    transport->connect_previous_cb = NULL;
+    transport->connect_previous_ctx = NULL;
+
+    if (cb) {
+        cb(status, user_ctx);
+    }
+}
+
 uvbus_error_t uvbus_connect_with_callback(uvbus_t* bus, uvbus_connect_callback_t callback, void* ctx) {
     if (!bus || !bus->transport || !bus->transport->vtable) {
         return UVBUS_ERROR_INVALID_PARAM;
@@ -409,26 +430,40 @@ uvbus_error_t uvbus_connect_with_callback(uvbus_t* bus, uvbus_connect_callback_t
     if (bus->transport->is_server) {
         return UVBUS_ERROR_INVALID_PARAM;
     }
-    
+
+    uvbus_transport_t* transport = bus->transport;
+
+    /* Two attempts in flight on one bus would fight over the one pair of
+     * slots; the earlier callback would be dropped without ever running. */
+    if (transport->connect_once_cb) {
+        return UVBUS_ERROR_INVALID_PARAM;
+    }
+
     /* Override callback for this attempt, remembering what was there before:
      * on a synchronous refusal no callback runs, and the pair must not stay
      * armed for the next connect on this bus to invoke -- its ctx belongs to
-     * a call that already returned an error. */
-    uvbus_connect_callback_t previous_cb = bus->transport->connect_cb;
-    void* previous_ctx = bus->transport->callback_ctx;
-    bus->transport->connect_cb = callback;
-    bus->transport->callback_ctx = ctx;
+     * a call that already returned an error. The dispatcher also restores it
+     * after a successful report, so the one-shot stays one-shot. */
+    transport->connect_previous_cb = transport->connect_cb;
+    transport->connect_previous_ctx = transport->callback_ctx;
+    transport->connect_once_cb = callback;
+    transport->connect_once_ctx = ctx;
+    transport->connect_cb = uvbus_connect_once_dispatch;
+    transport->callback_ctx = transport;
     
     uvbus_error_t err = UVBUS_ERROR;
-    if (bus->transport->vtable->connect) {
+    if (transport->vtable->connect) {
         /* Note: Connection is asynchronous, is_active will be set in the callback */
-        err = bus->transport->vtable->connect(bus->transport,
-                                             bus->transport->address);
+        err = transport->vtable->connect(transport, transport->address);
     }
 
     if (err != UVBUS_OK) {
-        bus->transport->connect_cb = previous_cb;
-        bus->transport->callback_ctx = previous_ctx;
+        transport->connect_cb = transport->connect_previous_cb;
+        transport->callback_ctx = transport->connect_previous_ctx;
+        transport->connect_once_cb = NULL;
+        transport->connect_once_ctx = NULL;
+        transport->connect_previous_cb = NULL;
+        transport->connect_previous_ctx = NULL;
     }
     return err;
 }

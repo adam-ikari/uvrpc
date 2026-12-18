@@ -194,6 +194,16 @@ struct uvbus_transport {
     void* recv_ctx;       /**< Context for recv_cb */
     void* callback_ctx;   /**< Context for connect_cb, close_cb, error_cb */
 
+    /* One-shot connect callback installed by uvbus_connect_with_callback().
+     * connect_cb points at a dispatcher while these are set; the dispatcher
+     * puts the previous pair back before invoking the caller's callback, so a
+     * later connect on this bus cannot report through a callback whose ctx
+     * its owner was entitled to free when the first connect returned. */
+    uvbus_connect_callback_t connect_once_cb;
+    void* connect_once_ctx;
+    uvbus_connect_callback_t connect_previous_cb;
+    void* connect_previous_ctx;
+
     /* Notified when an accepted connection goes away, carrying the
      * connection's identity. Deliberately outside the public config:
      * uvbus_close_callback_t takes a single void*, which cannot say *which*

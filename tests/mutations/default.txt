@@ -107,3 +107,7 @@ stream-more-not-final|uvrpc_async.c|resp->frame_type != UVRPC_FRAME_TYPE_RESPONS
 # combinator is running when it arrives. Without the generation check the
 # timed-out call's payload was returned as the next invocation's result.
 stale-combinator-generation|uvrpc_async.c|if (slot->generation != async_ctx->generation) return;|if (0) return;|Combinators.AllLateAnswerFromATimedOutCallDoesNotSettleTheNext
+
+# The one-shot connect callback must actually be stored and dispatched; if the
+# attempt never reports, the caller waits for a report that cannot come.
+connect-once-dispatched|uvbus.c|if (cb) {|if (0) {|UVBUSTest.ConnectWithCallbackReportsStatusOnEveryTransport

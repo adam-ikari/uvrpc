@@ -121,6 +121,17 @@ TEST_F(UVBUSTest, ConnectWithCallbackReportsStatusOnEveryTransport) {
         EXPECT_EQ(probe.ctx, static_cast<void*>(&probe)) << c.label;
         EXPECT_TRUE(uvbus_is_connected(client)) << c.label;
 
+        /* The callback was for that one attempt. A later plain connect on the
+         * same bus must not report through it again: the probe (and in real
+         * use whatever the ctx owns) is entitled to be gone once the first
+         * connect returned. */
+        uvbus_disconnect(client);
+        for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+        ASSERT_EQ(uvbus_connect(client), UVBUS_OK) << c.label;
+        for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+        EXPECT_EQ(probe.calls, 1)
+            << c.label << ": the one-shot callback fired on a later connect";
+
         uvbus_free(client);
         uvbus_free(server);
         for (int i = 0; i < 20; i++) {
