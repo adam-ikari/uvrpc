@@ -253,7 +253,7 @@ static void server_recv_callback(const uint8_t* data, size_t size, void* client_
         /* Note: client_ctx is managed by the transport layer, not freed here */
 
         /* Free decoded method */
-        if (method) uvrpc_free(method);
+        uvrpc_free_decoded(method);
     } else {
         /* Handler not found, send error response */
         UVRPC_LOG_ERROR("Handler not found: '%s'", method ? method : "(no method name)");
@@ -278,7 +278,7 @@ static void server_recv_callback(const uint8_t* data, size_t size, void* client_
 
         /* Note: client_ctx is managed by the transport layer, not freed here */
 
-        if (method) uvrpc_free(method);
+        uvrpc_free_decoded(method);
     }
 }
 
