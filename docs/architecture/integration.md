@@ -86,7 +86,7 @@ if (err != UVBUS_OK) {
 }
 ```
 
-There is no single `convert_uvbus_error()`: server startup and client send each map the branches they care about. On the client side only `UVBUS_ERROR_BUFFER_FULL → UVRPC_ERROR_TRANSPORT_BUSY` is distinguished; the rest become `UVRPC_ERROR_TRANSPORT` (`src/uvrpc_client.c:517-520`).
+There is no single `convert_uvbus_error()`: each entry point maps the branches it cares about. On the client side the send path distinguishes `UVBUS_ERROR_BUFFER_FULL → UVRPC_ERROR_TRANSPORT_BUSY`, and a refused connect distinguishes `UVBUS_ERROR_INVALID_PARAM → UVRPC_ERROR_INVALID_PARAM` (an unusable address is the caller's argument, not the transport); everything else becomes `UVRPC_ERROR_TRANSPORT` (`src/uvrpc_client.c`).
 
 `uvrpc_server_stop()` only clears `is_running` (`:333-337`): it does **not** close the transport; the actual disconnect happens in `uvrpc_server_free()` → `uvbus_free()`.
 
@@ -133,11 +133,14 @@ The creation flow mirrors the server (`src/uvrpc_client.c:206-240`), except it g
 ### Connecting is asynchronous
 
 ```c
-/* src/uvrpc_client.c:296-310 */
+/* src/uvrpc_client.c -- abbreviated: the hold/refund around uvbus_connect is
+ * what keeps the client alive until the callback, and is omitted here */
 int uvrpc_client_connect(uvrpc_client_t* client) {
     if (client->is_connected) return UVRPC_OK;
     uvbus_error_t err = uvbus_connect(client->uvbus);
-    if (err != UVBUS_OK) return UVRPC_ERROR_TRANSPORT;
+    if (err != UVBUS_OK) return err == UVBUS_ERROR_INVALID_PARAM
+                                ? UVRPC_ERROR_INVALID_PARAM
+                                : UVRPC_ERROR_TRANSPORT;
     /* note: is_connected is set by the async callback */
     return UVRPC_OK;
 }
