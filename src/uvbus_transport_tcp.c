@@ -801,7 +801,19 @@ static int tcp_listen(void* impl_ptr, const char* address) {
     if (parse_tcp_address(address, &host, &port) != 0) {
         return UVBUS_ERROR_INVALID_PARAM;
     }
-    
+
+    /* The host has to be an IPv4 literal: this transport never resolves a
+     * name. uv_ip4_addr() is the only thing that decides that, and its
+     * failure used to be discarded -- libuv zeroes the sockaddr first, so a
+     * typo'd host became 0.0.0.0 and the bind below happily listened on
+     * every interface (the wildcard is a valid bind) while reporting the
+     * address the caller asked for. Refuse instead of reinterpreting. */
+    struct sockaddr_in addr;
+    if (uv_ip4_addr(host, port, &addr) != 0) {
+        uvrpc_free(host);
+        return UVBUS_ERROR_INVALID_PARAM;
+    }
+
     /* Create server */
     uvbus_tcp_server_t* server = (uvbus_tcp_server_t*)uvrpc_alloc(sizeof(uvbus_tcp_server_t));
     if (!server) {
@@ -822,10 +834,7 @@ static int tcp_listen(void* impl_ptr, const char* address) {
     uv_tcp_init(transport->loop, &server->listen_handle);
     server->listen_handle.data = transport;
     
-    /* Bind to address */
-    struct sockaddr_in addr;
-    uv_ip4_addr(host, port, &addr);
-    
+    /* Bind to address (validated above) */
     if (uv_tcp_bind(&server->listen_handle, (const struct sockaddr*)&addr, 0) != 0) {
         /* The listen handle sits inside this block, and uv_close() only queues,
          * so the block has to go with the callback rather than now. The repoint
@@ -876,6 +885,13 @@ static int tcp_connect(void* impl_ptr, const char* address) {
     if (parse_tcp_address(address, &host, &port) != 0) {
         return UVBUS_ERROR_INVALID_PARAM;
     }
+
+    /* Same rule as tcp_listen(): an unresolved name is not 0.0.0.0. */
+    struct sockaddr_in addr;
+    if (uv_ip4_addr(host, port, &addr) != 0) {
+        uvrpc_free(host);
+        return UVBUS_ERROR_INVALID_PARAM;
+    }
     
     /* Create client */
     uvbus_tcp_client_t* client = (uvbus_tcp_client_t*)uvrpc_alloc(sizeof(uvbus_tcp_client_t));
@@ -909,11 +925,7 @@ static int tcp_connect(void* impl_ptr, const char* address) {
         }
     }
 
-    /* Set up server address */
-    struct sockaddr_in addr;
-    uv_ip4_addr(host, port, &addr);
-    
-    /* Connect */
+    /* Connect to the address validated above. */
     transport->impl.tcp_client = (void*)client;
     client->connect_req.data = transport;
     
@@ -923,9 +935,21 @@ static int tcp_connect(void* impl_ptr, const char* address) {
      * "connect, give up, free the client" does. */
     ref_inc(&transport->ref_count);
 
-    uv_tcp_connect(&client->connect_req, &client->tcp_handle, 
-                   (const struct sockaddr*)&addr, on_client_connect);
-    
+    int connect_result = uv_tcp_connect(&client->connect_req, &client->tcp_handle,
+                                        (const struct sockaddr*)&addr, on_client_connect);
+    if (connect_result != 0) {
+        /* The request was refused on the spot, so on_client_connect will never
+         * run -- and it is the only place that drops the hold taken above and
+         * closes the client handle. Undo both here: the transport would
+         * otherwise keep a reference nothing can release, and the caller would
+         * wait for a callback that cannot come. on_client_close owns the client
+         * block (host and TLS included) after this. */
+        transport->impl.tcp_client = NULL;
+        ref_dec(&transport->ref_count);
+        uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
+        return connect_result == UV_ENOMEM ? UVBUS_ERROR_NO_MEMORY : UVBUS_ERROR_IO;
+    }
+
     return UVBUS_OK;
 }
 

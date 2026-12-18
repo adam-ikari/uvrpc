@@ -588,7 +588,12 @@ int uvrpc_client_connect(uvrpc_client_t* client) {
          * the hold taken just above. Leaving it means uvrpc_client_free()
          * stops one short of zero and the client is never destroyed. */
         client_drop_connect_hold(client);
-        return UVRPC_ERROR_TRANSPORT;
+        /* An unusable address is the caller's argument, not the transport:
+         * report it as such, the same code uvrpc_server_start() returns for
+         * the same uvbus error. */
+        return err == UVBUS_ERROR_INVALID_PARAM
+                   ? UVRPC_ERROR_INVALID_PARAM
+                   : UVRPC_ERROR_TRANSPORT;
     }
     
     /* Note: is_connected will be set in the async callback */
@@ -632,7 +637,9 @@ int uvrpc_client_connect_with_callback(uvrpc_client_t* client,
         /* No callback is coming, so the hold taken just above has to be
          * dropped here -- same reason as uvrpc_client_connect() above. */
         client_drop_connect_hold(client);
-        return UVRPC_ERROR_TRANSPORT;
+        return err == UVBUS_ERROR_INVALID_PARAM
+                   ? UVRPC_ERROR_INVALID_PARAM
+                   : UVRPC_ERROR_TRANSPORT;
     }
 
     UVRPC_LOG_DEBUG("uvbus_connect returned OK");

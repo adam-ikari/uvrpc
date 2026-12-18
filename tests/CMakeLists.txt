@@ -642,6 +642,50 @@ if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
         TIMEOUT 300)
 endif()
 
+# A host that is not an IPv4 literal used to become 0.0.0.0: uv_ip4_addr()
+# zeroes the sockaddr and fails, and the failure was discarded -- so a server
+# with a typo'd address bound the wildcard and reported success, and a client
+# silently connected to loopback. All four entry points (TCP/UDP x listen/
+# connect) now refuse it, and this pins each refusal plus the teardown that
+# follows it.
+add_executable(address_validation
+    acceptance/address_validation.c
+)
+
+target_link_libraries(address_validation
+    uvrpc
+    pthread
+    m
+    rt
+)
+
+target_include_directories(address_validation
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+
+add_test(NAME address_validation COMMAND address_validation)
+set_tests_properties(address_validation PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60
+)
+
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
+    add_test(NAME address_validation_memcheck
+        COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
+            --quiet
+            --error-exitcode=9
+            --leak-check=full
+            --show-leak-kinds=definite
+            --errors-for-leak-kinds=definite
+            $<TARGET_FILE:address_validation>
+    )
+    set_tests_properties(address_validation_memcheck PROPERTIES
+        LABELS "memcheck"
+        TIMEOUT 300)
+endif()
+
 # A client that disconnects has to stop counting. uvrpc_server_get_client_count()
 # was a high-water mark, and the max_clients gate rides on the same number, so a
 # server started with max_clients = 1 took one client for the rest of its life --

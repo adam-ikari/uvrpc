@@ -530,6 +530,16 @@ static int udp_listen(void* impl_ptr, const char* address) {
     if (parse_udp_address(address, &host, &port) != 0) {
         return UVBUS_ERROR_INVALID_PARAM;
     }
+
+    /* The host has to be an IPv4 literal: nothing here resolves a name.
+     * uv_ip4_addr() zeroes the sockaddr and fails on anything else, so the
+     * discarded return value used to turn a typo into 0.0.0.0 -- a wildcard
+     * bind that succeeds while listening on every interface. */
+    struct sockaddr_in addr;
+    if (uv_ip4_addr(host, port, &addr) != 0) {
+        uvrpc_free(host);
+        return UVBUS_ERROR_INVALID_PARAM;
+    }
     
     /* Create server */
     uvbus_udp_server_t* server = (uvbus_udp_server_t*)uvrpc_alloc(sizeof(uvbus_udp_server_t));
@@ -573,10 +583,7 @@ static int udp_listen(void* impl_ptr, const char* address) {
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufsize, sizeof(bufsize));
     }
     
-    /* Bind to address */
-    struct sockaddr_in addr;
-    uv_ip4_addr(host, port, &addr);
-    
+    /* Bind to address (validated above) */
     int bind_err = uv_udp_bind(&server->udp_handle, (const struct sockaddr*)&addr, 0);
     if (bind_err != 0) {
         UVBUS_LOG_ERROR("Failed to bind to %s:%d: %s", host, port, uv_strerror(bind_err));
@@ -639,6 +646,13 @@ static int udp_connect(void* impl_ptr, const char* address) {
     if (parse_udp_address(address, &host, &port) != 0) {
         return UVBUS_ERROR_INVALID_PARAM;
     }
+
+    /* Same rule as udp_listen(): an unresolved name is not 0.0.0.0. */
+    struct sockaddr_in server_addr;
+    if (uv_ip4_addr(host, port, &server_addr) != 0) {
+        uvrpc_free(host);
+        return UVBUS_ERROR_INVALID_PARAM;
+    }
     
     /* Create client */
     uvbus_udp_client_t* client = (uvbus_udp_client_t*)uvrpc_alloc(sizeof(uvbus_udp_client_t));
@@ -666,8 +680,8 @@ static int udp_connect(void* impl_ptr, const char* address) {
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufsize, sizeof(bufsize));
     }
     
-    /* Set up server address */
-    uv_ip4_addr(host, port, &client->server_addr);
+    /* Set up server address (validated above) */
+    client->server_addr = server_addr;
     
     /* Bind to local address (random port) */
     struct sockaddr_in local_addr;
