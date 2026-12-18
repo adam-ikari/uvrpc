@@ -212,7 +212,9 @@ int uvrpc_promise_wait(uvrpc_promise_t* promise) {
         return UVRPC_OK;
     }
     if (promise->state == UVRPC_PROMISE_REJECTED) {
-        return promise->error_code;
+        /* A rejection is never success, even when the code it carries is 0:
+         * the caller would go on to read a result that was never produced. */
+        return promise->error_code != 0 ? promise->error_code : UVRPC_ERROR;
     }
     /* Still pending. Returning error_code here would return 0 -- UVRPC_OK --
      * because a pending promise has no error code, and the caller would go on

@@ -210,6 +210,22 @@ TEST_F(Promises, WaitReturnsTheRejectionCode) {
     uvrpc_promise_destroy(promise);
 }
 
+TEST_F(Promises, WaitNeverReportsAZeroCodeRejectionAsSuccess) {
+    auto* promise = uvrpc_promise_create(&loop);
+    ASSERT_NE(promise, nullptr);
+
+    /* A rejection with code 0 is still a rejection. Returning the code as-is
+     * made it indistinguishable from UVRPC_OK, so a caller went on to read a
+     * result that was never produced. */
+    ASSERT_EQ(uvrpc_promise_reject(promise, 0, "rejected without a code"),
+              UVRPC_OK);
+
+    EXPECT_EQ(uvrpc_promise_wait(promise), UVRPC_ERROR);
+    EXPECT_EQ(uvrpc_promise_is_rejected(promise), 1);
+
+    uvrpc_promise_destroy(promise);
+}
+
 TEST_F(Promises, WaitGivesUpWhenNothingCanSettleThePromise) {
     auto* promise = uvrpc_promise_create(&loop);
 
