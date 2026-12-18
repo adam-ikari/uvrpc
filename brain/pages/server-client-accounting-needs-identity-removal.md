@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [server, transport, uvbus, api-design, resource-accounting]
 created: "2026-10-12T05:58:25"
-updated: "2026-12-16T13:25:59"
+updated: "2026-12-18T13:58:20"
 ---
 
 <!-- compiled_truth -->
@@ -157,4 +157,10 @@ The transport-layer half has its own gate: `tests/acceptance/tcp_capacity.c` (�
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [server-client-accounting-needs-identity-removal]
+
+- time: 2026-12-18T13:58:20
+  kind: decision
+  summary: "UDP 满表时交给上层的 NULL 不再是身份：server_recv_callback 直接丢弃无法识别来源的请求。NULL 无法比较、存储或删除（server_conn_closed 对 NULL 直接返回），存进 client_ctxs[] 会永久占掉一个 max_clients 名额。门禁 udp_full_table：1024 个只发注册包的 peer 占满传输表后，旧代码 count=1 且第二个真实客户端被拒，修复后 count=0 且两个都得到应答。"
+  source: "8e0341b + tests/acceptance/udp_full_table.c"
   affects: [server-client-accounting-needs-identity-removal]
