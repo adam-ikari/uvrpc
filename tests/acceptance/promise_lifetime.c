@@ -279,6 +279,44 @@ static void test_race_propagates_rejection(uv_loop_t* loop) {
     printf("[       OK ] race_propagates_rejection\n");
 }
 
+/* (5) a sync combinator that gave up, with the participants settled
+ * afterwards. The combinator context outlives the combined promise the helper
+ * released on timeout, and still points at it. */
+static void test_all_sync_gives_up(uv_loop_t* loop) {
+    printf("[ RUN      ] all_sync_gives_up\n");
+
+    uvrpc_promise_t* a = uvrpc_promise_create(loop);
+    uvrpc_promise_t* b = uvrpc_promise_create(loop);
+    CHECK(a && b, "promise_create failed");
+    if (a && b) {
+        uvrpc_promise_t* pair[2] = {a, b};
+        uint8_t* result = NULL;
+        size_t size = 0;
+
+        /* Nothing can settle them while the loop runs -- their handles are
+         * unreferenced and no event is pending -- so the helper gives up. */
+        int rc = uvrpc_promise_all_sync(pair, 2, &result, &size, loop);
+        CHECK(rc == UVRPC_ERROR_TIMEOUT, "all_sync returned %d, want TIMEOUT",
+              rc);
+
+        /* Let the released combined promise's close run. */
+        pump(loop, 10);
+
+        /* The caller still owns the participants and may settle them now.
+         * Their callbacks must not reach the released combined promise. */
+        uvrpc_promise_resolve(a, (const uint8_t*)"aa", 2);
+        pump(loop, 10);
+        uvrpc_promise_resolve(b, (const uint8_t*)"bbb", 3);
+        pump(loop, 10);
+    }
+
+    uvrpc_promise_destroy(a);
+    uvrpc_promise_destroy(b);
+    pump(loop, 10);
+
+    printf("[       OK ] all_sync_gives_up\n");
+}
+
 int main(void) {
     uv_loop_t loop;
 
@@ -291,6 +329,7 @@ int main(void) {
 
     test_destroy_churn(&loop);
     test_sync_combinators(&loop);
+    test_all_sync_gives_up(&loop);
     test_race_with_a_never_finishing_loser(&loop);
     test_race_propagates_rejection(&loop);
 

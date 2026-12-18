@@ -999,6 +999,26 @@ int uvrpc_promise_all(uvrpc_promise_t** promises, int count, uvrpc_promise_t* co
 }
 
 /* Callback for Promise.race() individual promise */
+static void on_promise_race_callback(uvrpc_promise_t* promise, void* user_data);
+
+/* Detach every participant still running this race's callback, then release
+ * the context. Detaching first is what makes the free sound: a participant
+ * swapped to promise_detached_noop() can no longer reach this context. A
+ * participant whose callback the caller replaced is left alone. */
+static void promise_race_context_free(promise_race_context_t* ctx) {
+    for (int i = 0; i < ctx->participant_count; i++) {
+        uvrpc_promise_t* participant = ctx->participants[i];
+        if (participant && participant->callback == on_promise_race_callback
+            && participant->callback_data == ctx) {
+            participant->callback = promise_detached_noop;
+            participant->callback_data = NULL;
+        }
+    }
+    UVRPC_FREE(ctx->participants);
+    UVRPC_FREE(ctx);
+}
+
+/* Callback for Promise.race() individual promise */
 static void on_promise_race_callback(uvrpc_promise_t* promise, void* user_data) {
     promise_race_context_t* ctx = (promise_race_context_t*)user_data;
 
@@ -1058,22 +1078,9 @@ static void on_promise_race_callback(uvrpc_promise_t* promise, void* user_data) 
          * lost, allocated by uvrpc_promise_race(). Silent by nature, since
          * nothing crashes and the block is small.
          *
-         * Detaching is what makes freeing here sound. Each participant is
-         * swapped to promise_detached_noop() *only* where it is still running
-         * this race's callback -- same callback, same context -- so a callback
-         * the caller installed afterwards is left untouched, and nothing that
-         * points at this context survives the free. */
-        for (int i = 0; i < ctx->participant_count; i++) {
-            uvrpc_promise_t* participant = ctx->participants[i];
-            if (participant && participant->callback == on_promise_race_callback
-                && participant->callback_data == ctx) {
-                participant->callback = promise_detached_noop;
-                participant->callback_data = NULL;
-            }
-        }
-
-        UVRPC_FREE(ctx->participants);
-        UVRPC_FREE(ctx);
+         * Detaching is what makes freeing here sound: see
+         * promise_race_context_free(). */
+        promise_race_context_free(ctx);
         return;
     }
 
@@ -1121,6 +1128,31 @@ int uvrpc_promise_race(uvrpc_promise_t** promises, int count, uvrpc_promise_t* c
     }
 
     return UVRPC_OK;
+}
+
+/* Callback for Promise.allSettled() individual promise */
+static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user_data);
+
+/* Release a Promise.allSettled() context: its result copies, its arrays and
+ * itself. Shared by the completion path and by the sync helper's giving-up
+ * path, which must detach the participants first (see
+ * promise_combine_abandon()). */
+static void promise_all_settled_context_free(promise_all_settled_context_t* ctx) {
+    for (int i = 0; i < ctx->total_count; i++) {
+        if (ctx->results[i]) {
+            UVRPC_FREE(ctx->results[i]);
+        }
+        if (ctx->errors[i]) {
+            UVRPC_FREE(ctx->errors[i]);
+        }
+    }
+    UVRPC_FREE(ctx->results);
+    UVRPC_FREE(ctx->result_sizes);
+    UVRPC_FREE(ctx->errors);
+    UVRPC_FREE(ctx->error_codes);
+    UVRPC_FREE(ctx->statuses);
+    if (ctx->slots) UVRPC_FREE(ctx->slots);
+    UVRPC_FREE(ctx);
 }
 
 /* Callback for Promise.allSettled() individual promise */
@@ -1244,21 +1276,7 @@ static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user
         }
         
         /* Cleanup context */
-        for (int i = 0; i < ctx->total_count; i++) {
-            if (ctx->results[i]) {
-                UVRPC_FREE(ctx->results[i]);
-            }
-            if (ctx->errors[i]) {
-                UVRPC_FREE(ctx->errors[i]);
-            }
-        }
-        UVRPC_FREE(ctx->results);
-        UVRPC_FREE(ctx->result_sizes);
-        UVRPC_FREE(ctx->errors);
-        UVRPC_FREE(ctx->error_codes);
-        UVRPC_FREE(ctx->statuses);
-        if (ctx->slots) UVRPC_FREE(ctx->slots);
-        UVRPC_FREE(ctx);
+        promise_all_settled_context_free(ctx);
     }
 }
 
@@ -1338,6 +1356,61 @@ int uvrpc_promise_all_settled(uvrpc_promise_t** promises, int count, uvrpc_promi
  *
  * Which combinator to run is passed in rather than branched on, because the
  * two sync wrappers are otherwise identical. */
+/* The sync helper gives up when the loop runs dry, but the participants may
+ * still settle later: their callbacks point at the combinator context, which
+ * points at `combined` -- which promise_combine_sync() is about to release.
+ * Detach them and release the context first, or a later settlement writes into
+ * freed memory (valgrind: invalid read/write in on_promise_all_callback).
+ *
+ * The context is recovered from a participant's callback data: for all and
+ * allSettled that is a slot whose first field is the context, race passes the
+ * context itself. Nothing is done when the combinator already completed: it
+ * detached its participants and freed itself before combined settled.
+ */
+static void promise_combine_abandon(uvrpc_promise_t** promises, int count,
+                                    int (*combine)(uvrpc_promise_t**, int,
+                                                   uvrpc_promise_t*, uv_loop_t*)) {
+    for (int i = 0; i < count; i++) {
+        uvrpc_promise_t* p = promises[i];
+        if (!p || !p->callback) continue;
+
+        if (combine == uvrpc_promise_all &&
+            p->callback == on_promise_all_callback) {
+            promise_all_slot_t* slot = (promise_all_slot_t*)p->callback_data;
+            if (slot && slot->ctx) {
+                promise_all_context_free(slot->ctx);
+                return;
+            }
+        }
+
+        if (combine == uvrpc_promise_all_settled &&
+            p->callback == on_promise_all_settled_callback) {
+            promise_all_settled_slot_t* slot =
+                (promise_all_settled_slot_t*)p->callback_data;
+            if (slot && slot->ctx) {
+                /* This context keeps no participant copy: the caller's array
+                 * is the same set, in slot order. */
+                for (int j = 0; j < count; j++) {
+                    uvrpc_promise_t* q = promises[j];
+                    if (q && q->callback == on_promise_all_settled_callback &&
+                        q->callback_data == &slot->ctx->slots[j]) {
+                        q->callback = promise_detached_noop;
+                        q->callback_data = NULL;
+                    }
+                }
+                promise_all_settled_context_free(slot->ctx);
+                return;
+            }
+        }
+
+        if (combine == uvrpc_promise_race &&
+            p->callback == on_promise_race_callback) {
+            promise_race_context_free((promise_race_context_t*)p->callback_data);
+            return;
+        }
+    }
+}
+
 static int promise_combine_sync(uvrpc_promise_t** promises, int count,
                                 uint8_t** result, size_t* result_size,
                                 uv_loop_t* loop,
@@ -1356,6 +1429,13 @@ static int promise_combine_sync(uvrpc_promise_t** promises, int count,
 
     /* Wait for completion */
     ret = uvrpc_promise_wait(combined);
+    if (ret != UVRPC_OK) {
+        /* The wait gave up while participants may still be pending: detach
+         * them from the combinator context before releasing combined. */
+        promise_combine_abandon(promises, count, combine);
+        uvrpc_promise_destroy(combined);
+        return ret;
+    }
 
     /* Get result and transfer ownership to caller */
     if (ret == UVRPC_OK && result && result_size) {
