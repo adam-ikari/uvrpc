@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [serialization, event-loop, lineage]
 created: "2026-09-28T17:08:01"
-updated: "2026-12-16T13:30:10"
+updated: "2026-12-19T01:24:21"
 ---
 
 <!-- compiled_truth -->
@@ -105,4 +105,10 @@ Before re-evaluating dependencies or introducing a second I/O backend, read this
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [uvrpc-tech-stack-lineage]
+
+- time: 2026-12-19T01:24:21
+  kind: reversal
+  summary: "uvrpcc.py 在 log_service.fbs 上已不崩溃：2026-12-19 实测 python3 tools/uvrpcc.py schema/log_service.fbs -o /tmp/opencode/dsl-out 成功生成 5 个文件（LogService 3 个方法）。2026-09-29 记录的 UndefinedError: 'rpc_data' 缺陷已随之后的生成器修复收口；roadmap 第 9 条的“newly found open item”描述已过期。"
+  source: "实测 2026-12-19：python3 tools/uvrpcc.py schema/log_service.fbs -o /tmp/opencode/dsl-out"
   affects: [uvrpc-tech-stack-lineage]
