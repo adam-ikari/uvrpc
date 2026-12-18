@@ -1,4 +1,8 @@
 #include <gtest/gtest.h>
+
+#include <cstdint>
+#include <type_traits>
+
 #include "uvrpc.h"
 
 class UVRPCServerStatsTest : public ::testing::Test {
@@ -64,12 +68,15 @@ TEST_F(UVRPCServerStatsTest, MultipleStatsRead) {
 }
 
 TEST_F(UVRPCServerStatsTest, StatsAreUint64) {
-    uint64_t requests = uvrpc_server_get_total_requests(server);
-    uint64_t responses = uvrpc_server_get_total_responses(server);
-    
-    // Verify the stats are uint64 and can hold large values
-    EXPECT_GE(requests, 0);
-    EXPECT_GE(responses, 0);
-    EXPECT_LE(requests, UINT64_MAX);
-    EXPECT_LE(responses, UINT64_MAX);
+    // The width is a type property, so it is checked where types are checked.
+    // The previous runtime checks (EXPECT_GE(x, 0), EXPECT_LE(x, UINT64_MAX))
+    // were tautologies for an unsigned 64-bit value: no implementation could
+    // fail them, so they pinned nothing.
+    static_assert(std::is_same<decltype(uvrpc_server_get_total_requests(server)),
+                               uint64_t>::value,
+                  "the request counter must stay 64-bit");
+    static_assert(std::is_same<decltype(uvrpc_server_get_total_responses(server)),
+                               uint64_t>::value,
+                  "the response counter must stay 64-bit");
+    SUCCEED();
 }

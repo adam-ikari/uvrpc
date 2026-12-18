@@ -50,3 +50,8 @@ retry-negative-guard|uvrpc_client.c|if (max_retries < 0) return UVRPC_ERROR_INVA
 # Retry is off by default: a silent default of one retry would change latency
 # and duplicate side effects for every caller.
 retry-default-off|uvrpc_client.c|client->max_retries = 0;  /* Default: no retry */|client->max_retries = 1;|UVRPCClientRetryTest.GetDefaultMaxRetries
+
+# The request counter is bumped in dispatch. The stats suite only read the
+# initial zero, so deleting the increment stayed green until a live round trip
+# asserted it.
+server-request-counter|uvrpc_server.c|server->total_requests++;|(void)0;|UVRPCResponseSendTest.DeliversTheHandlersPayloadAndCountsTheResponse

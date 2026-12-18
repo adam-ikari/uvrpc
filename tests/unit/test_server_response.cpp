@@ -120,6 +120,10 @@ TEST(UVRPCResponseSendTest, DeliversTheHandlersPayloadAndCountsTheResponse) {
     EXPECT_EQ(client_state.status, UVRPC_OK);
     EXPECT_EQ(client_state.result_size, sizeof(kReply));
     EXPECT_EQ(0, memcmp(client_state.result, kReply, sizeof(kReply)));
+    /* Both counters, not just the response one: total_requests is incremented
+     * in dispatch, before the handler runs, and nothing else in the suite
+     * asserts it against real traffic -- a deleted increment stayed green. */
+    EXPECT_EQ(uvrpc_server_get_total_requests(server), 1u);
     EXPECT_EQ(uvrpc_server_get_total_responses(server), 1u);
 
     uvrpc_client_free(client);
