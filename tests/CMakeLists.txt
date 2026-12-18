@@ -1431,6 +1431,7 @@ target_link_options(review_oom_regressions PRIVATE
     -Wl,--wrap=flatcc_builder_finalize_buffer
     -Wl,--wrap=uvrpc_msgid_ctx_new
     -Wl,--wrap=uvbus_config_new
+    -Wl,--wrap=uv_timer_init
 )
 add_test(NAME review_oom_regressions COMMAND review_oom_regressions)
 set_tests_properties(review_oom_regressions PROPERTIES

@@ -84,6 +84,18 @@ void* __wrap_flatcc_builder_finalize_buffer(flatcc_builder_t* B, size_t* size_ou
     return __real_flatcc_builder_finalize_buffer(B, size_out);
 }
 
+/* The combinators' deadline is a timer; failing its init is the one way to
+ * reach the "could not arm the deadline" branch. */
+static int fail_timer_init;
+int __real_uv_timer_init(uv_loop_t* loop, uv_timer_t* handle);
+int __wrap_uv_timer_init(uv_loop_t* loop, uv_timer_t* handle) {
+    if (fail_timer_init) {
+        fail_timer_init = 0;
+        return UV_EINVAL;
+    }
+    return __real_uv_timer_init(loop, handle);
+}
+
 static void check(int ok, const char* what) {
     if (!ok) {
         printf("FAIL: %s\n", what);
@@ -591,6 +603,68 @@ static void test_batch_wait_result_copy_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* A deadline that cannot be armed must be reported, not skipped. The call
+ * sites used to treat "could not set up" as "no deadline", which turns an
+ * allocation failure into a wait nothing can end: the client connection
+ * keeps the loop alive. */
+static void test_combinator_deadline_setup_failure(void) {
+    printf("[OOM13] combinator deadline setup failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_loop_registry(cfg, registry);
+    uvrpc_config_set_address(cfg, "inproc://oom-deadline");
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    check(server != NULL && client != NULL, "server and client created");
+    if (!server || !client) {
+        if (client) uvrpc_client_free(client);
+        if (server) uvrpc_server_free(server);
+        for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+        uvbus_loop_registry_free(registry);
+        uv_loop_close(&loop);
+        return;
+    }
+
+    check(uvrpc_server_register(server, "big", big_result_handler, NULL) == UVRPC_OK,
+          "handler registered");
+    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    uvrpc_async_ctx_t* actx = uvrpc_async_ctx_new(&loop);
+    check(actx != NULL, "async context created");
+    if (actx) {
+        check(uvrpc_async_exec(actx, 5000) == UVRPC_OK, "async block started");
+        uvrpc_client_t* clients[1] = {client};
+        const char* methods[1] = {"big"};
+        const uint8_t* params[1] = {NULL};
+        size_t sizes[1] = {0};
+        uvrpc_async_result_t** results = NULL;
+
+        /* The block's own timer is already up; the next uv_timer_init is the
+         * combinator's deadline. */
+        fail_timer_init = 1;
+        int rc = uvrpc_async_all(actx, clients, methods, params, sizes,
+                                 &results, 1, 300);
+        check(fail_timer_init == 0, "the injected failure was consumed");
+        check(rc == UVRPC_ERROR_IO, "the deadline setup failure is reported");
+        check(results == NULL, "no results are handed out");
+
+        uvrpc_async_ctx_free(actx);
+    }
+
+    uvrpc_client_free(client);
+    uvrpc_server_free(server);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uvbus_loop_registry_free(registry);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -604,6 +678,7 @@ int main(void) {
     test_promise_all_result_copy_failure();
     test_promise_all_settled_result_copy_failure();
     test_batch_wait_result_copy_failure();
+    test_combinator_deadline_setup_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

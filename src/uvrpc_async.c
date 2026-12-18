@@ -713,27 +713,34 @@ static void deadline_closed(uv_handle_t* handle) {
     uvrpc_free(handle);
 }
 
-/* Returns NULL when no timeout was asked for, which is the caller's signal to
- * wait indefinitely. Also NULL on allocation failure -- an allocation failure
- * cannot be reported through the int return these functions already use for
- * UVRPC_ERROR_TIMEOUT, so it degrades to the no-deadline behaviour. */
-static combinator_deadline_t* deadline_start(uv_loop_t* loop, uint64_t timeout_ms) {
+/* Arms the deadline for one combinator invocation.
+ *
+ * Returns UVRPC_OK with *out NULL when no timeout was asked for (wait
+ * indefinitely), UVRPC_OK with a live deadline otherwise, and an error when a
+ * requested deadline could not be armed. The error matters: degrading to "no
+ * deadline" turned an allocation failure into a wait nothing could end -- the
+ * client connection keeps the loop alive -- which is the silent hang the
+ * timeout exists to prevent. */
+static int deadline_start(uv_loop_t* loop, uint64_t timeout_ms,
+                          combinator_deadline_t** out) {
+    *out = NULL;
     if (timeout_ms == 0) {
-        return NULL;
+        return UVRPC_OK;
     }
     combinator_deadline_t* d =
         (combinator_deadline_t*)uvrpc_alloc(sizeof(combinator_deadline_t));
     if (!d) {
-        return NULL;
+        return UVRPC_ERROR_NO_MEMORY;
     }
     if (uv_timer_init(loop, &d->timer) != 0) {
         uvrpc_free(d);
-        return NULL;
+        return UVRPC_ERROR_IO;
     }
     d->timed_out = 0;
     d->timer.data = d;
     uv_timer_start(&d->timer, deadline_fired, timeout_ms, 0);
-    return d;
+    *out = d;
+    return UVRPC_OK;
 }
 
 /* Read the flag before stopping: after deadline_stop() the struct is queued for
@@ -787,7 +794,11 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
     }
     
     /* Setup timeout */
-    combinator_deadline_t* deadline = deadline_start(ctx->loop, timeout_ms);
+    combinator_deadline_t* deadline = NULL;
+    int deadline_status = deadline_start(ctx->loop, timeout_ms, &deadline);
+    if (deadline_status != UVRPC_OK) {
+        return deadline_status;
+    }
 
     /* Start all concurrent calls. Reference before the call for the same
      * inline-dispatch reason as uvrpc_client_call_async(). */
@@ -915,7 +926,11 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
     }
     
     /* Setup timeout */
-    combinator_deadline_t* deadline = deadline_start(ctx->loop, timeout_ms);
+    combinator_deadline_t* deadline = NULL;
+    int deadline_status = deadline_start(ctx->loop, timeout_ms, &deadline);
+    if (deadline_status != UVRPC_OK) {
+        return deadline_status;
+    }
 
     /* Start all concurrent calls. Reference before the call for the same
      * inline-dispatch reason as uvrpc_client_call_async(). */
