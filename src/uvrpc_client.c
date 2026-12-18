@@ -1025,10 +1025,19 @@ int uvrpc_client_call_batch(uvrpc_client_t* client,
     /* Check concurrency limit. Expired slots are reclaimed first, exactly as
      * the single-call path does: without the sweep an expired request still
      * counted against the quota and the whole batch was refused with
-     * RATE_LIMITED even though nothing was actually in flight. */
+     * RATE_LIMITED even though nothing was actually in flight. The batch only
+     * needs as many slots as it has callback entries: an entry with callbacks
+     * [i] == NULL is fire-and-forget and registers nothing, the same rule the
+     * single-call path applies to oneway requests. */
     if (client->timeout_ms > 0) sweep_expired_pending(client);
+    int quota_needed = 0;
+    for (int i = 0; i < count; i++) {
+        if (callbacks[i]) {
+            quota_needed++;
+        }
+    }
     if (client->max_concurrent > 0 &&
-        (client->current_concurrent + count) > client->max_concurrent) {
+        (client->current_concurrent + quota_needed) > client->max_concurrent) {
         return UVRPC_ERROR_RATE_LIMITED;
     }
 

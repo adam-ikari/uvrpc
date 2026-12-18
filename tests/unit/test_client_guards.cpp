@@ -15,6 +15,12 @@
 
 namespace {
 
+/* Batch response callback: registering one is what takes a pending slot. */
+void UserCallback(uvrpc_response_t* resp, void* ctx) {
+    (void)resp;
+    (void)ctx;
+}
+
 class UVRPCClientGuardTest : public ::testing::Test {
 protected:
     uv_loop_t loop;
@@ -312,3 +318,45 @@ TEST_F(UVRPCClientGuardTest, IgnoresAFrameThatIsNotAResponse) {
 }
 
 }  // namespace
+
+/* The concurrency quota counts registered callbacks, not frames: an entry
+ * with callbacks[i] == NULL takes no slot (the single-call rule: "oneway
+ * requests take no slot"). The batch checked `count` instead, so a batch of
+ * 5 callback entries plus 5 fire-and-forget ones was refused at
+ * max_concurrent = 5 even though only 5 slots were needed. */
+TEST_F(UVRPCClientGuardTest, BatchQuotaCountsOnlyEntriesWithCallbacks) {
+    uvbus_config_t* server_config = uvbus_config_new();
+    uvbus_config_set_loop(server_config, &loop);
+    uvbus_config_set_loop_registry(server_config, registry);
+    uvbus_config_set_address(server_config, "inproc://client_guards");
+    uvbus_config_set_transport(server_config, UVBUS_TRANSPORT_INPROC);
+    uvbus_t* server = uvbus_server_new(server_config);
+    uvbus_config_free(server_config);
+    ASSERT_NE(server, nullptr);
+    ASSERT_EQ(uvbus_listen(server), UVBUS_OK);
+    ASSERT_EQ(uvrpc_client_connect(client), UVRPC_OK);
+    ASSERT_EQ(uvrpc_client_set_max_concurrent(client, 5), UVRPC_OK);
+
+    const char* methods[10];
+    const uint8_t* params[10];
+    size_t sizes[10];
+    uvrpc_callback_t callbacks[10];
+    void* contexts[10];
+    for (int i = 0; i < 10; i++) {
+        methods[i] = "m";
+        params[i] = nullptr;
+        sizes[i] = 0;
+        callbacks[i] = i < 5 ? UserCallback : nullptr;
+        contexts[i] = nullptr;
+    }
+
+    /* The five with callbacks take five slots -- exactly the quota. The other
+     * five take none, so the batch fits. */
+    EXPECT_EQ(uvrpc_client_call_batch(client, methods, params, sizes, callbacks,
+                                      contexts, 10),
+              UVRPC_OK)
+        << "fire-and-forget entries were counted against the callback quota";
+    EXPECT_EQ(uvrpc_client_get_pending_count(client), 5);
+
+    uvbus_free(server);
+}
