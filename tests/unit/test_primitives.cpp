@@ -559,6 +559,24 @@ TEST_F(Promises, AllSettledRefusesRepeatedAndNullParticipants) {
     uvrpc_promise_destroy(a);
 }
 
+/* race shares the NULL problem with all/allSettled but not the duplicate one:
+ * a NULL element can never report, so an array whose only entries are NULL
+ * leaves the combined promise pending forever; a repeated promise is harmless
+ * here because the first completion decides the race and the loser callbacks
+ * are detached afterwards. */
+TEST_F(Promises, RaceRefusesNullParticipants) {
+    auto* a = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+    InitCombined();
+
+    uvrpc_promise_t* with_null[] = {a, nullptr};
+    EXPECT_EQ(uvrpc_promise_race(with_null, 2, &combined, &loop),
+              UVRPC_ERROR_INVALID_PARAM);
+
+    FinishCombined();
+    uvrpc_promise_destroy(a);
+}
+
 TEST_F(Promises, AllSettledCompletesEvenWhenOneRejects) {
     auto* a = uvrpc_promise_create(&loop);
     auto* b = uvrpc_promise_create(&loop);

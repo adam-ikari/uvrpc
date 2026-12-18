@@ -867,19 +867,32 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
     }
 }
 
-/* Whether every element of a combinator's input is a distinct, live promise.
+/* Whether every element of a combinator's input is a live promise.
  *
- * A uvrpc_promise_t carries one callback, so registering the same promise
- * twice overwrites its own first registration -- the combinator then waits for
- * two completions from a promise that will report once, and never settles. A
- * NULL element is worse: uvrpc_promise_set_callback() refuses it, the caller's
- * loop ignores the refusal, and that slot is counted but can never report.
- * Either way the result is a hang, so refuse the input up front. */
-static int promise_participants_are_distinct(uvrpc_promise_t** promises, int count) {
+ * A NULL element is the one invalid input every combinator must refuse:
+ * uvrpc_promise_set_callback() rejects it, the caller's loop ignores the
+ * refusal, and that element can never report -- so a combinator waiting on it
+ * never settles. */
+static int promise_participants_are_present(uvrpc_promise_t** promises, int count) {
     for (int i = 0; i < count; i++) {
         if (!promises[i]) {
             return 0;
         }
+    }
+    return 1;
+}
+
+/* Whether every element is present and distinct. Only the combinators that
+ * count completions (all / allSettled) need the second half: a uvrpc_promise_t
+ * carries one callback, so registering the same promise twice overwrites its
+ * own first registration -- the combinator then waits for two completions from
+ * a promise that will report once, and never settles. race decides on the
+ * first completion, so a repeated entry there is harmless. */
+static int promise_participants_are_distinct(uvrpc_promise_t** promises, int count) {
+    if (!promise_participants_are_present(promises, count)) {
+        return 0;
+    }
+    for (int i = 0; i < count; i++) {
         for (int j = 0; j < i; j++) {
             if (promises[j] == promises[i]) {
                 return 0;
@@ -1030,6 +1043,10 @@ static void on_promise_race_callback(uvrpc_promise_t* promise, void* user_data) 
 /* Promise.race() - Wait for first promise to complete */
 int uvrpc_promise_race(uvrpc_promise_t** promises, int count, uvrpc_promise_t* combined, uv_loop_t* loop) {
     if (!promises || count <= 0 || !combined || !loop) {
+        return UVRPC_ERROR_INVALID_PARAM;
+    }
+
+    if (!promise_participants_are_present(promises, count)) {
         return UVRPC_ERROR_INVALID_PARAM;
     }
     

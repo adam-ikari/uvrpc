@@ -721,7 +721,12 @@ int uvrpc_promise_all(
  * @param count Number of promises
  * @param combined Promise to hold first result
  * @param loop libuv event loop
- * @return UVRPC_OK on success, error code on failure
+ * @return UVRPC_OK on success, error code on failure. Returns
+ *         UVRPC_ERROR_INVALID_PARAM when an element of @p promises is NULL:
+ *         it can never report, so a race whose only entries are NULL would
+ *         never settle. (A repeated entry is allowed here, unlike all(): the
+ *         first completion decides and the duplicate is detached with the
+ *         rest of the losers.)
  *
  * @warning The race is decided by the first completion, but the participants
  *          array is copied: after this returns the caller may free its own

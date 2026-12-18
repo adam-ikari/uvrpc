@@ -59,3 +59,7 @@ server-request-counter|uvrpc_server.c|server->total_requests++;|(void)0;|UVRPCRe
 # A synchronous refusal must put back the connect callback it replaced, or the
 # next connect on the bus reports through the refused attempt's callback.
 uvbus-connect-cb-restore|uvbus.c|if (err != UVBUS_OK) {|if (0) {|UVBUSTest.ConnectCallbackFromARefusedAttemptDoesNotFireLater
+
+# A NULL participant can never report; every combinator must refuse it up
+# front rather than wait forever.
+race-null-participant|uvrpc_primitives.c|if (!promises[i]) {|if (!promises[i] && 0) {|Promises.RaceRefusesNullParticipants
