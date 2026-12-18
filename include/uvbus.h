@@ -357,12 +357,6 @@ void uvbus_config_set_close_callback(uvbus_config_t* config, uvbus_close_callbac
  */
 void uvbus_config_set_error_callback(uvbus_config_t* config, uvbus_error_callback_t error_cb, void* ctx);
 
-/**
- * @brief Set send buffer threshold for async triggering
- * @param config Configuration object
- * @param threshold Threshold (0-100), triggers async when buffer usage exceeds this percentage
- *                  Default: 80, Min: 50, Max: 95
- */
 /* Server API */
 
 /**
@@ -381,7 +375,11 @@ uvbus_error_t uvbus_listen(uvbus_t* bus);
 void uvbus_stop(uvbus_t* bus);
 
 /**
- * Send data to all connected clients (server only)
+ * Send data on this bus's primary path.
+ *
+ * From a client, to its server. From a server, to all of its connected
+ * clients -- the same operation as uvbus_broadcast(). Every transport
+ * implements both directions; uvbus_client_send() is the client-only alias.
  */
 uvbus_error_t uvbus_send(uvbus_t* bus, const uint8_t* data, size_t size);
 
@@ -430,12 +428,6 @@ void uvbus_disconnect(uvbus_t* bus);
  * Send data to server (client only)
  */
 uvbus_error_t uvbus_client_send(uvbus_t* bus, const uint8_t* data, size_t size);
-
-/**
- * Send data to specific client (server only)
- * For request-response pattern, send response to the client that sent the request
- */
-uvbus_error_t uvbus_send_to(uvbus_t* bus, const uint8_t* data, size_t size, void* client_ctx);
 
 /* Common API */
 
