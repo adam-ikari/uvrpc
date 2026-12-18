@@ -133,6 +133,45 @@ protected:
         uvrpc_request_free(req);
     }
 
+    /* Answers after params says so ("delay_ms:payload"). The request struct is
+     * a stack local in the dispatch, so it is copied and the timer callback
+     * only uses its stable fields (msgid, server, client_ctx). */
+    struct delayed_reply_t {
+        uv_timer_t timer;
+        uvrpc_request_t req;
+        char payload[16];
+    };
+
+    static void delayed_send(uv_timer_t* timer) {
+        auto* d = static_cast<delayed_reply_t*>(timer->data);
+        uvrpc_request_send_response(
+            &d->req, UVRPC_OK,
+            reinterpret_cast<const uint8_t*>(d->payload), strlen(d->payload));
+        uv_close(reinterpret_cast<uv_handle_t*>(timer), delayed_closed);
+    }
+
+    static void delayed_closed(uv_handle_t* handle) {
+        delete static_cast<delayed_reply_t*>(handle->data);
+    }
+
+    static void delayed_handler(uvrpc_request_t* req, void* ctx) {
+        auto* loop = static_cast<uv_loop_t*>(ctx);
+        int delay_ms = 0;
+        char payload[16] = {0};
+        if (req->params &&
+            sscanf(reinterpret_cast<const char*>(req->params), "%d,%15s",
+                   &delay_ms, payload) == 2 &&
+            delay_ms > 0) {
+            auto* d = new delayed_reply_t();
+            d->req = *req;
+            snprintf(d->payload, sizeof(d->payload), "%s", payload);
+            uv_timer_init(loop, &d->timer);
+            d->timer.data = d;
+            uv_timer_start(&d->timer, delayed_send, static_cast<uint64_t>(delay_ms), 0);
+        }
+        uvrpc_request_free(req);
+    }
+
     uvrpc_client_t* MakeClient(const char* addr) {
         uvrpc_config_t* cc = uvrpc_config_new();
         uvrpc_config_set_loop(cc, &loop);
@@ -159,6 +198,7 @@ protected:
         uvrpc_server_register(server, "echo", handler, this);
         uvrpc_server_register(server, "silent", silent_handler, this);
         uvrpc_server_register(server, "stream", stream_handler, this);
+        uvrpc_server_register(server, "delayed", delayed_handler, &loop);
         ASSERT_EQ(uvrpc_server_start(server), UVRPC_OK);
         for (int i = 0; i < 10; i++) uv_run(&loop, UV_RUN_NOWAIT);
 
@@ -273,6 +313,54 @@ TEST_F(Combinators, AllCountsCompletedCallsNotStreamFrames) {
      * which the TIMEOUT above proves -- a call that never entered the transport
      * would have been refused, not waited for. */
     EXPECT_EQ(served, 1);
+
+    uvrpc_async_ctx_free(ctx);
+}
+
+/* The slot a timed-out call leaves behind is reused by the next invocation.
+ * Its late answer carries the same index, so without a per-invocation
+ * identity it was stored as the new invocation's result -- all() returned
+ * OK with the previous call's payload. The stale answer here arrives at
+ * ~300 ms while the second invocation waits for its own at ~700 ms. */
+TEST_F(Combinators, AllLateAnswerFromATimedOutCallDoesNotSettleTheNext) {
+    BringUp();
+
+    uvrpc_async_ctx_t* ctx = uvrpc_async_ctx_new(&loop);
+    ASSERT_NE(ctx, nullptr);
+
+    {
+        uvrpc_client_t* clients[2] = {live[0], dead};
+        const char* methods[2] = {"delayed", "echo"};
+        const uint8_t* params[2] = {
+            reinterpret_cast<const uint8_t*>("300,first"),
+            reinterpret_cast<const uint8_t*>("x")};
+        size_t sizes[2] = {10, 1};
+        uvrpc_async_result_t** results = nullptr;
+
+        EXPECT_EQ(uvrpc_async_all(ctx, clients, methods, params, sizes, &results,
+                                  2, 100),
+                  UVRPC_ERROR_TIMEOUT);
+    }
+
+    uvrpc_client_t* clients[1] = {live[0]};
+    const char* methods[1] = {"delayed"};
+    const uint8_t* params[1] = {
+        reinterpret_cast<const uint8_t*>("600,second")};
+    size_t sizes[1] = {11};
+    uvrpc_async_result_t** results = nullptr;
+
+    EXPECT_EQ(uvrpc_async_all(ctx, clients, methods, params, sizes, &results, 1,
+                              5000),
+              UVRPC_OK);
+    ASSERT_NE(results, nullptr);
+    ASSERT_NE(results[0], nullptr);
+    EXPECT_EQ(results[0]->result_size, 6u);
+    if (results[0]->result && results[0]->result_size == 6) {
+        EXPECT_EQ(memcmp(results[0]->result, "second", 6), 0)
+            << "the timed-out call's answer was handed out";
+    }
+    uvrpc_async_result_free(results[0]);
+    free(results);
 
     uvrpc_async_ctx_free(ctx);
 }

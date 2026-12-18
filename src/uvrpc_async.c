@@ -88,12 +88,39 @@ static void async_token_unref(async_call_token_t* token) {
     }
 }
 
+/* One await's claim on the shared token.
+ *
+ * The client keeps a pending slot after its waiter timed out, until the answer
+ * arrives or the client's own (usually longer) deadline expires. The callback
+ * that slot carries used to write into pending_results[current_call], which by
+ * then belongs to the NEXT await -- so a late answer was handed to an
+ * unrelated call. Carrying the generation this call was issued under lets the
+ * callback recognize itself as stale and drop the answer instead.
+ */
+typedef struct {
+    async_call_token_t* token;
+    uint32_t generation;
+} async_call_ref_t;
+
+static void async_call_ref_release(void* data) {
+    async_call_ref_t* ref = (async_call_ref_t*)data;
+    if (!ref) return;
+    async_call_token_t* token = ref->token;
+    uvrpc_free(ref);
+    async_token_unref(token);
+}
+
 /* Per-call record passed to concurrent_callback(). Heap-allocated rather than
  * embedded in the context: a late response may arrive after the context was
  * freed, and it reads the index from this block. The callback frees it. */
 typedef struct {
     async_call_token_t* token;
     int index;
+    /* Which combinator invocation this call belongs to. The slot outlives a
+     * timed-out invocation (the client keeps it until the answer), and the
+     * next invocation reuses the same index -- without this the old answer
+     * lands in the new invocation's results. */
+    uint32_t generation;
 } concurrent_call_slot_t;
 
 /* Async context structure.
@@ -115,6 +142,10 @@ struct uvrpc_async_ctx {
      * means "use the block's deadline". It is consumed and cleared by the
      * call it was set for, so the block deadline is intact afterwards. */
     uint64_t call_timeout_ms;
+    /* Identity of the call currently being waited on. Every await and every
+     * combinator invocation takes the next value; a response callback carries
+     * the one it was issued under and drops itself when they differ. */
+    uint32_t generation;
     /* Heap-allocated, not embedded. uvrpc_async_ctx_free() must be able to run
      * with the timer still armed -- an awaited call can succeed long before the
      * deadline -- and uv_close() only queues the close, so a handle inside this
@@ -229,11 +260,14 @@ static void async_response_callback_inner(uvrpc_response_t* resp, void* ctx) {
 }
 
 static void async_response_callback(uvrpc_response_t* resp, void* data) {
-    async_call_token_t* token = (async_call_token_t*)data;
-    uvrpc_async_ctx_t* owner = token->ctx;  /* NULL if the ctx was freed */
-    if (owner) {
-        async_response_callback_inner(resp, owner);
-    }
+    async_call_ref_t* ref = (async_call_ref_t*)data;
+    if (!ref || !ref->token) return;
+    uvrpc_async_ctx_t* owner = ref->token->ctx;  /* NULL if the ctx was freed */
+    if (!owner) return;
+    /* An answer from a call this context already gave up on: the slot it
+     * would land in now belongs to a later await. */
+    if (owner->generation != ref->generation) return;
+    async_response_callback_inner(resp, owner);
     /* The pending slot's release hook drops the token reference, whether the
      * response arrived or the slot is discarded at teardown. */
 }
@@ -415,13 +449,23 @@ int uvrpc_client_call_async(uvrpc_async_ctx_t* ctx, uvrpc_client_t* client,
     }
 
     /* Take a token reference before the call: SAMELOOP and INPROC dispatch
-     * inline, so the callback can fire and drop it before the call returns. */
+     * inline, so the callback can fire and drop it before the call returns.
+     * The reference rides on a per-call block, not on the token itself: the
+     * callback has to know which await it belongs to. */
+    ctx->generation++;
+    async_call_ref_t* ref = (async_call_ref_t*)uvrpc_alloc(sizeof(*ref));
+    if (!ref) {
+        ctx->current_call = -1;
+        return UVRPC_ERROR_NO_MEMORY;
+    }
+    ref->token = ctx->token;
+    ref->generation = ctx->generation;
     ctx->token->refs++;
     int call_status = uvrpc_client_call_with_release(
-        client, method, params, params_size, async_response_callback, ctx->token,
-        (void (*)(void*))async_token_unref);
+        client, method, params, params_size, async_response_callback, ref,
+        async_call_ref_release);
     if (call_status != UVRPC_OK) {
-        async_token_unref(ctx->token);  /* no pending slot took the reference */
+        async_call_ref_release(ref);  /* no pending slot took the reference */
         ctx->current_call = -1;
         return call_status;
     }
@@ -529,6 +573,12 @@ static void concurrent_callback_inner(uvrpc_response_t* resp, void* data) {
 
     uvrpc_async_ctx_t* async_ctx = slot->token->ctx;
     int index = slot->index;
+
+    /* An answer from a previous combinator invocation: its slot was kept by
+     * the client after the wait gave up, and this invocation reuses the same
+     * index. Dropping it is what keeps one invocation's answer out of the
+     * next one's results. */
+    if (slot->generation != async_ctx->generation) return;
 
     /* A response that outlived its combinator. The caller already returned on
      * its deadline and the results array it was handed has been taken apart, so
@@ -699,6 +749,9 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
     ctx->concurrent_active = 1;
     ctx->refused_count = 0;
     ctx->out_of_memory = 0;
+    /* Every call below -- and every straggler of a previous invocation --
+     * is told which invocation it belongs to. */
+    ctx->generation++;
     memset(ctx->concurrent_refused, 0, sizeof(ctx->concurrent_refused));
     for (int i = 0; i < UVRPC_MAX_CONCURRENT_CALLS; i++) {
         /* Free rather than null: a response that landed after a previous
@@ -723,6 +776,7 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
         }
         slot->token = ctx->token;
         slot->index = i;
+        slot->generation = ctx->generation;
         ctx->token->refs++;
         int call_status = uvrpc_client_call_with_release(
             clients[i], methods[i], params_array[i], params_sizes[i],
@@ -819,6 +873,9 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
     ctx->concurrent_active = 1;
     ctx->refused_count = 0;
     ctx->out_of_memory = 0;
+    /* Every call below -- and every straggler of a previous invocation --
+     * is told which invocation it belongs to. */
+    ctx->generation++;
     memset(ctx->concurrent_refused, 0, sizeof(ctx->concurrent_refused));
     for (int i = 0; i < UVRPC_MAX_CONCURRENT_CALLS; i++) {
         if (ctx->concurrent_results[i]) {
@@ -841,6 +898,7 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
         }
         slot->token = ctx->token;
         slot->index = i;
+        slot->generation = ctx->generation;
         ctx->token->refs++;
         int call_status = uvrpc_client_call_with_release(
             clients[i], methods[i], params_array[i], params_sizes[i],

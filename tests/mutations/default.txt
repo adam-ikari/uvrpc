@@ -102,3 +102,8 @@ timeout-call-wins|uvrpc_async.c|ctx->call_timeout_ms > 0 ? ctx->call_timeout_ms 
 # one streaming call satisfies all() of two calls on its own and it returns
 # UVRPC_OK with the second slot NULL.
 stream-more-not-final|uvrpc_async.c|resp->frame_type != UVRPC_FRAME_TYPE_RESPONSE_ERROR) {|0) {|Combinators.AllCountsCompletedCallsNotStreamFrames
+
+# A late answer belongs to the invocation that issued it, not to whichever
+# combinator is running when it arrives. Without the generation check the
+# timed-out call's payload was returned as the next invocation's result.
+stale-combinator-generation|uvrpc_async.c|if (slot->generation != async_ctx->generation) return;|if (0) return;|Combinators.AllLateAnswerFromATimedOutCallDoesNotSettleTheNext

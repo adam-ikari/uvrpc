@@ -163,6 +163,106 @@ static void test_timeout_is_per_call(void) {
     close_loop(&loop);
 }
 
+/* A9: a late answer from an abandoned await must not answer the next await.
+ * The client keeps the pending slot of a timed-out call, so its response
+ * still arrives later; without a per-call identity the callback writes into
+ * whatever slot the *current* await is using. */
+typedef struct {
+    uv_timer_t timer;
+    uvrpc_request_t req;
+    char payload[16];
+    size_t payload_size;
+} late_reply_t;
+
+static void late_send(uv_timer_t* handle) {
+    late_reply_t* d = (late_reply_t*)handle->data;
+    uvrpc_request_send_response(&d->req, UVRPC_OK,
+                                (const uint8_t*)d->payload, d->payload_size);
+    uv_close((uv_handle_t*)handle, delayed_closed);
+}
+
+/* params is "delay_ms:payload": the answer comes late and says which call it
+ * belongs to. */
+static void late_handler(uvrpc_request_t* req, void* ctx) {
+    uv_loop_t* loop = (uv_loop_t*)ctx;
+    late_reply_t* d = (late_reply_t*)uvrpc_alloc(sizeof(late_reply_t));
+    int delay_ms = 0;
+    if (!d || !loop || !req->params) {
+        uvrpc_free(d);
+        uvrpc_request_free(req);
+        return;
+    }
+    memset(d, 0, sizeof(*d));
+    if (sscanf((const char*)req->params, "%d,%15s", &delay_ms, d->payload) != 2 ||
+        delay_ms <= 0) {
+        uvrpc_free(d);
+        uvrpc_request_free(req);
+        return;
+    }
+    d->payload_size = strlen(d->payload);
+    d->req = *req;
+    uv_timer_init(loop, &d->timer);
+    d->timer.data = d;
+    uv_timer_start(&d->timer, late_send, (uint64_t)delay_ms, 0);
+    uvrpc_request_free(req);
+}
+
+static void test_late_response_does_not_answer_next_await(void) {
+    printf("[A9] late response does not answer the next await\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    int port = acceptance_free_port();
+    char addr[64];
+    snprintf(addr, sizeof(addr), "tcp://127.0.0.1:%d", port);
+
+    uvrpc_config_t* scfg = uvrpc_config_new();
+    uvrpc_config_set_loop(scfg, &loop);
+    uvrpc_config_set_address(scfg, addr);
+    uvrpc_config_set_transport(scfg, UVBUS_TRANSPORT_TCP);
+    uvrpc_server_t* server = uvrpc_server_create(scfg);
+    uvrpc_config_free(scfg);
+    uvrpc_server_register(server, "late", late_handler, &loop);
+    uvrpc_server_start(server);
+    pump(&loop, 10);
+
+    uvrpc_config_t* ccfg = uvrpc_config_new();
+    uvrpc_config_set_loop(ccfg, &loop);
+    uvrpc_config_set_address(ccfg, addr);
+    uvrpc_config_set_transport(ccfg, UVBUS_TRANSPORT_TCP);
+    uvrpc_client_t* client = uvrpc_client_create(ccfg);
+    uvrpc_config_free(ccfg);
+    uvrpc_client_connect(client);
+    pump(&loop, 30);
+
+    uvrpc_async_ctx_t* actx = uvrpc_async_ctx_new(&loop);
+    check(uvrpc_async_exec(actx, 5000) == UVRPC_OK, "async block");
+    uvrpc_async_result_t* result = NULL;
+    /* Abandoned at 100 ms; its answer arrives at ~500 ms. */
+    check(uvrpc_async_timeout(actx, client, "late",
+                              (const uint8_t*)"500,first", 10, &result, 100) ==
+              UVRPC_ERROR_TIMEOUT,
+          "first await times out");
+    check(result == NULL, "timed-out await hands out no result");
+    result = NULL;
+    /* Answers at ~1000 ms: the stale answer must not be taken for this one. */
+    int rc = uvrpc_client_call_async(actx, client, "late",
+                                     (const uint8_t*)"1000,second", 12, &result);
+    check(rc == UVRPC_OK, "second await succeeds");
+    check(result != NULL && result->result_size == 6 &&
+              memcmp(result->result, "second", 6) == 0,
+          "second await got its own answer");
+    if (result) uvrpc_async_result_free(result);
+
+    usleep(200000);
+    pump(&loop, 100);
+    uvrpc_async_ctx_free(actx);
+    uvrpc_client_free(client);
+    uvrpc_server_stop(server);
+    uvrpc_server_free(server);
+    pump(&loop, 20);
+    close_loop(&loop);
+}
+
 static void timer_noop(uv_timer_t* handle) { (void)handle; }
 
 /* A2: freeing the context after an await timed out left the delayed response
@@ -587,6 +687,7 @@ static void test_any_null_index(void) {
 int main(void) {
     test_permit_promise();
     test_timeout_is_per_call();
+    test_late_response_does_not_answer_next_await();
     test_late_response_after_ctx_free();
     test_submit_and_wait();
     test_batch_result_lifetime();
