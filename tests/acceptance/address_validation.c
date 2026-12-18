@@ -149,6 +149,24 @@ int main(void) {
     expect_connect_refused(&loop, registry, UVBUS_TRANSPORT_TCP, tcp_addr, "TCP connect");
     expect_connect_refused(&loop, registry, UVBUS_TRANSPORT_UDP, udp_addr, "UDP connect");
 
+    /* The port half of the same address: atoi() turned "abc" into 0 and let
+     * htons() truncate 70000 to 4464, so both bound a random port and said OK. */
+    printf("refusing ports that are not a number in 1..65535\n");
+    expect_listen_refused(&loop, registry, UVBUS_TRANSPORT_TCP,
+                          "tcp://127.0.0.1:notaport", "TCP port");
+    expect_listen_refused(&loop, registry, UVBUS_TRANSPORT_UDP,
+                          "udp://127.0.0.1:notaport", "UDP port");
+    expect_listen_refused(&loop, registry, UVBUS_TRANSPORT_TCP,
+                          "tcp://127.0.0.1:70000", "TCP range");
+    expect_listen_refused(&loop, registry, UVBUS_TRANSPORT_UDP,
+                          "udp://127.0.0.1:70000", "UDP range");
+    expect_listen_refused(&loop, registry, UVBUS_TRANSPORT_TCP,
+                          "tcp://127.0.0.1:0", "TCP zero");
+    expect_connect_refused(&loop, registry, UVBUS_TRANSPORT_TCP,
+                           "tcp://127.0.0.1:notaport", "TCP c-port");
+    expect_connect_refused(&loop, registry, UVBUS_TRANSPORT_UDP,
+                           "udp://127.0.0.1:notaport", "UDP c-port");
+
     uvbus_loop_registry_free(registry);
     uv_close((uv_handle_t*)&watchdog, NULL);
 

@@ -112,10 +112,20 @@ static int parse_tcp_address(const char* address, char** host, int* port) {
     }
     memcpy(*host, addr_start, host_len);
     (*host)[host_len] = '\0';
-    
-    /* Extract port */
-    *port = atoi(colon + 1);
-    
+
+    /* Extract port. atoi() said yes to anything -- "abc" became 0 and
+     * "70000" was truncated by htons() -- so an address that names no usable
+     * port could still bind a random one and report success. A port is a
+     * decimal number in 1..65535 or the address is wrong. */
+    char* end = NULL;
+    long value = strtol(colon + 1, &end, 10);
+    if (end == colon + 1 || *end != '\0' || value < 1 || value > 65535) {
+        uvrpc_free(*host);
+        *host = NULL;
+        return -1;
+    }
+    *port = (int)value;
+
     return 0;
 }
 

@@ -90,10 +90,18 @@ static int parse_udp_address(const char* address, char** host, int* port) {
     }
     memcpy(*host, addr_start, host_len);
     (*host)[host_len] = '\0';
-    
-    /* Extract port */
-    *port = atoi(colon + 1);
-    
+
+    /* Same rule as the TCP parser: a decimal port in 1..65535, not whatever
+     * atoi() makes of the rest ("abc" -> 0, "70000" truncated by htons). */
+    char* end = NULL;
+    long value = strtol(colon + 1, &end, 10);
+    if (end == colon + 1 || *end != '\0' || value < 1 || value > 65535) {
+        uvrpc_free(*host);
+        *host = NULL;
+        return -1;
+    }
+    *port = (int)value;
+
     return 0;
 }
 
