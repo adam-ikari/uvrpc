@@ -225,10 +225,15 @@ static void server_recv_callback(const uint8_t* data, size_t size, void* client_
     /* Find handler using lowercase method name.
      * A frame that decodes without a method name cannot be dispatched, and
      * HASH_FIND_STR would run strcmp() on the NULL key -- so leave entry NULL
-     * and let the "not found" path below answer it. */
+     * and let the "not found" path below answer it. A method that WAS there
+     * but whose lowercase copy could not be allocated is a different answer:
+     * an allocation failure, not an unknown method. */
     handler_entry_t* entry = NULL;
+    int method_copy_failed = (method != NULL && method_lower == NULL);
     if (method_lower) {
         HASH_FIND_STR(server->handlers, method_lower, entry);
+    } else if (method_copy_failed) {
+        UVRPC_LOG_ERROR("Could not copy the method name");
     } else {
         UVRPC_LOG_ERROR("Request carries no method name");
     }
@@ -269,7 +274,11 @@ static void server_recv_callback(const uint8_t* data, size_t size, void* client_
          * indistinguishable from a handler that legitimately returned a small
          * integer followed by text, and the client would hand that to the caller
          * as a successful result. */
-        uvrpc_encode_error(msgid, UVRPC_ERROR_NOT_FOUND, "Method not found",
+        int32_t lookup_code = method_copy_failed ? UVRPC_ERROR_NO_MEMORY
+                                                 : UVRPC_ERROR_NOT_FOUND;
+        uvrpc_encode_error(msgid, lookup_code,
+                           method_copy_failed ? "Out of memory"
+                                              : "Method not found",
                            &resp_data, &resp_size);
 
         if (resp_data) {

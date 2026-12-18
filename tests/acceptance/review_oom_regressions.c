@@ -21,6 +21,10 @@
 static int failures;
 static int fail_finalize;
 static int fail_strdup;
+/* The same string can be duplicated more than once on the way to the code
+ * under test (the decoder's method copy, then the server's lowercase one);
+ * skip that many matching calls before failing. */
+static int fail_strdup_skip;
 static int fail_promise_alloc;
 static int fail_msgid_ctx;
 static int fail_bus_config;
@@ -70,8 +74,12 @@ void* __wrap_uvrpc_alloc(size_t size) {
 
 char* __wrap_uvrpc_strdup(const char* s) {
     if (fail_strdup) {
-        fail_strdup = 0;
-        return NULL;
+        if (fail_strdup_skip > 0) {
+            fail_strdup_skip--;
+        } else {
+            fail_strdup = 0;
+            return NULL;
+        }
     }
     return __real_uvrpc_strdup(s);
 }
@@ -665,6 +673,59 @@ static void test_combinator_deadline_setup_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* The server makes its own lowercase copy of the method name. When that copy
+ * could not be allocated it fell through to the "handler not found" path, so
+ * the client was told the method does not exist -- the same mistake
+ * decode_request() had already been fixed for one layer below. */
+static void test_server_method_lower_alloc_failure(void) {
+    printf("[OOM14] server method-name copy allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_loop_registry(cfg, registry);
+    uvrpc_config_set_address(cfg, "inproc://oom-method-lower");
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    check(server != NULL && client != NULL, "server and client created");
+    if (!server || !client) {
+        if (client) uvrpc_client_free(client);
+        if (server) uvrpc_server_free(server);
+        for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+        uvbus_loop_registry_free(registry);
+        uv_loop_close(&loop);
+        return;
+    }
+
+    check(uvrpc_server_register(server, "big", big_result_handler, NULL) == UVRPC_OK,
+          "handler registered");
+    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    response_seen = 0;
+    response_status = 12345;
+    /* The decoder duplicates the method name first; the server's lowercase
+     * copy is the second one, and that is the allocation this test is about. */
+    fail_strdup = 1;
+    fail_strdup_skip = 1;
+    int rc = uvrpc_client_call(client, "big", NULL, 0, big_result_callback, NULL);
+    check(fail_strdup == 0, "the injected failure was consumed");
+    check(rc == UVRPC_OK, "the call itself was accepted");
+    check(response_seen, "the callback ran");
+    check(response_status == UVRPC_ERROR_NO_MEMORY,
+          "the allocation failure is reported as such, not as an unknown method");
+
+    uvrpc_client_free(client);
+    uvrpc_server_free(server);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uvbus_loop_registry_free(registry);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -679,6 +740,7 @@ int main(void) {
     test_promise_all_settled_result_copy_failure();
     test_batch_wait_result_copy_failure();
     test_combinator_deadline_setup_failure();
+    test_server_method_lower_alloc_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");
