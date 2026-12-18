@@ -620,7 +620,10 @@ int uvrpc_client_connect(uvrpc_client_t* client);
 
 /**
  * @brief Connect to server asynchronously
- * 
+ *
+ * If the client is already connected, @p callback runs with status 0 before
+ * this returns, so a caller that waits for the report is never left waiting.
+ *
  * @param client Client instance
  * @param callback Connection callback
  * @param ctx User context

@@ -127,6 +127,44 @@ void capture_response(uvrpc_response_t* resp, void* ctx) {
     uvrpc_response_free(resp);
 }
 
+/* ConnectWithCallback is the way to "run something once connected" (see
+ * docs/api/index.md). On a client that is already connected it returned
+ * UVRPC_OK without ever running the callback, so a caller that did the natural
+ * thing -- check the return, then wait for the report -- waited for a callback
+ * that could not come. The report has to happen either way. */
+TEST_F(UVRPCClientGuardTest, ConnectWithCallbackOnAConnectedClientStillReports) {
+    uvbus_config_t* server_config = uvbus_config_new();
+    uvbus_config_set_loop(server_config, &loop);
+    uvbus_config_set_loop_registry(server_config, registry);
+    uvbus_config_set_address(server_config, "inproc://client_guards");
+    uvbus_config_set_transport(server_config, UVBUS_TRANSPORT_INPROC);
+    uvbus_t* server = uvbus_server_new(server_config);
+    uvbus_config_free(server_config);
+    ASSERT_NE(server, nullptr);
+    ASSERT_EQ(uvbus_listen(server), UVBUS_OK);
+
+    ASSERT_EQ(uvrpc_client_connect(client), UVRPC_OK);
+
+    struct ConnectProbe {
+        int calls = 0;
+        int status = -1;
+    } probe;
+
+    auto record_connect = [](int status, void* ctx) {
+        auto* p = static_cast<ConnectProbe*>(ctx);
+        p->calls++;
+        p->status = status;
+    };
+
+    EXPECT_EQ(uvrpc_client_connect_with_callback(client, record_connect, &probe),
+              UVRPC_OK);
+    EXPECT_EQ(probe.calls, 1)
+        << "the callback of an already-connected connect never ran";
+    EXPECT_EQ(probe.status, 0);
+
+    uvbus_free(server);
+}
+
 /* The client's receive path is a response parser: anything else arriving on
  * the connection is not its business. If the frame-type guard were missing,
  * a REQUEST frame would be decoded as a response, match the pending slot by

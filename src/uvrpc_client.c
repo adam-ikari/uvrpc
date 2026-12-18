@@ -608,7 +608,14 @@ int uvrpc_client_connect_with_callback(uvrpc_client_t* client,
 
     if (!client || !client->uvbus) return UVRPC_ERROR_INVALID_PARAM;
 
-    if (client->is_connected) return UVRPC_OK;
+    if (client->is_connected) {
+        /* Already connected: the callback is the caller's report that the
+         * connection it asked for exists. Returning OK without running it
+         * leaves a caller that checks the return code waiting forever for a
+         * report that cannot come (docs: "run something once connected"). */
+        if (callback) callback(0, ctx);
+        return UVRPC_OK;
+    }
 
     /* Store user callback */
     client->user_connect_callback = callback;
