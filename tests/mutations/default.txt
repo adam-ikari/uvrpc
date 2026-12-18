@@ -73,6 +73,9 @@ batch-null-method|uvrpc_client.c|if (!methods[i]) {|if (0) {|UVRPCClientGuardTes
 encode-params-size-without-buffer|uvrpc_flatbuffers.c|if (params_size > 0 && !params) return UVRPC_ERROR_INVALID_PARAM;|if (0) return UVRPC_ERROR_INVALID_PARAM;|UVRPCClientGuardTest.EncodersRefuseASizeWithoutABuffer
 encode-result-size-without-buffer|uvrpc_flatbuffers.c|if (result_size > 0 && !result) return UVRPC_ERROR_INVALID_PARAM;|if (0) return UVRPC_ERROR_INVALID_PARAM;|UVRPCClientGuardTest.EncodersRefuseASizeWithoutABuffer
 
+# A successful decode writes both outputs, even when the frame has no data.
+decode-response-clears-outputs|uvrpc_flatbuffers.c|*out_result = NULL;|(void)0;|UVRPCClientGuardTest.DecodeResponseClearsOutputsWhenTheFrameHasNoData
+
 # Config setters clamp invalid input to the documented default. Each of these
 # was only checked for its return pointer before, so any stored value passed.
 config-pending-minimum|uvrpc_config.c|max_pending >= 64 &&|max_pending >= 32 &&|UVRPCConfigTest.SetMaxPendingCallbacksAcceptsOnlyPowerOfTwoInRange|uvrpc_tests

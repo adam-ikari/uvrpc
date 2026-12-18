@@ -251,11 +251,18 @@ int uvrpc_decode_response(const uint8_t* data, size_t size,
     }
     
     *out_msgid = uvrpc_RpcFrame_msgid(frame);
-    
+
+    /* Both outputs are written on every success, including a frame with no
+     * data vector: leaving them untouched made an uninitialized caller read
+     * stack garbage as the result pointer and length. decode_request already
+     * did this. */
     flatbuffers_uint8_vec_t data_vec = uvrpc_RpcFrame_data(frame);
     if (data_vec) {
         *out_result = data_vec;
         *out_result_size = flatbuffers_uint8_vec_len(data_vec);
+    } else {
+        *out_result = NULL;
+        *out_result_size = 0;
     }
     
     return UVRPC_OK;

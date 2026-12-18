@@ -225,6 +225,29 @@ TEST_F(UVRPCClientGuardTest, EncodersRefuseASizeWithoutABuffer) {
     data = nullptr;
 }
 
+/* decode_response writes both outputs on success, exactly as decode_request
+ * does. A response frame with no data vector used to leave the caller's values
+ * untouched, so a caller that did not pre-initialize them read stack garbage as
+ * the result pointer and length. */
+TEST_F(UVRPCClientGuardTest, DecodeResponseClearsOutputsWhenTheFrameHasNoData) {
+    uint8_t* frame = nullptr;
+    size_t frame_size = 0;
+    ASSERT_EQ(uvrpc_encode_response(7, nullptr, 0, &frame, &frame_size),
+              UVRPC_OK);
+
+    uint32_t msgid = 0;
+    const uint8_t* result = (const uint8_t*)0x1;
+    size_t result_size = 123;
+    EXPECT_EQ(uvrpc_decode_response(frame, frame_size, &msgid, &result,
+                                    &result_size),
+              UVRPC_OK);
+    EXPECT_EQ(msgid, 7u);
+    EXPECT_EQ(result, nullptr);
+    EXPECT_EQ(result_size, 0u);
+
+    uvrpc_free_encoded(frame);
+}
+
 /* The client's receive path is a response parser: anything else arriving on
  * the connection is not its business. If the frame-type guard were missing,
  * a REQUEST frame would be decoded as a response, match the pending slot by
