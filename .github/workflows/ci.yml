@@ -397,6 +397,34 @@ jobs:
             -I deps/uthash/include -I deps/flatcc/include \
             src/ include/
 
+  mutation-control:
+    # A test that passes proves nothing until a broken build makes it fail.
+    # tests/mutations/default.txt lists one deliberate defect per entry and the
+    # test that must go red for it; a surviving mutation means that test cannot
+    # catch the defect it claims to pin. Kept out of the default suite because
+    # it rebuilds and relinks once per entry.
+    name: Mutation control (negative tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential
+      - name: Build vendored dependencies
+        run: ./scripts/setup_deps.sh
+      - name: Configure & build
+        run: |
+          cmake -S . -B build -DUVRPC_BUILD_TESTS=ON \
+                -DUVRPC_ALLOCATOR_DEFAULT=system \
+                -DUVRPC_DEBUG_LOGGING=OFF -DUVRPC_WERROR=ON \
+                -DCMAKE_BUILD_TYPE=Release
+          make -C build -j$(nproc)
+      - name: Run mutation control
+        run: tests/run_mutation_control.sh build
+
   docs:
     # A dead internal link fails the vitepress build. It used to surface only in
     # the deploy workflow, so a documentation break could reach main with CI
