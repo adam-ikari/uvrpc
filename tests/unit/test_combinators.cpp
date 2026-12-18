@@ -708,3 +708,42 @@ TEST_F(Combinators, RejectsCountsOutsideTheSupportedRange) {
 
     uvrpc_async_ctx_free(ctx);
 }
+
+/* A combinator that gives up on its deadline must release the calls it left
+ * in flight: their answers are dropped from then on, and each slot holds a
+ * concurrency permit until the client's own (much longer) deadline
+ * otherwise. With max_concurrent = 1 one silent call used to block every
+ * later call on that client. */
+TEST_F(Combinators, ATimeoutReleasesTheQuotaOfCallsStillInFlight) {
+    BringUp();
+    ASSERT_EQ(uvrpc_client_set_max_concurrent(live[0], 1), UVRPC_OK);
+
+    uvrpc_async_ctx_t* ctx = uvrpc_async_ctx_new(&loop);
+    ASSERT_NE(ctx, nullptr);
+
+    {
+        uvrpc_client_t* clients[1] = {live[0]};
+        const char* methods[1] = {"silent"};
+        const uint8_t* params[1] = {reinterpret_cast<const uint8_t*>("a")};
+        size_t sizes[1] = {1};
+        uvrpc_async_result_t** results = nullptr;
+        EXPECT_EQ(uvrpc_async_all(ctx, clients, methods, params, sizes, &results,
+                                  1, 100),
+                  UVRPC_ERROR_TIMEOUT);
+    }
+
+    uvrpc_client_t* clients[1] = {live[0]};
+    const char* methods[1] = {"echo"};
+    const uint8_t* params[1] = {reinterpret_cast<const uint8_t*>("x")};
+    size_t sizes[1] = {1};
+    uvrpc_async_result_t** results = nullptr;
+    EXPECT_EQ(uvrpc_async_all(ctx, clients, methods, params, sizes, &results, 1,
+                              5000),
+              UVRPC_OK)
+        << "the timed-out call is still holding the only permit";
+    if (results) {
+        uvrpc_async_result_free(results[0]);
+        free(results);
+    }
+    uvrpc_async_ctx_free(ctx);
+}

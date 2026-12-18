@@ -408,3 +408,33 @@ TEST_F(Endpoint, TimeoutRejectsBadArguments) {
 
     uvrpc_async_ctx_free(ctx);
 }
+
+/* An abandoned await leaves its request in flight. That is not a reason to
+ * keep its concurrency slot: nothing will consume the answer, and the slot
+ * used to stay held until the client's own (much longer) deadline, so a few
+ * timeouts with max_concurrent = 1 turned every later call into
+ * UVRPC_ERROR_RATE_LIMITED. */
+TEST_F(Endpoint, ATimedOutCallReleasesItsQuota) {
+    BringUp();
+    silent = true;
+    ASSERT_EQ(uvrpc_client_set_max_concurrent(client, 1), UVRPC_OK);
+
+    uvrpc_async_ctx_t* ctx = uvrpc_async_ctx_new(&loop);
+    ASSERT_NE(ctx, nullptr);
+    ASSERT_EQ(uvrpc_async_exec(ctx, 5000), UVRPC_OK);
+
+    uvrpc_async_result_t* result = nullptr;
+    EXPECT_EQ(uvrpc_async_timeout(ctx, client, "echo", (const uint8_t*)"x", 1,
+                                  &result, 50),
+              UVRPC_ERROR_TIMEOUT);
+    EXPECT_EQ(result, nullptr);
+
+    silent = false;
+    EXPECT_EQ(uvrpc_client_call_async(ctx, client, "echo", (const uint8_t*)"x",
+                                      1, &result),
+              UVRPC_OK)
+        << "the timed-out call is still holding the only slot";
+    if (result) uvrpc_async_result_free(result);
+
+    uvrpc_async_ctx_free(ctx);
+}

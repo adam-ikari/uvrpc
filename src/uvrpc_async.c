@@ -174,6 +174,10 @@ struct uvrpc_async_ctx {
     int concurrent_active;
     int completed_count;
     uvrpc_async_result_t* concurrent_results[UVRPC_MAX_CONCURRENT_CALLS];
+    /* The per-call slots of the running combinator, so a wait that gives up
+     * can release the pending requests still holding permits. Cleared as each
+     * slot is released; the release hook frees the slot itself. */
+    concurrent_call_slot_t* concurrent_slots[UVRPC_MAX_CONCURRENT_CALLS];
     int any_completed;
 
     /* A response callback can still be holding this pointer after its wait
@@ -502,6 +506,13 @@ int uvrpc_client_call_async(uvrpc_async_ctx_t* ctx, uvrpc_client_t* client,
         if (ctx->timeout_timer) {
             uv_timer_stop(ctx->timeout_timer);
         }
+        /* The wait is over but the request may still be in flight. Its slot
+         * holds a concurrency permit and an armed callback that this context
+         * will never read: release it now instead of at the client's own,
+         * much later, deadline. The per-call ref is the identity, so no other
+         * call's slot is touched -- and the late answer is dropped because
+         * nothing routes it any more. */
+        uvrpc_client_cancel_pending(client, ref);
         return UVRPC_ERROR_TIMEOUT;
     }
 
@@ -556,6 +567,19 @@ static void async_release_concurrent_results(uvrpc_async_ctx_t* ctx) {
         if (ctx->concurrent_results[i]) {
             uvrpc_async_result_free(ctx->concurrent_results[i]);
             ctx->concurrent_results[i] = NULL;
+        }
+    }
+}
+
+/* Release every call this combinator invocation left in flight. Their answers
+ * are dropped from here on (concurrent_active is cleared first), and each slot
+ * otherwise holds a concurrency permit until the client's own deadline. */
+static void concurrent_cancel_slots(uvrpc_async_ctx_t* ctx,
+                                    uvrpc_client_t** clients, int count) {
+    for (int i = 0; i < count; i++) {
+        if (ctx->concurrent_slots[i]) {
+            uvrpc_client_cancel_pending(clients[i], ctx->concurrent_slots[i]);
+            ctx->concurrent_slots[i] = NULL;
         }
     }
 }
@@ -786,6 +810,8 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
             async_token_unref(ctx->token);
             uvrpc_free(slot);
             async_note_failure(ctx, i, call_status);
+        } else {
+            ctx->concurrent_slots[i] = slot;
         }
     }
     
@@ -808,6 +834,10 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
      * have nowhere to go -- so disarm the slots before leaving, which is what
      * makes concurrent_callback() drop them. */
     ctx->concurrent_active = 0;
+    /* Release the calls still in flight: their answers are dropped from here
+     * on, and each slot holds a concurrency permit until the client's own
+     * (usually much longer) deadline otherwise. */
+    concurrent_cancel_slots(ctx, clients, count);
 
     /* A local allocation failure is a definite event: report it, don't turn it
      * into a timeout (which would also have been the old, silent outcome). */
@@ -908,6 +938,8 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
             async_token_unref(ctx->token);
             uvrpc_free(slot);
             async_note_failure(ctx, i, call_status);
+        } else {
+            ctx->concurrent_slots[i] = slot;
         }
     }
 
@@ -929,6 +961,10 @@ int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
     /* Disarm the slots: the losers of this race are answered after this returns
      * and their results belong to nobody. */
     ctx->concurrent_active = 0;
+    /* Release the calls still in flight: their answers are dropped from here
+     * on, and each slot holds a concurrency permit until the client's own
+     * (usually much longer) deadline otherwise. */
+    concurrent_cancel_slots(ctx, clients, count);
 
     /* A local allocation failure is a definite event: report it, don't turn it
      * into a timeout (which would also have been the old, silent outcome). */

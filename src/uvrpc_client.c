@@ -906,6 +906,18 @@ int uvrpc_client_call_with_release(uvrpc_client_t* client, const char* method,
                                                callback, ctx, release);
 }
 
+/* Release the slot registered for `ctx`, if it is still there. The slot's
+ * release hook runs exactly once, as on a received response. */
+void uvrpc_client_cancel_pending(uvrpc_client_t* client, void* ctx) {
+    if (!client || !ctx) return;
+    for (int i = 0; i < client->max_pending_callbacks; i++) {
+        pending_callback_t* pending = client->pending_callbacks[i];
+        if (pending && pending->ctx == ctx) {
+            pending_slot_release(client, (uint32_t)i, pending);
+        }
+    }
+}
+
 /* Call remote method without retry (public API) */
 int uvrpc_client_call_no_retry(uvrpc_client_t* client, const char* method,
                                 const uint8_t* params, size_t params_size,

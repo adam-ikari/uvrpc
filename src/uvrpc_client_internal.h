@@ -21,4 +21,11 @@ int uvrpc_client_call_with_release(uvrpc_client_t* client, const char* method,
                                    uvrpc_callback_t callback, void* ctx,
                                    void (*release)(void* ctx));
 
+/* Release the pending callback slot whose callback context is `ctx`, if one is
+ * still registered. Used when a waiter gives up: the request may stay in
+ * flight, but its slot -- and the concurrency quota it holds -- must not be
+ * kept for an answer nobody will read. Releases exactly the slot it matches,
+ * through the same path a received response would. */
+void uvrpc_client_cancel_pending(uvrpc_client_t* client, void* ctx);
+
 #endif /* UVRPC_CLIENT_INTERNAL_H */

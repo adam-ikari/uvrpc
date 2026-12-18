@@ -121,3 +121,9 @@ pending-ring-zero-guard|uvrpc_client.c|client->max_pending_callbacks = max_pendi
 # succeed while the first handle owns the address, so start() must be a no-op
 # for the bound part.
 server-restart-relisten|uvrpc_server.c|if (!server->is_bound) {|if (1) {|UVRPCServerTest.StartAfterStopResumesAdmission|uvrpc_tests
+
+# A waiter that gives up must release the pending slot it abandons, or the
+# permit stays held until the client's own deadline and later calls are
+# refused with RATE_LIMITED.
+await-timeout-cancel|uvrpc_async.c|uvrpc_client_cancel_pending(client, ref);|(void)0;|Endpoint.ATimedOutCallReleasesItsQuota
+combinator-timeout-cancel|uvrpc_async.c|uvrpc_client_cancel_pending(clients[i], ctx->concurrent_slots[i]);|(void)clients[i];|Combinators.ATimeoutReleasesTheQuotaOfCallsStillInFlight
