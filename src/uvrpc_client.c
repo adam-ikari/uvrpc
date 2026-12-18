@@ -504,18 +504,26 @@ uvrpc_client_t* uvrpc_client_create(uvrpc_config_t* config) {
     /* Initialize retry configuration */
     client->max_retries = 0;  /* Default: no retry */
 
-    /* Create message ID generator with unique offset from config */
+    /* Create message ID generator with unique offset from config. msgid 0 is
+     * reserved ("no id"): without a generator every request got 0 and the
+     * second one collided with the first in the routing ring, so a client that
+     * cannot route is reported as failed instead of handed out. */
     client->msgid_ctx = uvrpc_msgid_ctx_new();
-    if (client->msgid_ctx) {
-        /* Use msgid_offset from config if set, otherwise use default offset */
-        uint32_t offset = (config->msgid_offset > 0) ? config->msgid_offset : 1;
-        uvrpc_msgid_ctx_set_start(client->msgid_ctx, offset);
+    if (!client->msgid_ctx) {
+        uvrpc_free(client->pending_callbacks);
+        uvrpc_free(client->address);
+        uvrpc_free(client);
+        return NULL;
     }
+    /* Use msgid_offset from config if set, otherwise use default offset */
+    uint32_t offset = (config->msgid_offset > 0) ? config->msgid_offset : 1;
+    uvrpc_msgid_ctx_set_start(client->msgid_ctx, offset);
 
     /* Create UVBus configuration */
     uvbus_config_t* bus_config = uvbus_config_new();
     if (!bus_config) {
         uvrpc_msgid_ctx_free(client->msgid_ctx);
+        uvrpc_free(client->pending_callbacks);
         uvrpc_free(client->address);
         uvrpc_free(client);
         return NULL;
@@ -538,6 +546,7 @@ uvrpc_client_t* uvrpc_client_create(uvrpc_config_t* config) {
     if (!client->uvbus) {
         uvbus_config_free(bus_config);
         uvrpc_msgid_ctx_free(client->msgid_ctx);
+        uvrpc_free(client->pending_callbacks);
         uvrpc_free(client->address);
         uvrpc_free(client);
         return NULL;

@@ -12,6 +12,7 @@
 #include "uvrpc_allocator.h"
 #include "uvrpc_primitives.h"
 #include "uvrpc_flatbuffers.h"
+#include "uvrpc_msgid.h"
 #include "uvbus.h"
 #include "uvasync.h"
 #include <flatcc/flatcc_builder.h>
@@ -20,10 +21,30 @@ static int failures;
 static int fail_finalize;
 static int fail_strdup;
 static int fail_promise_alloc;
+static int fail_msgid_ctx;
+static int fail_bus_config;
 
 void* __real_uvrpc_alloc(size_t size);
 char* __real_uvrpc_strdup(const char* s);
 void* __real_flatcc_builder_finalize_buffer(flatcc_builder_t* B, size_t* size_out);
+uvrpc_msgid_ctx_t* __real_uvrpc_msgid_ctx_new(void);
+uvbus_config_t* __real_uvbus_config_new(void);
+
+uvrpc_msgid_ctx_t* __wrap_uvrpc_msgid_ctx_new(void) {
+    if (fail_msgid_ctx) {
+        fail_msgid_ctx = 0;
+        return NULL;
+    }
+    return __real_uvrpc_msgid_ctx_new();
+}
+
+uvbus_config_t* __wrap_uvbus_config_new(void) {
+    if (fail_bus_config) {
+        fail_bus_config = 0;
+        return NULL;
+    }
+    return __real_uvbus_config_new();
+}
 
 void* __wrap_uvrpc_alloc(size_t size) {
     if (fail_promise_alloc && size == sizeof(uvrpc_promise_t)) {
@@ -141,6 +162,54 @@ static void test_decode_request_method_alloc_failure(void) {
     uvrpc_free_encoded(frame);
 }
 
+/* The message id generator is created before the bus. A NULL there used to be
+ * carried along: msgid 0 is the reserved "no id" value, so every request got 0
+ * and the second one collided with the first in the routing ring. A client
+ * that cannot route requests is not a client -- report the failure. */
+static void test_client_create_msgid_alloc_failure(void) {
+    printf("[OOM5] client create msgid context allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_address(cfg, "inproc://oom-msgid");
+
+    fail_msgid_ctx = 1;
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    check(fail_msgid_ctx == 0, "the injected failure was consumed");
+    check(client == NULL, "client create reports the allocation failure");
+    if (client) {
+        uvrpc_client_free(client);
+    }
+
+    uvrpc_config_free(cfg);
+    uv_loop_close(&loop);
+}
+
+/* The bus config is created after the client's own allocations. The old
+ * cleanup freed the address and the client but not the pending-callback ring,
+ * so this path leaked. The leak is only visible under valgrind, which is why
+ * this test also has a memcheck entry. */
+static void test_client_create_bus_config_alloc_failure(void) {
+    printf("[OOM6] client create bus config allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_address(cfg, "inproc://oom-buscfg");
+
+    fail_bus_config = 1;
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    check(fail_bus_config == 0, "the injected failure was consumed");
+    check(client == NULL, "client create reports the allocation failure");
+    if (client) {
+        uvrpc_client_free(client);
+    }
+
+    uvrpc_config_free(cfg);
+    uv_loop_close(&loop);
+}
+
 static void noop_task(void* data, uvrpc_promise_t* promise) {
     (void)data;
     (void)promise;
@@ -178,6 +247,8 @@ int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
     test_decode_request_method_alloc_failure();
+    test_client_create_msgid_alloc_failure();
+    test_client_create_bus_config_alloc_failure();
     test_submit_accounting_rollback();
 
     if (failures == 0) {

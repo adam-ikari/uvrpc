@@ -1424,11 +1424,31 @@ target_link_options(review_oom_regressions PRIVATE
     -Wl,--wrap=uvrpc_alloc
     -Wl,--wrap=uvrpc_strdup
     -Wl,--wrap=flatcc_builder_finalize_buffer
+    -Wl,--wrap=uvrpc_msgid_ctx_new
+    -Wl,--wrap=uvbus_config_new
 )
 add_test(NAME review_oom_regressions COMMAND review_oom_regressions)
 set_tests_properties(review_oom_regressions PROPERTIES
     LABELS "acceptance"
     TIMEOUT 60)
+
+# One of the OOM paths (bus config allocation) leaks rather than misbehaves,
+# and a leak is invisible without a checker: the plain entry passes whether
+# the ring is freed or not.
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
+    add_test(NAME review_oom_regressions_memcheck
+        COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
+            --quiet
+            --error-exitcode=9
+            --leak-check=full
+            --show-leak-kinds=definite
+            --errors-for-leak-kinds=definite
+            $<TARGET_FILE:review_oom_regressions>
+    )
+    set_tests_properties(review_oom_regressions_memcheck PROPERTIES
+        LABELS "memcheck"
+        TIMEOUT 300)
+endif()
 
 # The socket drivers' synchronous uv_write failure branches have no natural
 # trigger. Wrap uv_write so one chosen call fails, then assert the mapped error
