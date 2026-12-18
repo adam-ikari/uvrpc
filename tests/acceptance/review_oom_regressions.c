@@ -778,6 +778,72 @@ static void test_server_reports_decode_oom(void) {
     uv_loop_close(&loop);
 }
 
+/* A permit is handed out by settling the caller's promise. When that
+ * settlement fails (the result copy could not be allocated), the permit was
+ * already decremented -- so it was lost with nothing holding it. */
+static void test_semaphore_acquire_alloc_failure(void) {
+    printf("[OOM16] semaphore acquire promise allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvrpc_semaphore_t sem;
+    check(uvrpc_semaphore_init(&sem, &loop, 2) == UVRPC_OK, "semaphore init");
+    uvrpc_promise_t* promise = uvrpc_promise_create(&loop);
+    check(promise != NULL, "promise created");
+    if (promise) {
+        fail_alloc_size = sizeof(int);
+        fail_alloc_skip = 0;
+        int rc = uvrpc_semaphore_acquire_async(&sem, promise);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(rc == UVRPC_ERROR_NO_MEMORY, "the failure is reported");
+        check(uvrpc_semaphore_get_available(&sem) == 2,
+              "the permit was not consumed");
+        uvrpc_promise_destroy(promise);
+    }
+    uvrpc_semaphore_cleanup(&sem);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
+/* The waiter's promise is settled by the semaphore's async callback. If that
+ * settlement fails, the waiter used to be freed anyway: the promise never
+ * settles and the permit is gone, so the task waiting on it hangs forever. */
+static void test_semaphore_waiter_retry(void) {
+    printf("[OOM17] semaphore waiter survives a failed settlement\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvrpc_semaphore_t sem;
+    check(uvrpc_semaphore_init(&sem, &loop, 0) == UVRPC_OK, "semaphore init");
+    uvrpc_promise_t* promise = uvrpc_promise_create(&loop);
+    check(promise != NULL, "promise created");
+    if (promise) {
+        check(uvrpc_semaphore_acquire_async(&sem, promise) == UVRPC_OK,
+              "waiter queued");
+        check(uvrpc_semaphore_get_waiting_count(&sem) == 1, "one waiter");
+
+        fail_alloc_size = sizeof(int);
+        fail_alloc_skip = 0;
+        check(uvrpc_semaphore_release(&sem) == UVRPC_OK, "release");
+        for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(uvrpc_semaphore_get_waiting_count(&sem) == 1,
+              "the waiter was kept for the retry");
+        check(!uvrpc_promise_is_fulfilled(promise),
+              "it is not reported as settled");
+
+        /* The next release retries the settlement. */
+        check(uvrpc_semaphore_release(&sem) == UVRPC_OK, "second release");
+        for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+        check(uvrpc_promise_is_fulfilled(promise),
+              "the waiter is settled on the retry");
+        check(uvrpc_semaphore_get_waiting_count(&sem) == 0,
+              "no waiter is left behind");
+        uvrpc_promise_destroy(promise);
+    }
+    uvrpc_semaphore_cleanup(&sem);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -794,6 +860,8 @@ int main(void) {
     test_combinator_deadline_setup_failure();
     test_server_method_lower_alloc_failure();
     test_server_reports_decode_oom();
+    test_semaphore_acquire_alloc_failure();
+    test_semaphore_waiter_retry();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

@@ -379,7 +379,18 @@ static void semaphore_async_callback(uv_async_t* handle) {
         /* Resolve the Promise */
         if (waiter->promise) {
             int result = 1;
-            uvrpc_promise_resolve(waiter->promise, (uint8_t*)&result, sizeof(int));
+            if (uvrpc_promise_resolve(waiter->promise, (uint8_t*)&result,
+                                      sizeof(int)) != UVRPC_OK) {
+                /* The settlement failed (its result allocation). Dropping the
+                 * waiter and the permit anyway leaves the owner waiting
+                 * forever with nothing to wake it: put both back and let a
+                 * later release retry. */
+                waiter->next = semaphore->waiter_head;
+                semaphore->waiter_head = waiter;
+                semaphore->permits++;
+                semaphore->waiting++;
+                break;
+            }
         }
 
         uvrpc_free(waiter);
@@ -514,7 +525,13 @@ int uvrpc_semaphore_acquire_async(uvrpc_semaphore_t* semaphore,
 
         /* Resolve the promise */
         int result = 1;
-        return uvrpc_promise_resolve(promise, (uint8_t*)&result, sizeof(int));
+        int ret = uvrpc_promise_resolve(promise, (uint8_t*)&result, sizeof(int));
+        if (ret != UVRPC_OK) {
+            /* The permit was not handed out after all: settlement failed, so
+             * put it back instead of losing it. */
+            semaphore->permits++;
+        }
+        return ret;
     }
 
     /* No permit available, queue the promise */
