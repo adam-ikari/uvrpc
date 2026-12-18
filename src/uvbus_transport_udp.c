@@ -778,9 +778,18 @@ static int udp_send(void* impl_ptr, const uint8_t* data, size_t size) {
     }
     
     if (transport->is_server) {
-        /* UDP server needs a target for send */
-        return UVBUS_ERROR_INVALID_PARAM;
-    } else {
+        /* A server has no single peer to address, so send means "to every
+         * client" -- the contract uvbus.h documents and TCP, IPC, INPROC and
+         * SAMELOOP already implement. Refusing here made UDP the only
+         * transport where a documented server operation did not exist, while
+         * the same transport's broadcast did the work.
+         *
+         * udp_broadcast() re-checks is_connected and the payload, so nothing
+         * is lost by delegating. */
+        return udp_broadcast(impl_ptr, data, size);
+    }
+
+    {
         uvbus_udp_client_t* client = (uvbus_udp_client_t*)transport->impl.udp_client;
         
         /* Allocate buffer with 4-byte frame length prefix */

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <cstring>
 #include <unistd.h>
 
 #include "tests/free_port.h"
@@ -119,6 +120,130 @@ TEST_F(UVBUSTest, ConnectWithCallbackReportsStatusOnEveryTransport) {
         EXPECT_EQ(probe.status, UVBUS_OK) << c.label;
         EXPECT_EQ(probe.ctx, static_cast<void*>(&probe)) << c.label;
         EXPECT_TRUE(uvbus_is_connected(client)) << c.label;
+
+        uvbus_free(client);
+        uvbus_free(server);
+        for (int i = 0; i < 20; i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+        }
+        if (ipc_path[0]) {
+            unlink(ipc_path);
+        }
+    }
+
+    uvbus_loop_registry_free(registry);
+}
+
+/* Sibling transports must agree on what a send from the server means.
+ * uvbus.h documents uvbus_send() as "send data to all connected clients
+ * (server only)", and TCP, IPC, INPROC and SAMELOOP all implement exactly
+ * that. UDP was the one that returned UVBUS_ERROR_INVALID_PARAM ("UDP server
+ * needs a target for send") even though the same transport has a working
+ * broadcast. Table-driven over all five, as the transport-drift rule
+ * requires. */
+namespace {
+struct RecvProbe {
+    int calls = 0;
+    size_t size = 0;
+    uint8_t data[64] = {0};
+};
+
+void RecordRecv(const uint8_t* data, size_t size, void* client_ctx,
+                void* server_ctx) {
+    (void)client_ctx;
+    auto* probe = static_cast<RecvProbe*>(server_ctx);
+    if (!probe) return;
+    probe->calls++;
+    probe->size = size;
+    if (size <= sizeof(probe->data)) {
+        memcpy(probe->data, data, size);
+    }
+}
+}  // namespace
+
+TEST_F(UVBUSTest, ServerSendReachesClientsOnEveryTransport) {
+    struct Case {
+        uvbus_transport_type_t type;
+        const char* label;
+    };
+    const Case cases[] = {
+        {UVBUS_TRANSPORT_TCP, "TCP"},
+        {UVBUS_TRANSPORT_IPC, "IPC"},
+        {UVBUS_TRANSPORT_UDP, "UDP"},
+        {UVBUS_TRANSPORT_INPROC, "INPROC"},
+        {UVBUS_TRANSPORT_SAMELOOP, "SAMELOOP"},
+    };
+    const char payload[] = "hello";
+
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+    ASSERT_NE(registry, nullptr);
+
+    for (const Case& c : cases) {
+        char address[200];
+        char ipc_path[128] = {0};
+        if (c.type == UVBUS_TRANSPORT_TCP || c.type == UVBUS_TRANSPORT_UDP) {
+            int port = acceptance_free_port();
+            ASSERT_GT(port, 0) << c.label;
+            snprintf(address, sizeof(address), "%s://127.0.0.1:%d",
+                     c.type == UVBUS_TRANSPORT_TCP ? "tcp" : "udp", port);
+        } else if (c.type == UVBUS_TRANSPORT_IPC) {
+            snprintf(ipc_path, sizeof(ipc_path), "/tmp/uvrpc_server_send_%d.sock",
+                     static_cast<int>(getpid()));
+            unlink(ipc_path);
+            snprintf(address, sizeof(address), "ipc://%s", ipc_path);
+        } else if (c.type == UVBUS_TRANSPORT_INPROC) {
+            snprintf(address, sizeof(address), "inproc://server_send");
+        } else {
+            snprintf(address, sizeof(address), "sameloop://server_send");
+        }
+
+        uvbus_config_t* server_config = uvbus_config_new();
+        ASSERT_NE(server_config, nullptr);
+        uvbus_config_set_loop(server_config, &loop);
+        uvbus_config_set_loop_registry(server_config, registry);
+        uvbus_config_set_address(server_config, address);
+        uvbus_config_set_transport(server_config, c.type);
+        uvbus_t* server = uvbus_server_new(server_config);
+        uvbus_config_free(server_config);
+        ASSERT_NE(server, nullptr) << c.label;
+        ASSERT_EQ(uvbus_listen(server), UVBUS_OK) << c.label;
+
+        RecvProbe probe;
+        uvbus_config_t* client_config = uvbus_config_new();
+        ASSERT_NE(client_config, nullptr);
+        uvbus_config_set_loop(client_config, &loop);
+        uvbus_config_set_loop_registry(client_config, registry);
+        uvbus_config_set_address(client_config, address);
+        uvbus_config_set_transport(client_config, c.type);
+        uvbus_config_set_recv_callback(client_config, RecordRecv, &probe);
+        uvbus_t* client = uvbus_client_new(client_config);
+        uvbus_config_free(client_config);
+        ASSERT_NE(client, nullptr) << c.label;
+        ASSERT_EQ(uvbus_connect(client), UVBUS_OK) << c.label;
+
+        for (int i = 0; i < 500 && !uvbus_is_connected(client); i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+            usleep(1000);
+        }
+        ASSERT_TRUE(uvbus_is_connected(client)) << c.label;
+        /* Let the accept (TCP/IPC) and the UDP registration land before the
+         * server has to know the client. */
+        for (int i = 0; i < 100; i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+            usleep(1000);
+        }
+
+        EXPECT_EQ(uvbus_send(server, reinterpret_cast<const uint8_t*>(payload),
+                             sizeof(payload) - 1),
+                  UVBUS_OK) << c.label;
+
+        for (int i = 0; i < 500 && probe.calls == 0; i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+            usleep(1000);
+        }
+        EXPECT_EQ(probe.calls, 1) << c.label << ": the client received nothing";
+        EXPECT_EQ(probe.size, sizeof(payload) - 1) << c.label;
+        EXPECT_EQ(memcmp(probe.data, payload, sizeof(payload) - 1), 0) << c.label;
 
         uvbus_free(client);
         uvbus_free(server);
