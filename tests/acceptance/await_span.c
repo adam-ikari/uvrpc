@@ -155,23 +155,50 @@ typedef struct {
 static int bring_up(uv_loop_t* loop, uvbus_loop_registry_t* registry,
                     const transport_case* tc, int silent, endpoints* out,
                     const char** reason) {
-    uvrpc_config_t* scfg = uvrpc_config_set_loop_registry(
-        uvrpc_config_new(), registry);
-    scfg = uvrpc_config_set_loop(scfg, loop);
-    scfg = uvrpc_config_set_address(scfg, tc->address);
-    scfg = uvrpc_config_set_transport(scfg, tc->transport);
-    out->server = uvrpc_server_create(scfg);
-    uvrpc_config_free(scfg);
-    if (!out->server) {
-        *reason = "uvrpc_server_create returned NULL";
-        return 0;
-    }
+    /* A port probed at startup can be taken by a parallel test before bind,
+     * and this test binds the same one many times. Probe right before the
+     * bind and retry with a fresh port when it fails -- see
+     * span_invariance.c for the observed failure. */
+    char address[64];
+    snprintf(address, sizeof(address), "%s", tc->address ? tc->address : "");
 
-    uvrpc_server_register(out->server, "ping", handler,
-                          silent ? NULL : (void*)1);
-    if (uvrpc_server_start(out->server) != UVRPC_OK) {
-        *reason = "uvrpc_server_start did not return UVRPC_OK";
+    out->server = NULL;
+    for (int attempt = 0; attempt < 10 && !out->server; attempt++) {
+        if (tc->transport == UVBUS_TRANSPORT_TCP ||
+            tc->transport == UVBUS_TRANSPORT_UDP) {
+            int port = acceptance_free_port();
+            if (port <= 0) {
+                *reason = "no free port";
+                return 0;
+            }
+            snprintf(address, sizeof(address), "%s://127.0.0.1:%d",
+                     tc->transport == UVBUS_TRANSPORT_TCP ? "tcp" : "udp", port);
+        }
+
+        uvrpc_config_t* scfg = uvrpc_config_set_loop_registry(
+            uvrpc_config_new(), registry);
+        scfg = uvrpc_config_set_loop(scfg, loop);
+        scfg = uvrpc_config_set_address(scfg, address);
+        scfg = uvrpc_config_set_transport(scfg, tc->transport);
+        out->server = uvrpc_server_create(scfg);
+        uvrpc_config_free(scfg);
+        if (!out->server) {
+            *reason = "uvrpc_server_create returned NULL";
+            return 0;
+        }
+
+        uvrpc_server_register(out->server, "ping", handler,
+                              silent ? NULL : (void*)1);
+        if (uvrpc_server_start(out->server) == UVRPC_OK) {
+            break;
+        }
         uvrpc_server_free(out->server);
+        out->server = NULL;
+        /* Let the failed listen's queued close run before reusing the loop. */
+        uv_run(loop, UV_RUN_NOWAIT);
+    }
+    if (!out->server) {
+        *reason = "uvrpc_server_start did not return UVRPC_OK";
         return 0;
     }
 
@@ -182,7 +209,7 @@ static int bring_up(uv_loop_t* loop, uvbus_loop_registry_t* registry,
     uvrpc_config_t* ccfg = uvrpc_config_set_loop_registry(
         uvrpc_config_new(), registry);
     ccfg = uvrpc_config_set_loop(ccfg, loop);
-    ccfg = uvrpc_config_set_address(ccfg, tc->address);
+    ccfg = uvrpc_config_set_address(ccfg, address);
     ccfg = uvrpc_config_set_transport(ccfg, tc->transport);
     out->client = uvrpc_client_create(ccfg);
     uvrpc_config_free(ccfg);

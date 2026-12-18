@@ -106,11 +106,12 @@ typedef struct {
 
 static uvrpc_config_t* make_config(uv_loop_t* loop,
                                    uvbus_loop_registry_t* registry,
-                                   const transport_case* tc) {
+                                   const transport_case* tc,
+                                   const char* address) {
     uvrpc_config_t* cfg = uvrpc_config_new();
     cfg = uvrpc_config_set_loop(cfg, loop);
     cfg = uvrpc_config_set_loop_registry(cfg, registry);
-    cfg = uvrpc_config_set_address(cfg, tc->address);
+    cfg = uvrpc_config_set_address(cfg, address);
     cfg = uvrpc_config_set_transport(cfg, tc->transport);
     return cfg;
 }
@@ -126,21 +127,45 @@ static int run_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
     uvrpc_client_t* client = NULL;
     int rc = 0;
 
-    uvrpc_config_t* scfg = make_config(loop, registry, tc);
-    server = uvrpc_server_create(scfg);
-    uvrpc_config_free(scfg);
-    if (!server) {
-        *reason = "server_create returned NULL";
-        return 0;
-    }
-    uvrpc_server_register(server, "ping", echo_handler, NULL);
-    if (uvrpc_server_start(server) != UVRPC_OK) {
-        *reason = "server_start did not return UVRPC_OK";
+    /* A port can be taken between probe and bind (parallel tests), and this
+     * test binds the same one once per teardown order. Probe right before the
+     * bind and retry with a fresh port -- see span_invariance.c. */
+    char address[64];
+    snprintf(address, sizeof(address), "%s", tc->address ? tc->address : "");
+    for (int attempt = 0; attempt < 10 && !server; attempt++) {
+        if (tc->transport == UVBUS_TRANSPORT_TCP ||
+            tc->transport == UVBUS_TRANSPORT_UDP) {
+            int port = acceptance_free_port();
+            if (port <= 0) {
+                *reason = "no free port";
+                return 0;
+            }
+            snprintf(address, sizeof(address), "%s://127.0.0.1:%d",
+                     tc->transport == UVBUS_TRANSPORT_TCP ? "tcp" : "udp", port);
+        }
+
+        uvrpc_config_t* scfg = make_config(loop, registry, tc, address);
+        server = uvrpc_server_create(scfg);
+        uvrpc_config_free(scfg);
+        if (!server) {
+            *reason = "server_create returned NULL";
+            return 0;
+        }
+        uvrpc_server_register(server, "ping", echo_handler, NULL);
+        if (uvrpc_server_start(server) == UVRPC_OK) {
+            break;
+        }
         uvrpc_server_free(server);
+        server = NULL;
+        /* Let the failed listen's queued close run before reusing the loop. */
+        uv_run(loop, UV_RUN_NOWAIT);
+    }
+    if (!server) {
+        *reason = "server_start did not return UVRPC_OK";
         return 0;
     }
 
-    uvrpc_config_t* ccfg = make_config(loop, registry, tc);
+    uvrpc_config_t* ccfg = make_config(loop, registry, tc, address);
     client = uvrpc_client_create(ccfg);
     uvrpc_config_free(ccfg);
     if (!client) {
@@ -226,8 +251,6 @@ int main(void) {
     uv_loop_t loop = {0};
     uv_timer_t watchdog;
     char ipc_addr[128];
-    char tcp_addr[64];
-    char udp_addr[64];
     uvbus_loop_registry_t* registry = NULL;
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -247,15 +270,11 @@ int main(void) {
 
     snprintf(ipc_addr, sizeof(ipc_addr), "ipc:///tmp/uvrpc_teardown_%d.sock",
              (int)getpid());
-    snprintf(tcp_addr, sizeof(tcp_addr), "tcp://127.0.0.1:%d",
-             acceptance_free_port());
-    snprintf(udp_addr, sizeof(udp_addr), "udp://127.0.0.1:%d",
-             acceptance_free_port());
 
     transport_case cases[] = {
-        {"TCP",      UVBUS_TRANSPORT_TCP,      tcp_addr},
+        {"TCP",      UVBUS_TRANSPORT_TCP,      NULL},
         {"IPC",      UVBUS_TRANSPORT_IPC,      ipc_addr},
-        {"UDP",      UVBUS_TRANSPORT_UDP,      udp_addr},
+        {"UDP",      UVBUS_TRANSPORT_UDP,      NULL},
         {"INPROC",   UVBUS_TRANSPORT_INPROC,   "inproc://uvrpc_teardown"},
         {"SAMELOOP", UVBUS_TRANSPORT_SAMELOOP, "sameloop://uvrpc_teardown"},
     };
