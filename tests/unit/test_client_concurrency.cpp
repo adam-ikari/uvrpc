@@ -157,3 +157,27 @@ TEST(UVRPCQuotaLiveTest, MaxConcurrentGatesSingleCalls) {
     uv_run(&loop, UV_RUN_DEFAULT);
     EXPECT_EQ(0, uv_loop_close(&loop));
 }
+
+/* A client that never connected owns no libuv handle. The client used to
+ * create a uvasync scheduler, and with it a uv_async_t, that no code ever
+ * read; uv_close() only queues, so even after uvrpc_client_free() the loop
+ * still had a closing handle and uv_loop_close() returned UV_EBUSY until the
+ * loop was turned once more. Nothing documents that extra turn, and nothing
+ * needed the handle. */
+TEST(UVRPCClientLifetime, AClientThatNeverConnectedLeavesNothingOnTheLoop) {
+    uv_loop_t loop;
+    ASSERT_EQ(0, uv_loop_init(&loop));
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_address(cfg, "tcp://127.0.0.1:5555");
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    ASSERT_NE(client, nullptr);
+
+    uvrpc_client_free(client);
+
+    /* Deliberately no uv_run(): closing the loop must not depend on pumping
+     * handles the client created for no reason. */
+    EXPECT_EQ(0, uv_loop_close(&loop));
+}
