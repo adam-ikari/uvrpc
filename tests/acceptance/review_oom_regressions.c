@@ -23,6 +23,8 @@ static int fail_strdup;
 static int fail_promise_alloc;
 static int fail_msgid_ctx;
 static int fail_bus_config;
+/* One-shot: fail the next uvrpc_alloc() of exactly this size. */
+static size_t fail_alloc_size;
 
 void* __real_uvrpc_alloc(size_t size);
 char* __real_uvrpc_strdup(const char* s);
@@ -47,6 +49,10 @@ uvbus_config_t* __wrap_uvbus_config_new(void) {
 }
 
 void* __wrap_uvrpc_alloc(size_t size) {
+    if (fail_alloc_size != 0 && size == fail_alloc_size) {
+        fail_alloc_size = 0;
+        return NULL;
+    }
     if (fail_promise_alloc && size == sizeof(uvrpc_promise_t)) {
         fail_promise_alloc = 0;
         return NULL;
@@ -215,6 +221,86 @@ static void noop_task(void* data, uvrpc_promise_t* promise) {
     (void)promise;
 }
 
+/* The client copies a response's result for the duration of the callback. When
+ * that copy could not be allocated the callback still ran -- with result NULL
+ * and result_size set to the frame's size. A caller that trusts the size
+ * dereferences NULL; one that does not silently loses the answer. The size and
+ * the buffer must agree, and the failure must be named. */
+#define OOM_RESULT_SIZE 777
+
+static void big_result_handler(uvrpc_request_t* req, void* ctx) {
+    (void)ctx;
+    uint8_t payload[OOM_RESULT_SIZE];
+    memset(payload, 0x5a, sizeof(payload));
+    uvrpc_request_send_response(req, UVRPC_OK, payload, sizeof(payload));
+}
+
+static int response_seen;
+static int response_status;
+static size_t response_result_size;
+static const uint8_t* response_result;
+
+static void big_result_callback(uvrpc_response_t* resp, void* ctx) {
+    (void)ctx;
+    response_seen = 1;
+    response_status = resp->status;
+    response_result_size = resp->result_size;
+    response_result = resp->result;
+}
+
+static void test_client_response_copy_alloc_failure(void) {
+    printf("[OOM7] client response copy allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_loop_registry(cfg, registry);
+    uvrpc_config_set_address(cfg, "inproc://oom-response");
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    check(server != NULL && client != NULL, "server and client created");
+    if (!server || !client) {
+        if (client) uvrpc_client_free(client);
+        if (server) uvrpc_server_free(server);
+        for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+        uvbus_loop_registry_free(registry);
+        uv_loop_close(&loop);
+        return;
+    }
+
+    check(uvrpc_server_register(server, "big", big_result_handler, NULL) == UVRPC_OK,
+          "handler registered");
+    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    response_seen = 0;
+    response_status = 12345;
+    response_result_size = 12345;
+    response_result = (const uint8_t*)0x1;
+
+    /* INPROC delivers synchronously, so the copy inside the response callback
+     * is the next allocation of exactly this size. */
+    fail_alloc_size = OOM_RESULT_SIZE;
+    int rc = uvrpc_client_call(client, "big", NULL, 0, big_result_callback, NULL);
+    check(fail_alloc_size == 0, "the injected failure was consumed");
+    check(rc == UVRPC_OK, "the call itself was accepted");
+    check(response_seen, "the callback ran");
+    check(response_result == NULL, "no result buffer is handed out");
+    check(response_result_size == 0, "no result size is claimed without a buffer");
+    check(response_status == UVRPC_ERROR_NO_MEMORY,
+          "the allocation failure is reported as such");
+
+    uvrpc_client_free(client);
+    uvrpc_server_free(server);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uvbus_loop_registry_free(registry);
+    uv_loop_close(&loop);
+}
+
 /* submit() counted the task into the waitgroup before allocating; a failed
  * allocation left both counters elevated and wait_all() could never succeed. */
 static void test_submit_accounting_rollback(void) {
@@ -250,6 +336,7 @@ int main(void) {
     test_client_create_msgid_alloc_failure();
     test_client_create_bus_config_alloc_failure();
     test_submit_accounting_rollback();
+    test_client_response_copy_alloc_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

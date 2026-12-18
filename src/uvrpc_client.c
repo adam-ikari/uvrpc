@@ -431,6 +431,16 @@ static void client_recv_callback(const uint8_t* data, size_t size, void* client_
         }
         resp.result = result_copy;
         resp.result_size = result_size;
+        if (result_size > 0 && !result_copy) {
+            /* The frame carried an answer, but there was no memory to copy
+             * it for the callback. Reporting OK with result == NULL and a
+             * non-zero result_size is a pair no caller can honour: trusting
+             * the size dereferences NULL, ignoring it silently loses the
+             * answer. An allocation failure is not "there was no result". */
+            resp.status = UVRPC_ERROR_NO_MEMORY;
+            resp.error_code = UVRPC_ERROR_NO_MEMORY;
+            resp.result_size = 0;
+        }
 
         /* Call callback */
         if (pending->callback) {
