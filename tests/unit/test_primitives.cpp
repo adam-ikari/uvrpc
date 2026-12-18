@@ -519,6 +519,46 @@ TEST_F(Promises, AllDetachesRemainingParticipantsAfterRejection) {
     uvrpc_promise_destroy(b);
 }
 
+/* A combinator counts one completion per input slot, but a promise carries
+ * only one callback: passing the same promise twice overwrites its own first
+ * registration, so one slot can never report and the combined promise stays
+ * pending forever. A NULL element cannot report at all. Both used to be
+ * accepted (set_callback's refusal was ignored) and the wait hung; now the
+ * input is refused up front. */
+TEST_F(Promises, AllRefusesRepeatedAndNullParticipants) {
+    auto* a = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+    InitCombined();
+
+    uvrpc_promise_t* repeated[] = {a, a};
+    EXPECT_EQ(uvrpc_promise_all(repeated, 2, &combined, &loop),
+              UVRPC_ERROR_INVALID_PARAM);
+
+    uvrpc_promise_t* with_null[] = {a, nullptr};
+    EXPECT_EQ(uvrpc_promise_all(with_null, 2, &combined, &loop),
+              UVRPC_ERROR_INVALID_PARAM);
+
+    FinishCombined();
+    uvrpc_promise_destroy(a);
+}
+
+TEST_F(Promises, AllSettledRefusesRepeatedAndNullParticipants) {
+    auto* a = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+    InitCombined();
+
+    uvrpc_promise_t* repeated[] = {a, a};
+    EXPECT_EQ(uvrpc_promise_all_settled(repeated, 2, &combined, &loop),
+              UVRPC_ERROR_INVALID_PARAM);
+
+    uvrpc_promise_t* with_null[] = {a, nullptr};
+    EXPECT_EQ(uvrpc_promise_all_settled(with_null, 2, &combined, &loop),
+              UVRPC_ERROR_INVALID_PARAM);
+
+    FinishCombined();
+    uvrpc_promise_destroy(a);
+}
+
 TEST_F(Promises, AllSettledCompletesEvenWhenOneRejects) {
     auto* a = uvrpc_promise_create(&loop);
     auto* b = uvrpc_promise_create(&loop);

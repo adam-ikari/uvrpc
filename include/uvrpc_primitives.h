@@ -687,7 +687,11 @@ int uvrpc_waitgroup_get_promise(uvrpc_waitgroup_t* wg, uvrpc_promise_t* promise)
  * @param count Number of promises
  * @param combined Promise to hold combined result
  * @param loop libuv event loop
- * @return UVRPC_OK on success, error code on failure
+ * @return UVRPC_OK on success, error code on failure. Returns
+ *         UVRPC_ERROR_INVALID_PARAM when an element of @p promises is NULL or
+ *         appears twice: one promise carries one callback, so a repeated entry
+ *         would be counted twice but report once, and the combinator would
+ *         never settle.
  *
  * @warning After this call the context keeps pointers to every promise in
  *          @p promises (each one's callback is set to it). All promises and
@@ -744,7 +748,9 @@ int uvrpc_promise_race(
  * @param count Number of promises
  * @param combined Promise to hold settled results
  * @param loop libuv event loop
- * @return UVRPC_OK on success, error code on failure
+ * @return UVRPC_OK on success, error code on failure. Returns
+ *         UVRPC_ERROR_INVALID_PARAM when an element of @p promises is NULL or
+ *         appears twice, for the same reason as uvrpc_promise_all().
  */
 /* The combined result is a packed byte blob, in input order:
  *     int count;

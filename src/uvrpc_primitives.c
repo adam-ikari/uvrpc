@@ -867,9 +867,35 @@ static void on_promise_all_callback(uvrpc_promise_t* promise, void* user_data) {
     }
 }
 
+/* Whether every element of a combinator's input is a distinct, live promise.
+ *
+ * A uvrpc_promise_t carries one callback, so registering the same promise
+ * twice overwrites its own first registration -- the combinator then waits for
+ * two completions from a promise that will report once, and never settles. A
+ * NULL element is worse: uvrpc_promise_set_callback() refuses it, the caller's
+ * loop ignores the refusal, and that slot is counted but can never report.
+ * Either way the result is a hang, so refuse the input up front. */
+static int promise_participants_are_distinct(uvrpc_promise_t** promises, int count) {
+    for (int i = 0; i < count; i++) {
+        if (!promises[i]) {
+            return 0;
+        }
+        for (int j = 0; j < i; j++) {
+            if (promises[j] == promises[i]) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 /* Promise.all() - Wait for all promises to fulfill */
 int uvrpc_promise_all(uvrpc_promise_t** promises, int count, uvrpc_promise_t* combined, uv_loop_t* loop) {
     if (!promises || count <= 0 || !combined || !loop) {
+        return UVRPC_ERROR_INVALID_PARAM;
+    }
+
+    if (!promise_participants_are_distinct(promises, count)) {
         return UVRPC_ERROR_INVALID_PARAM;
     }
     
@@ -1160,6 +1186,10 @@ static void on_promise_all_settled_callback(uvrpc_promise_t* promise, void* user
 /* Promise.allSettled() - Wait for all promises to complete */
 int uvrpc_promise_all_settled(uvrpc_promise_t** promises, int count, uvrpc_promise_t* combined, uv_loop_t* loop) {
     if (!promises || count <= 0 || !combined || !loop) {
+        return UVRPC_ERROR_INVALID_PARAM;
+    }
+
+    if (!promise_participants_are_distinct(promises, count)) {
         return UVRPC_ERROR_INVALID_PARAM;
     }
     
