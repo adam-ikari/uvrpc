@@ -810,6 +810,32 @@ set_tests_properties(udp_peer_expiry PROPERTIES
     TIMEOUT 60
 )
 
+# A UDP peer that found the transport table full has no identity to hand up.
+# Storing the NULL it passes instead makes a ledger entry nothing can remove,
+# and max_clients is enforced against that ledger.
+add_executable(udp_full_table
+    acceptance/udp_full_table.c
+)
+
+target_link_libraries(udp_full_table
+    uvrpc
+    pthread
+    m
+    rt
+)
+
+target_include_directories(udp_full_table
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+
+add_test(NAME udp_full_table COMMAND udp_full_table)
+set_tests_properties(udp_full_table PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60
+)
+
 add_test(NAME udp_frame_guards COMMAND udp_frame_guards)
 set_tests_properties(udp_frame_guards PROPERTIES
     LABELS "acceptance"

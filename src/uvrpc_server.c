@@ -100,6 +100,19 @@ static void server_recv_callback(const uint8_t* data, size_t size, void* client_
         return;
     }
 
+    /* A transport can fail to identify the peer: the UDP table is fixed at
+     * 1024 slots and passes NULL when it is full (uvbus_transport_udp.c). NULL
+     * is not an identity -- it cannot be compared, stored, or ever removed,
+     * because server_conn_closed() has no peer to report it -- and the ledger
+     * below is scanned by pointer, so storing it would permanently consume a
+     * max_clients slot. Drop the datagram instead: there is no one to reply
+     * to, and running a request whose answer cannot be delivered invites
+     * duplicate side effects when the caller retries. */
+    if (!client_ctx) {
+        UVRPC_LOG("Dropping a request from a peer with no transport slot");
+        return;
+    }
+
     /* Check if this is a new client */
     int is_new_client = 1;
     for (int i = 0; i < server->current_clients; i++) {
