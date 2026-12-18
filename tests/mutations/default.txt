@@ -68,6 +68,11 @@ race-null-participant|uvrpc_primitives.c|if (!promises[i]) {|if (!promises[i] &&
 # check a NULL element reaches strlen() in the encoder.
 batch-null-method|uvrpc_client.c|if (!methods[i]) {|if (0) {|UVRPCClientGuardTest.BatchRefusesANullMethodName
 
+# A size without a buffer must be refused: the encoders used to skip the
+# vector and return OK, telling the caller its bytes were sent.
+encode-params-size-without-buffer|uvrpc_flatbuffers.c|if (params_size > 0 && !params) return UVRPC_ERROR_INVALID_PARAM;|if (0) return UVRPC_ERROR_INVALID_PARAM;|UVRPCClientGuardTest.EncodersRefuseASizeWithoutABuffer
+encode-result-size-without-buffer|uvrpc_flatbuffers.c|if (result_size > 0 && !result) return UVRPC_ERROR_INVALID_PARAM;|if (0) return UVRPC_ERROR_INVALID_PARAM;|UVRPCClientGuardTest.EncodersRefuseASizeWithoutABuffer
+
 # Config setters clamp invalid input to the documented default. Each of these
 # was only checked for its return pointer before, so any stored value passed.
 config-pending-minimum|uvrpc_config.c|max_pending >= 64 &&|max_pending >= 32 &&|UVRPCConfigTest.SetMaxPendingCallbacksAcceptsOnlyPowerOfTwoInRange|uvrpc_tests

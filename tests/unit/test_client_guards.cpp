@@ -198,6 +198,33 @@ TEST_F(UVRPCClientGuardTest, BatchRefusesANullMethodName) {
     uvbus_free(server);
 }
 
+/* A size without a buffer is refused, not silently dropped.
+ *
+ * The encoders wrote the payload vector only when the pointer was non-NULL,
+ * so NULL with size 4 produced a valid empty frame and UVRPC_OK: the caller
+ * was told its four bytes went out when nothing did. The same rule uvbus_send
+ * applies to its payload ("bytes to hand over, and how many") has to hold one
+ * layer down. */
+TEST_F(UVRPCClientGuardTest, EncodersRefuseASizeWithoutABuffer) {
+    uint8_t* data = nullptr;
+    size_t size = 0;
+
+    int rc = uvrpc_encode_request(1, "m", nullptr, 4, &data, &size);
+    EXPECT_EQ(rc, UVRPC_ERROR_INVALID_PARAM);
+    uvrpc_free_encoded(data);
+    data = nullptr;
+
+    rc = uvrpc_encode_response(1, nullptr, 4, &data, &size);
+    EXPECT_EQ(rc, UVRPC_ERROR_INVALID_PARAM);
+    uvrpc_free_encoded(data);
+    data = nullptr;
+
+    rc = uvrpc_encode_response_more(1, nullptr, 4, &data, &size);
+    EXPECT_EQ(rc, UVRPC_ERROR_INVALID_PARAM);
+    uvrpc_free_encoded(data);
+    data = nullptr;
+}
+
 /* The client's receive path is a response parser: anything else arriving on
  * the connection is not its business. If the frame-type guard were missing,
  * a REQUEST frame would be decoded as a response, match the pending slot by

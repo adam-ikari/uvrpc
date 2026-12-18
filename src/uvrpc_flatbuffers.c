@@ -54,6 +54,10 @@ int uvrpc_encode_request(uint32_t msgid, const char* method,
                          const uint8_t* params, size_t params_size,
                          uint8_t** out_data, size_t* out_size) {
     if (!out_data || !out_size) return UVRPC_ERROR_INVALID_PARAM;
+    /* A size with no buffer is not an empty payload, it is a caller that
+     * thinks it is sending bytes. Refuse instead of writing a frame without
+     * them (the vector was skipped and UVRPC_OK returned). */
+    if (params_size > 0 && !params) return UVRPC_ERROR_INVALID_PARAM;
 
     flatcc_builder_t builder;
     flatcc_builder_init(&builder);
@@ -94,6 +98,7 @@ static int encode_response_typed(uint32_t msgid, const uint8_t* result,
                                  size_t result_size, uint8_t type,
                                  uint8_t** out_data, size_t* out_size) {
     if (!out_data || !out_size) return UVRPC_ERROR_INVALID_PARAM;
+    if (result_size > 0 && !result) return UVRPC_ERROR_INVALID_PARAM;
 
     flatcc_builder_t builder;
     flatcc_builder_init(&builder);
@@ -158,40 +163,13 @@ int uvrpc_encode_error(uint32_t msgid, int32_t error_code, const char* message,
     return ret;
 }
 
-/* Encode response frame (type=2, more responses to come) */
+/* Encode response frame (type=2, more responses to come). Same body as the
+ * other two response kinds -- only the type differs -- so it shares theirs. */
 int uvrpc_encode_response_more(uint32_t msgid, const uint8_t* result, size_t result_size,
                                 uint8_t** out_data, size_t* out_size) {
-    if (!out_data || !out_size) return UVRPC_ERROR_INVALID_PARAM;
-
-    flatcc_builder_t builder;
-    flatcc_builder_init(&builder);
-
-    flatbuffers_uint8_vec_ref_t data_ref = 0;
-    if (result && result_size > 0) {
-        data_ref = create_payload_vec(&builder, result, result_size);
-    }
-
-    /* type: 2 = ResponseMore (more to come) */
-    uint8_t type = 2;
-
-    if (start_frame(&builder) != 0) {
-        flatcc_builder_clear(&builder);
-        return UVRPC_ERROR_IO;
-    }
-    uvrpc_RpcFrame_type_add(&builder, type);
-    uvrpc_RpcFrame_msgid_add(&builder, msgid);
-    uvrpc_RpcFrame_data_add(&builder, data_ref);
-    uvrpc_RpcFrame_end_as_root(&builder);
-
-    void* buf = flatcc_builder_finalize_buffer(&builder, out_size);
-    flatcc_builder_clear(&builder);
-    if (!buf) {
-        *out_data = NULL;
-        *out_size = 0;
-        return UVRPC_ERROR_NO_MEMORY;
-    }
-    *out_data = buf;
-    return UVRPC_OK;
+    return encode_response_typed(msgid, result, result_size,
+                                 UVRPC_FRAME_TYPE_RESPONSE_MORE,
+                                 out_data, out_size);
 }
 
 /* Verify a buffer is a well-formed RpcFrame, then hand it to the reader.
