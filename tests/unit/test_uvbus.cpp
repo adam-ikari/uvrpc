@@ -134,6 +134,88 @@ TEST_F(UVBUSTest, ConnectWithCallbackReportsStatusOnEveryTransport) {
     uvbus_loop_registry_free(registry);
 }
 
+/* A callback armed for an attempt that was refused synchronously must not be
+ * the one a later connect reports through.
+ *
+ * uvbus_connect_with_callback() stores the pair on the transport before
+ * calling connect(), and nothing clears it when connect() refuses on the
+ * spot. SAMELOOP's fixed table is what makes that refusal reachable: the
+ * connect over the limit returns UVBUS_ERROR_MAX_CLIENTS without ever
+ * scheduling a callback. A later plain uvbus_connect() on the same bus then
+ * succeeds and invokes the stale callback -- with a ctx its owner was
+ * entitled to free once the refused call returned an error. */
+TEST_F(UVBUSTest, ConnectCallbackFromARefusedAttemptDoesNotFireLater) {
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+    ASSERT_NE(registry, nullptr);
+
+    uvbus_config_t* server_config = uvbus_config_new();
+    ASSERT_NE(server_config, nullptr);
+    uvbus_config_set_loop(server_config, &loop);
+    uvbus_config_set_loop_registry(server_config, registry);
+    uvbus_config_set_address(server_config, "sameloop://stale_cb");
+    uvbus_config_set_transport(server_config, UVBUS_TRANSPORT_SAMELOOP);
+    uvbus_t* server = uvbus_server_new(server_config);
+    uvbus_config_free(server_config);
+    ASSERT_NE(server, nullptr);
+    ASSERT_EQ(uvbus_listen(server), UVBUS_OK);
+
+    auto make_client = [&]() -> uvbus_t* {
+        uvbus_config_t* config = uvbus_config_new();
+        if (!config) return nullptr;
+        uvbus_config_set_loop(config, &loop);
+        uvbus_config_set_loop_registry(config, registry);
+        uvbus_config_set_address(config, "sameloop://stale_cb");
+        uvbus_config_set_transport(config, UVBUS_TRANSPORT_SAMELOOP);
+        uvbus_t* client = uvbus_client_new(config);
+        uvbus_config_free(config);
+        return client;
+    };
+
+    /* Fill the table until it refuses -- the capacity is the transport's
+     * private constant, so the test learns it instead of hard-coding it. */
+    enum { MAX_FILLERS = 256 };
+    uvbus_t* fillers[MAX_FILLERS];
+    int filler_count = 0;
+    uvbus_t* refused_plain = nullptr;
+    while (filler_count < MAX_FILLERS) {
+        uvbus_t* client = make_client();
+        ASSERT_NE(client, nullptr);
+        if (uvbus_connect(client) != UVBUS_OK) {
+            refused_plain = client;
+            break;
+        }
+        fillers[filler_count++] = client;
+    }
+    ASSERT_NE(refused_plain, nullptr) << "the transport never reported full";
+    ASSERT_GT(filler_count, 0);
+
+    uvbus_t* stale = make_client();
+    ASSERT_NE(stale, nullptr);
+    ConnectProbe probe;
+    EXPECT_NE(uvbus_connect_with_callback(stale, RecordConnect, &probe),
+              UVBUS_OK);
+    EXPECT_EQ(probe.calls, 0) << "the refused connect reported through its callback";
+
+    /* One slot frees, then the same bus connects through the plain entry
+     * point. The refused attempt's callback must not be what answers. */
+    uvbus_free(fillers[--filler_count]);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    EXPECT_EQ(uvbus_connect(stale), UVBUS_OK);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    EXPECT_EQ(probe.calls, 0)
+        << "the callback of a refused connect fired on a later connect";
+
+    uvbus_free(stale);
+    uvbus_free(refused_plain);
+    for (int i = 0; i < filler_count; i++) {
+        uvbus_free(fillers[i]);
+    }
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    uvbus_free(server);
+    uvbus_loop_registry_free(registry);
+}
+
 /* Sibling transports must agree on what a send from the server means.
  * uvbus.h documents uvbus_send() as "send data to all connected clients
  * (server only)", and TCP, IPC, INPROC and SAMELOOP all implement exactly

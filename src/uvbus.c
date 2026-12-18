@@ -410,16 +410,27 @@ uvbus_error_t uvbus_connect_with_callback(uvbus_t* bus, uvbus_connect_callback_t
         return UVBUS_ERROR_INVALID_PARAM;
     }
     
-    /* Override callback */
+    /* Override callback for this attempt, remembering what was there before:
+     * on a synchronous refusal no callback runs, and the pair must not stay
+     * armed for the next connect on this bus to invoke -- its ctx belongs to
+     * a call that already returned an error. */
+    uvbus_connect_callback_t previous_cb = bus->transport->connect_cb;
+    void* previous_ctx = bus->transport->callback_ctx;
     bus->transport->connect_cb = callback;
     bus->transport->callback_ctx = ctx;
     
+    uvbus_error_t err = UVBUS_ERROR;
     if (bus->transport->vtable->connect) {
         /* Note: Connection is asynchronous, is_active will be set in the callback */
-        return bus->transport->vtable->connect(bus->transport, bus->transport->address);
+        err = bus->transport->vtable->connect(bus->transport,
+                                             bus->transport->address);
     }
-    
-    return UVBUS_ERROR;
+
+    if (err != UVBUS_OK) {
+        bus->transport->connect_cb = previous_cb;
+        bus->transport->callback_ctx = previous_ctx;
+    }
+    return err;
 }
 
 void uvbus_disconnect(uvbus_t* bus) {
