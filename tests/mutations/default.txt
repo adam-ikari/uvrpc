@@ -97,3 +97,8 @@ all-refused-ends-wait|uvrpc_async.c|while (ctx->completed_count < count && ctx->
 # deadline. Re-arming with the block's value still ends in UVRPC_ERROR_TIMEOUT,
 # so only the elapsed time can tell the two timers apart.
 timeout-call-wins|uvrpc_async.c|ctx->call_timeout_ms > 0 ? ctx->call_timeout_ms : ctx->timeout_ms;|ctx->timeout_ms;|Endpoint.TimeoutInsideABlockGivesUpOnTheDeadline
+
+# A stream chunk is not a completed call. With the frame-type guard disabled
+# one streaming call satisfies all() of two calls on its own and it returns
+# UVRPC_OK with the second slot NULL.
+stream-more-not-final|uvrpc_async.c|resp->frame_type != UVRPC_FRAME_TYPE_RESPONSE_ERROR) {|0) {|Combinators.AllCountsCompletedCallsNotStreamFrames

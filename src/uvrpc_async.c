@@ -542,6 +542,16 @@ static void concurrent_callback_inner(uvrpc_response_t* resp, void* data) {
      * is unchecked. */
     if (index < 0 || index >= UVRPC_MAX_CONCURRENT_CALLS) return;
 
+    /* A stream chunk is not a completed call. all() waits for `count`
+     * completed calls and any() hands out a finished answer, so storing a
+     * "more" frame here made one streaming call satisfy all() on its own --
+     * it returned OK with the other slots still NULL. Error frames are final
+     * answers, so only RESPONSE and RESPONSE_ERROR pass. */
+    if (resp->frame_type != UVRPC_FRAME_TYPE_RESPONSE &&
+        resp->frame_type != UVRPC_FRAME_TYPE_RESPONSE_ERROR) {
+        return;
+    }
+
     /* A second answer for a slot that already has one: the first wins, and the
      * second is freed rather than left to leak. */
     if (async_ctx->concurrent_results[index]) {

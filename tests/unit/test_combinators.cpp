@@ -122,6 +122,17 @@ protected:
         uvrpc_request_free(req);
     }
 
+    /* Answers in several frames: two ResponseMore and then the final
+     * Response. One call, several callbacks. */
+    static void stream_handler(uvrpc_request_t* req, void* ctx) {
+        auto* self = static_cast<Combinators*>(ctx);
+        self->served++;
+        uvrpc_request_send_response_more(req, (const uint8_t*)"m1", 2);
+        uvrpc_request_send_response_more(req, (const uint8_t*)"m2", 2);
+        uvrpc_request_send_response(req, UVRPC_OK, (const uint8_t*)"done", 4);
+        uvrpc_request_free(req);
+    }
+
     uvrpc_client_t* MakeClient(const char* addr) {
         uvrpc_config_t* cc = uvrpc_config_new();
         uvrpc_config_set_loop(cc, &loop);
@@ -147,6 +158,7 @@ protected:
         ASSERT_NE(server, nullptr);
         uvrpc_server_register(server, "echo", handler, this);
         uvrpc_server_register(server, "silent", silent_handler, this);
+        uvrpc_server_register(server, "stream", stream_handler, this);
         ASSERT_EQ(uvrpc_server_start(server), UVRPC_OK);
         for (int i = 0; i < 10; i++) uv_run(&loop, UV_RUN_NOWAIT);
 
@@ -225,6 +237,43 @@ TEST_F(Combinators, AllReturnsOneResultPerCall) {
         uvrpc_async_result_free(results[i]);
     }
     free(results);
+    uvrpc_async_ctx_free(ctx);
+}
+
+/* One streaming call answers in three frames, and the wait is over when
+ * `count` CALLS completed, not when `count` frames arrived. Counting frames
+ * let the stream alone satisfy all() of two calls, so it returned UVRPC_OK
+ * with the second slot still NULL. The second call here is accepted and never
+ * answered, so the only correct ending is the deadline. */
+TEST_F(Combinators, AllCountsCompletedCallsNotStreamFrames) {
+    BringUp();
+
+    uvrpc_async_ctx_t* ctx = uvrpc_async_ctx_new(&loop);
+    ASSERT_NE(ctx, nullptr);
+
+    uvrpc_client_t* clients[2] = {live[0], live[1]};
+    const char* methods[2] = {"stream", "silent"};
+    const uint8_t* params[2] = {reinterpret_cast<const uint8_t*>("a"),
+                                reinterpret_cast<const uint8_t*>("b")};
+    size_t sizes[2] = {1, 1};
+    uvrpc_async_result_t** results =
+        reinterpret_cast<uvrpc_async_result_t**>(0x1);
+
+    int rc = uvrpc_async_all(ctx, clients, methods, params, sizes, &results, 2,
+                             300);
+    EXPECT_EQ(rc, UVRPC_ERROR_TIMEOUT);
+    if (rc == UVRPC_OK) {
+        /* Only on the broken path; keep a failing run free of leaks. */
+        for (int i = 0; i < 2; i++) uvrpc_async_result_free(results[i]);
+        free(results);
+    }
+    /* On failure the out-parameter is left alone, not half-filled. */
+    EXPECT_EQ(results, reinterpret_cast<uvrpc_async_result_t**>(0x1));
+    /* Only the streaming handler counts itself; the silent one is reached too,
+     * which the TIMEOUT above proves -- a call that never entered the transport
+     * would have been refused, not waited for. */
+    EXPECT_EQ(served, 1);
+
     uvrpc_async_ctx_free(ctx);
 }
 
