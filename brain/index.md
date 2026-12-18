@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-18T10:31:56.553Z._
+_Auto-generated. Last updated 2026-12-18T13:35:17.892Z._
 
 - [a-client-must-be-told-its-connection-died](pages/a-client-must-be-told-its-connection-died.md) — category: decision | tags: [client, transport, uvbus, lifecycle, error-reporting] | ## Constraint
 - [async-callback-lifetime-token](pages/async-callback-lifetime-token.md) — category: decision | tags: [libuv, lifetime, async, callback, refcount] | ## Constraint
@@ -16,6 +16,7 @@ _Auto-generated. Last updated 2026-12-18T10:31:56.553Z._
 - [error-code-specificity](pages/error-code-specificity.md) — category: decision | tags: [diagnostics, api, error] | ## Problem and criterion
 - [gateway-idmap-removed](pages/gateway-idmap-removed.md) — category: decision | tags: [gateway, dead-code, api] | ## 决定
 - [grpc-comparison-benchmark](pages/grpc-comparison-benchmark.md) — category: decision | tags: [benchmark, grpc, methodology] | The conclusions and methodology on this page were fixed with the v0.1.1 release on 2026-11-25: tag `v0.1.1` points at `1b98fd0`, and the ass
+- [late-callback-needs-call-identity](pages/late-callback-needs-call-identity.md) — category: decision | tags: [lifetime, async, callback] | ## Constraint
 - [loop-data-registry-over-global-hash](pages/loop-data-registry-over-global-hash.md) — category: decision | tags: [registry, transport, inproc] | INPROC and SAMELOOP are the transports that find a peer by name within one process. The name→endpoint state now lives in a **`uvbus_loop_reg
 - [minimal-rpcframe-schema](pages/minimal-rpcframe-schema.md) — category: decision | tags: [protocol, schema, flatbuffers] | UVRPC's wire format is deliberately minimal: **one** `table RpcFrame` under `namespace uvrpc`, four fields, `root_type RpcFrame`.
 - [nested-payload-needs-aligned-frame-start](pages/nested-payload-needs-aligned-frame-start.md) — category: decision | tags: [protocol, transport, alignment, flatbuffers] | ## Constraint (both layers required)
