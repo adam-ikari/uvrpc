@@ -142,3 +142,7 @@ transport-is-up-guard|uvbus.c|return bus && bus->transport && bus->transport->is
 # A rejection is never success, even with code 0 -- the caller would read a
 # result that was never produced.
 wait-rejects-zero-code|uvrpc_primitives.c|return promise->error_code != 0 ? promise->error_code : UVRPC_ERROR;|return promise->error_code;|Promises.WaitNeverReportsAZeroCodeRejectionAsSuccess
+
+# A zero max_concurrent in the public struct means the documented default, not
+# "unlimited".
+max-concurrent-zero-default|uvrpc_client.c|return value > 0 ? value : UVRPC_MAX_CONCURRENT_REQUESTS;|return value;|UVRPCQuotaLiveTest.AZeroConfigFieldMeansTheDefault

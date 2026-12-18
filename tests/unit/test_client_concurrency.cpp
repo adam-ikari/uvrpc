@@ -1,5 +1,9 @@
 #include <gtest/gtest.h>
+
+#include <cstdio>
+
 #include "uvrpc.h"
+#include "../free_port.h"
 
 class UVRPCClientConcurrencyTest : public ::testing::Test {
 protected:
@@ -225,5 +229,70 @@ TEST(UVRPCClientLifetime, AZeroPendingRingFallsBackToTheDefault) {
     uvrpc_server_free(server);
     uvbus_loop_registry_free(registry);
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    EXPECT_EQ(0, uv_loop_close(&loop));
+}
+
+/* The config struct is public: a caller that zero-initializes it leaves
+ * max_concurrent at 0. The setter reads that as "use the default", but
+ * create() passed it through as "unlimited", so the documented default
+ * silently disappeared. TCP, because its responses are asynchronous --
+ * without pumping the loop the accepted calls keep their slots. */
+TEST(UVRPCQuotaLiveTest, AZeroConfigFieldMeansTheDefault) {
+    uv_loop_t loop;
+    ASSERT_EQ(uv_loop_init(&loop), 0);
+
+    int port = acceptance_free_port();
+    ASSERT_GT(port, 0);
+    char address[64];
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+
+    uvrpc_config_t* server_config = uvrpc_config_new();
+    uvrpc_config_set_loop(server_config, &loop);
+    uvrpc_config_set_address(server_config, address);
+    uvrpc_server_t* server = uvrpc_server_create(server_config);
+    ASSERT_NE(server, nullptr);
+    uvrpc_server_register(server, "ping", quota_ping_handler, nullptr);
+    ASSERT_EQ(uvrpc_server_start(server), UVRPC_OK);
+
+    uvrpc_config_t* client_config = uvrpc_config_new();
+    uvrpc_config_set_loop(client_config, &loop);
+    uvrpc_config_set_address(client_config, address);
+    /* What a zero-initialized struct carries; the setter would clamp it. */
+    client_config->max_concurrent = 0;
+    uvrpc_client_t* client = uvrpc_client_create(client_config);
+    uvrpc_config_free(client_config);
+    ASSERT_NE(client, nullptr);
+
+    int connected = 0;
+    ASSERT_EQ(uvrpc_client_connect_with_callback(client, quota_mark_connected,
+                                                 &connected),
+              UVRPC_OK);
+    for (int i = 0; i < 200 && connected == 0; i++) uv_run(&loop, UV_RUN_ONCE);
+    ASSERT_EQ(connected, 1);
+
+    int accepted = 0;
+    int first_reject = UVRPC_OK;
+    for (int i = 0; i < UVRPC_MAX_CONCURRENT_REQUESTS + 50; i++) {
+        int ret = uvrpc_client_call(client, "ping", nullptr, 0,
+                                    quota_noop_response, nullptr);
+        if (ret == UVRPC_OK) {
+            accepted++;
+        } else {
+            first_reject = ret;
+            break;
+        }
+    }
+    EXPECT_EQ(accepted, UVRPC_MAX_CONCURRENT_REQUESTS);
+    EXPECT_EQ(first_reject, UVRPC_ERROR_RATE_LIMITED);
+
+    for (int i = 0; i < 1000 && uvrpc_client_get_pending_count(client) > 0; i++) {
+        uv_run(&loop, UV_RUN_ONCE);
+    }
+
+    uvrpc_client_free(client);
+    uvrpc_server_stop(server);
+    uvrpc_server_free(server);
+    uvrpc_config_free(server_config);
+    uv_run(&loop, UV_RUN_DEFAULT);
     EXPECT_EQ(0, uv_loop_close(&loop));
 }

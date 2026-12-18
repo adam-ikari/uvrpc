@@ -469,6 +469,13 @@ static void client_recv_callback(const uint8_t* data, size_t size, void* client_
      * after the callback returns. Do NOT free it here to avoid double free. */
 }
 
+/* One rule for max_concurrent, shared by create() and the setter: the public
+ * config struct can arrive without the setter, and a 0 there must mean the
+ * documented default, not "unlimited". */
+static int clamp_max_concurrent(int value) {
+    return value > 0 ? value : UVRPC_MAX_CONCURRENT_REQUESTS;
+}
+
 /* Create client */
 uvrpc_client_t* uvrpc_client_create(uvrpc_config_t* config) {
     if (!config || !config->loop || !config->address) return NULL;
@@ -486,8 +493,8 @@ uvrpc_client_t* uvrpc_client_create(uvrpc_config_t* config) {
     client->user_connect_callback = NULL;
     client->user_connect_ctx = NULL;
 
-    /* Initialize concurrency control */
-    client->max_concurrent = config->max_concurrent;
+    /* Initialize concurrency control. */
+    client->max_concurrent = clamp_max_concurrent(config->max_concurrent);
     client->current_concurrent = 0;
     client->timeout_ms = config->timeout_ms;
     client->sweep_active_deadlines = 0;
@@ -973,7 +980,7 @@ void uvrpc_response_free(uvrpc_response_t* resp) {
 /* Set max concurrent requests */
 int uvrpc_client_set_max_concurrent(uvrpc_client_t* client, int max_concurrent) {
     if (!client) return UVRPC_ERROR_INVALID_PARAM;
-    client->max_concurrent = (max_concurrent > 0) ? max_concurrent : UVRPC_MAX_CONCURRENT_REQUESTS;
+    client->max_concurrent = clamp_max_concurrent(max_concurrent);
     return UVRPC_OK;
 }
 
