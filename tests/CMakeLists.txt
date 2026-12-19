@@ -937,6 +937,32 @@ set_tests_properties(send_to_target_guard PROPERTIES
     TIMEOUT 60
 )
 
+# A broadcast callback runs inline. Disconnecting a client from inside it
+# must not make the delivery loop skip the remaining clients (SAMELOOP walked
+# the live array) or read a freed block (INPROC's snapshot held raw pointers).
+add_executable(broadcast_callback_disconnect
+    acceptance/broadcast_callback_disconnect.c
+)
+
+target_link_libraries(broadcast_callback_disconnect
+    uvrpc
+    pthread
+    m
+    rt
+)
+
+target_include_directories(broadcast_callback_disconnect
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+
+add_test(NAME broadcast_callback_disconnect COMMAND broadcast_callback_disconnect)
+set_tests_properties(broadcast_callback_disconnect PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60
+)
+
 # uvbus_send(), uvbus_send_to() and uvbus_broadcast() pass their payload
 # straight down, and the transports that build a frame out of it read `size`
 # bytes from it. IPC, INPROC and SAMELOOP rejected an empty payload; TCP and

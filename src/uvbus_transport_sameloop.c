@@ -57,6 +57,12 @@ typedef struct sameloop_client {
     void* client_transport;     /* This client's own transport. The same stored-at-connect
                                  * back-pointer INPROC keeps, so that a server going away can
                                  * reach the transport it has to tell. */
+    /* A broadcast callback runs inline and may disconnect a client. The
+     * snapshot holds one reference per entry so a disconnect from an earlier
+     * callback defers the free instead of pulling the block out from under
+     * the loop. */
+    int dispatch_refs;
+    int free_pending;
 } sameloop_client_t;
 
 /* Forward declarations */
@@ -202,6 +208,8 @@ static int sameloop_connect(void* impl_ptr, const char* address) {
 
     client->recv_cb = transport->recv_cb;
     client->callback_ctx = transport->recv_ctx;
+    client->dispatch_refs = 0;
+    client->free_pending = 0;
 
     /* Register client with server for broadcast support. The capacity check
      * comes before the transport reports a connection: it used to follow the
@@ -311,10 +319,21 @@ static void sameloop_disconnect(void* impl_ptr) {
             }
         }
 
-        uvrpc_free(client);
+        /* The client is no longer deliverable. Null the callback before any
+         * free: a broadcast snapshot that still holds this block must skip
+         * it rather than call into a disconnect half-way done. */
+        client->recv_cb = NULL;
+        client->server = NULL;
         transport->impl.sameloop_client = NULL;
         /* Release the per-loop registry reference taken in connect. */
         uvbus_loop_registry_release(transport->registry);
+        if (client->dispatch_refs > 0) {
+            /* A broadcast is still walking its snapshot: it holds a
+             * reference and frees the block when the last one is dropped. */
+            client->free_pending = 1;
+        } else {
+            uvrpc_free(client);
+        }
     }
 
     transport->is_connected = 0;
@@ -327,10 +346,41 @@ static int sameloop_send_to_all_clients(uvbus_transport_t* transport, const uint
         return UVBUS_ERROR_INVALID_PARAM;
     }
     sameloop_server_t* server = (sameloop_server_t*)(void*)transport->impl.sameloop_server;
-    for (int i = 0; i < server->client_count; i++) {
-        sameloop_client_t* client = (sameloop_client_t*)server->clients[i];
+
+    /* The callbacks run inline and may disconnect clients, which removes them
+     * from this array (swap with last) and frees their blocks. Iterate a
+     * snapshot and hold one reference per entry, so a disconnect from an
+     * earlier callback neither hides a client the loop has not visited nor
+     * frees one it still has to visit. Fixed size: the array itself is.
+     */
+    sameloop_client_t* snapshot[SAMELOOP_MAX_CLIENTS];
+    int count = server->client_count;
+    if (count > SAMELOOP_MAX_CLIENTS) {
+        count = SAMELOOP_MAX_CLIENTS;
+    }
+    memcpy(snapshot, server->clients, sizeof(snapshot[0]) * count);
+    for (int i = 0; i < count; i++) {
+        if (snapshot[i]) {
+            snapshot[i]->dispatch_refs++;
+        }
+    }
+
+    for (int i = 0; i < count; i++) {
+        sameloop_client_t* client = snapshot[i];
         if (client && client->recv_cb) {
             client->recv_cb(data, size, client->callback_ctx, client->callback_ctx);
+        }
+    }
+
+    for (int i = 0; i < count; i++) {
+        sameloop_client_t* client = snapshot[i];
+        if (!client) {
+            continue;
+        }
+        client->dispatch_refs--;
+        if (client->dispatch_refs == 0 && client->free_pending) {
+            client->free_pending = 0;
+            uvrpc_free(client);
         }
     }
     return UVBUS_OK;

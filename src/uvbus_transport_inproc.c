@@ -141,8 +141,11 @@ static void inproc_remove_client(inproc_endpoint_t* endpoint, void* client) {
 /* Send to all clients. Snapshots the client list before delivering, because a
  * recv_cb runs inline and could disconnect a client (mutating the list). No
  * lock is needed — the loop is single-threaded — but the snapshot guards
- * against re-entrant mutation. Returns UVBUS_ERROR_NO_MEMORY if the snapshot
- * allocation fails (so callers can report it); UVBUS_OK otherwise. */
+ * against re-entrant mutation. Each snapshot entry is also given a reference
+ * for the duration: a disconnect from an earlier callback would otherwise
+ * free a block the loop has not visited yet. Returns UVBUS_ERROR_NO_MEMORY if
+ * the snapshot allocation fails (so callers can report it); UVBUS_OK
+ * otherwise. */
 static uvbus_error_t inproc_send_to_all(inproc_endpoint_t* endpoint,
                          const uint8_t* data, size_t size) {
     int client_count = endpoint->client_count;
@@ -153,8 +156,24 @@ static uvbus_error_t inproc_send_to_all(inproc_endpoint_t* endpoint,
 
     for (int i = 0; i < client_count; i++) {
         inproc_client_t* client = (inproc_client_t*)clients[i];
+        if (client) {
+            client->ref_count++;
+        }
+    }
+
+    for (int i = 0; i < client_count; i++) {
+        inproc_client_t* client = (inproc_client_t*)clients[i];
         if (client && client->is_active && client->recv_cb) {
             client->recv_cb(data, size, client->callback_ctx, client->callback_ctx);
+        }
+    }
+
+    for (int i = 0; i < client_count; i++) {
+        inproc_client_t* client = (inproc_client_t*)clients[i];
+        if (client && --client->ref_count == 0) {
+            /* Disconnected during delivery: the transport's own reference is
+             * gone, this was the last one. */
+            uvrpc_free(client);
         }
     }
     uvrpc_free(clients);

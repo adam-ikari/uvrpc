@@ -1,10 +1,11 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-19T08:07:32.691Z._
+_Auto-generated. Last updated 2026-12-19T15:39:08.811Z._
 
 - [a-client-must-be-told-its-connection-died](pages/a-client-must-be-told-its-connection-died.md) — category: decision | tags: [client, transport, uvbus, lifecycle, error-reporting] | ## Constraint
 - [async-callback-lifetime-token](pages/async-callback-lifetime-token.md) — category: decision | tags: [libuv, lifetime, async, callback, refcount] | ## Constraint
 - [blocking-await-runs-the-loop-inline](pages/blocking-await-runs-the-loop-inline.md) — category: decision | tags: [async, event-loop, libuv, memory-safety, transport-invariance] | ## Contract
+- [broadcast-delivery-holds-references](pages/broadcast-delivery-holds-references.md) — category: decision | tags: [transport, inproc, sameloop, reentrancy, lifetime] | ## Constraint
 - [build-distribution-breakage](pages/build-distribution-breakage.md) — category: decision | tags: [build, ci, submodules] | ## Root causes of the breakage (2026-09-28, slice 1)
 - [callback-hold-refunded-on-synchronous-refusal](pages/callback-hold-refunded-on-synchronous-refusal.md) — category: decision | tags: [lifetime, refcount, async, client, uvbus] | ## Constraint
 - [callback-must-not-lend-borrowed-storage](pages/callback-must-not-lend-borrowed-storage.md) — category: decision | tags: [libuv, transport, udp, lifetime, api-design, identity] | ## Constraint
