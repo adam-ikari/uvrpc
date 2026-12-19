@@ -3,6 +3,7 @@
  */
 
 #include "../include/uvbus.h"
+#include "../include/uvbus_config.h"
 #include "../include/uvrpc_allocator.h"
 #include "uvbus_frame.h"
 #include <string.h>
@@ -314,7 +315,7 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
                                   (uint32_t)client->read_buffer[3];
 
             /* Validate frame size - stricter limit for stability */
-            if (frame_size == 0 || frame_size > 64*1024) {  /* 64KB max */
+            if (frame_size == 0 || frame_size > UVBUS_DEFAULT_MAX_FRAME_SIZE) {
                 /* Invalid frame size, reset buffer */
                 UVBUS_LOG_ERROR("Invalid frame size (%u), resetting buffer", frame_size);
                 client->read_pos = 0;
@@ -588,13 +589,13 @@ static int ipc_listen(void* impl_ptr, const char* address) {
     memset(server, 0, sizeof(uvbus_ipc_server_t));
     server->socket_path = socket_path;
     server->parent_transport = transport;
-    server->clients = (uvbus_ipc_client_t**)uvrpc_alloc(sizeof(uvbus_ipc_client_t*) * 10);
+    server->clients = (uvbus_ipc_client_t**)uvrpc_alloc(sizeof(uvbus_ipc_client_t*) * UVBUS_INITIAL_CLIENT_CAPACITY);
     if (!server->clients) {
         uvrpc_free(socket_path);
         uvrpc_free(server);
         return UVBUS_ERROR_NO_MEMORY;
     }
-    server->client_capacity = 10;
+    server->client_capacity = UVBUS_INITIAL_CLIENT_CAPACITY;
     server->client_count = 0;
     
     /* Initialize pipe handle */

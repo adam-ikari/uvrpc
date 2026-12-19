@@ -254,7 +254,7 @@ static void on_server_recv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf,
                               (uint32_t)((uint8_t*)buf->base)[3];
 
         /* Validate frame size */
-        if (frame_size == 0 || frame_size > 64*1024) {  /* 64KB max */
+        if (frame_size == 0 || frame_size > UVBUS_DEFAULT_MAX_FRAME_SIZE) {
             uvrpc_free(buf->base);
             return;
         }
@@ -385,7 +385,7 @@ static void on_client_recv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf,
                                   (uint32_t)client->read_buffer[3];
 
             /* Validate frame size - stricter limit for stability */
-            if (frame_size == 0 || frame_size > 64*1024) {  /* 64KB max */
+            if (frame_size == 0 || frame_size > UVBUS_DEFAULT_MAX_FRAME_SIZE) {
                 /* Invalid frame size, reset buffer */
                 UVBUS_LOG_ERROR("Invalid frame size (%u), resetting buffer", frame_size);
                 client->read_pos = 0;
