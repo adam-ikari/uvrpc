@@ -137,6 +137,25 @@ See [examples/](examples/) for complete examples.
 
 Contributions are welcome! Please read [coding standards](docs/development/coding-standards.md).
 
+### Running the gates
+
+The suite is CTest:
+
+```bash
+./scripts/setup_deps.sh
+cmake -S . -B build -DUVRPC_BUILD_TESTS=ON \
+      -DUVRPC_ALLOCATOR_DEFAULT=system -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j"$(nproc)"
+ctest --test-dir build --output-on-failure
+```
+
+Two gates mean more than a green suite:
+
+- **A test is evidence only once it fails on a broken build.** `tests/run_mutation_control.sh` applies one deliberate defect per entry in `tests/mutations/default.txt` and asserts the named test goes red; CI runs it as the `mutation-control` job. Add an entry for every new test that claims to pin a contract.
+- **Handle-lifetime defects are invisible to ASan here** (the prebuilt libuv is not instrumented): the `*_memcheck` entries run the same binaries under valgrind and are the adjudicating gate for promise/handle lifetime.
+
+Sanitizer builds use `-DCMAKE_C_FLAGS="-fsanitize=address -g"` (or `undefined`), TLS uses `-DUVRPC_ENABLE_TLS=ON`. All build directories share `dist/`: remove `dist/lib/libuvrpc.a` when switching configuration, or the next link uses the previous configuration's archive.
+
 ## 📄 License
 
 MIT License - see [LICENSE](LICENSE) for details
