@@ -452,12 +452,6 @@ static void client_recv_callback(const uint8_t* data, size_t size, void* client_
         if (result_copy) {
             uvrpc_free(result_copy);
         }
-/* Get frame type from the response data */
-        int frame_type = -1;
-        if (data && size > 0) {
-            frame_type = uvrpc_get_frame_type(data, size);
-        }
-
         /* Release the slot once the request is finished with it.
          *
          *   RESPONSE        - the last frame; done
