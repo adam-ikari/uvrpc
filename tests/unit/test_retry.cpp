@@ -57,6 +57,8 @@ protected:
      * again while the memory is still there. */
     uvbus_loop_registry_t* registry = nullptr;
     int port = 0;
+    /* IPC socket path, unlinked in TearDown; empty for TCP. */
+    char ipc_path[128] = {0};
     int served = 0;
     int failures_to_send = 0;
     /* When set the handler returns without answering at all. That is not the
@@ -98,6 +100,10 @@ protected:
             if (uv_run(&loop, UV_RUN_ONCE) == 0) break;
         }
         uvbus_loop_registry_free(registry);
+        if (ipc_path[0]) {
+            unlink(ipc_path);
+            ipc_path[0] = '\0';
+        }
         /* Checked, not ignored: "the loop is closable" is exactly what the
          * retry tests claim, and uv_loop_close() is the only observer of a
          * leaked handle. It used to return UV_EBUSY here after any retry and
@@ -143,18 +149,27 @@ protected:
         uvrpc_request_free(req);
     }
 
-    /* TCP, because the retry path is only interesting where a response is
-     * actually asynchronous -- on INPROC it completes inline. */
-    void BringUp() {
-        port = acceptance_free_port();
-        ASSERT_GT(port, 0);
-        char addr[64];
-        snprintf(addr, sizeof(addr), "tcp://127.0.0.1:%d", port);
+    /* TCP by default, because the retry path is only interesting where a
+     * response is actually asynchronous -- on INPROC it completes inline.
+     * IPC is selectable for the tests that care about a stream transport's
+     * re-entrancy. */
+    void BringUp(uvbus_transport_type_t type = UVBUS_TRANSPORT_TCP) {
+        char addr[128];
+        if (type == UVBUS_TRANSPORT_IPC) {
+            snprintf(ipc_path, sizeof(ipc_path), "/tmp/uvrpc_endpoint_%d.sock",
+                     (int)getpid());
+            unlink(ipc_path);
+            snprintf(addr, sizeof(addr), "ipc://%s", ipc_path);
+        } else {
+            port = acceptance_free_port();
+            ASSERT_GT(port, 0);
+            snprintf(addr, sizeof(addr), "tcp://127.0.0.1:%d", port);
+        }
 
         uvrpc_config_t* sc = uvrpc_config_new();
         uvrpc_config_set_loop(sc, &loop);
         uvrpc_config_set_address(sc, addr);
-        uvrpc_config_set_transport(sc, UVBUS_TRANSPORT_TCP);
+        uvrpc_config_set_transport(sc, type);
         server = uvrpc_server_create(sc);
         uvrpc_config_free(sc);
         ASSERT_NE(server, nullptr);
@@ -166,12 +181,39 @@ protected:
         uvrpc_config_t* cc = uvrpc_config_new();
         uvrpc_config_set_loop(cc, &loop);
         uvrpc_config_set_address(cc, addr);
-        uvrpc_config_set_transport(cc, UVBUS_TRANSPORT_TCP);
+        uvrpc_config_set_transport(cc, type);
         client = uvrpc_client_create(cc);
         uvrpc_config_free(cc);
         ASSERT_NE(client, nullptr);
         ASSERT_EQ(uvrpc_client_connect(client), UVRPC_OK);
         for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    }
+
+    /* Let the client be freed from inside the handler's own event-loop turn,
+     * then check that the answer written afterwards is refused. */
+    void CheckResponseAfterClientLeft() {
+        nested_wait = true;
+        nested_send_result = 12345;
+
+        uv_timer_t killer;
+        ASSERT_EQ(0, uv_timer_init(&loop, &killer));
+        killer.data = this;
+        ASSERT_EQ(0, uv_timer_start(&killer, kill_client, 10, 0));
+
+        /* No response callback: a pending slot would only complicate what is
+         * being tested. */
+        EXPECT_EQ(uvrpc_client_call(client, "echo", (const uint8_t*)"x", 1,
+                                    nullptr, nullptr),
+                  UVRPC_OK);
+        for (int i = 0; i < 400 && nested_send_result == 12345; i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+            usleep(1000);
+        }
+
+        uv_close((uv_handle_t*)&killer, nullptr);
+        for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+        EXPECT_EQ(nested_send_result, UVRPC_ERROR_NOT_CONNECTED);
     }
 };
 
@@ -537,26 +579,12 @@ TEST_F(Endpoint, ALongErrorFromThePeerIsTruncatedNotOverflowed) {
  * instead of written through a dead pointer. */
 TEST_F(Endpoint, AResponseAfterTheClientLeftDuringTheHandlerIsRefused) {
     BringUp();
-    nested_wait = true;
-    nested_send_result = 12345;
+    CheckResponseAfterClientLeft();
+}
 
-    uv_timer_t killer;
-    ASSERT_EQ(0, uv_timer_init(&loop, &killer));
-    killer.data = this;
-    ASSERT_EQ(0, uv_timer_start(&killer, kill_client, 10, 0));
-
-    /* No response callback: a pending slot would only complicate what is
-     * being tested. */
-    EXPECT_EQ(uvrpc_client_call(client, "echo", (const uint8_t*)"x", 1,
-                                nullptr, nullptr),
-              UVRPC_OK);
-    for (int i = 0; i < 400 && nested_send_result == 12345; i++) {
-        uv_run(&loop, UV_RUN_NOWAIT);
-        usleep(1000);
-    }
-
-    uv_close((uv_handle_t*)&killer, nullptr);
-    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
-
-    EXPECT_EQ(nested_send_result, UVRPC_ERROR_NOT_CONNECTED);
+/* The IPC read path has the same shape as TCP's: a disconnect processed
+ * inside the handler must not free the block the frame is still reading. */
+TEST_F(Endpoint, AResponseAfterTheClientLeftDuringTheHandlerIsRefusedOnIpc) {
+    BringUp(UVBUS_TRANSPORT_IPC);
+    CheckResponseAfterClientLeft();
 }

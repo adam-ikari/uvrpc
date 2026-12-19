@@ -54,6 +54,11 @@ struct uvbus_ipc_client {
     /* Frequently accessed fields - grouped together */
     int is_connected;
     size_t read_pos;
+    /* Nonzero while the RPC layer dispatches from this block. That dispatch
+     * can run the loop, and a disconnect processed inside it must not close
+     * (and later free) the block this frame is still reading. */
+    int in_dispatch;
+    int close_pending;
     
     /* Pointer fields */
     char* socket_path;
@@ -228,6 +233,12 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
             /* The peer is gone. Reporting it was all this used to do -- no
              * close, no removal from the table, no word to the layer above --
              * so the connection stayed counted, and stayed counted for good. */
+            if (client->in_dispatch) {
+                /* Closed at the end of the dispatch; this frame still owns
+                 * the block. */
+                client->close_pending = 1;
+                return;
+            }
             client->parent_transport = NULL;
             uv_close((uv_handle_t*)&client->pipe_handle, on_ipc_client_closed);
         } else {
@@ -249,6 +260,14 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
             UVBUS_LOG_ERROR("Buffer overflow: read_pos=%zu, nread=%zd, buffer_size=%zu",  /* cppcheck-suppress invalidPrintfArgType_sint */
                     client->read_pos, nread, sizeof(client->read_buffer));
             client->read_pos = 0;
+            uvrpc_free(buf->base);
+            return;
+        }
+
+        /* Re-entered from a read callback that ran inside a dispatch: the
+         * outer loop drains what was just buffered, and processing it here
+         * would dispatch the same frame twice. */
+        if (client->in_dispatch) {
             uvrpc_free(buf->base);
             return;
         }
@@ -290,6 +309,7 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
                 memcpy(frame_copy, client->read_buffer + 4, frame_size);
 
                 /* Determine if this is server mode or client mode */
+                client->in_dispatch = 1;
                 if (transport->is_server) {
                     /* Server mode: pass client context and server context */
                     transport->recv_cb(frame_copy, frame_size, client, transport->recv_ctx);
@@ -297,10 +317,22 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
                     /* Client mode: pass recv context */
                     transport->recv_cb(frame_copy, frame_size, transport->recv_ctx, transport->recv_ctx);
                 }
+                client->in_dispatch = 0;
                 
                 /* Always free the frame copy after callback returns
                  * This ensures cleanup even if callback forgets to free it */
                 uvrpc_free(frame_copy);
+
+                if (client->close_pending) {
+                    /* A disconnect was processed during the dispatch; close
+                     * now that this frame is done with the block. */
+                    client->close_pending = 0;
+                    client->parent_transport = NULL;
+                    uv_close((uv_handle_t*)&client->pipe_handle,
+                             on_ipc_client_closed);
+                    uvrpc_free(buf->base);
+                    return;
+                }
             }
 
             /* Remove processed frame from buffer */
