@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [transport, uvbus, maintenance, review-process]
 created: "2026-10-12T07:25:21"
-updated: "2026-12-18T16:19:32"
+updated: "2026-12-20T04:18:23"
 ---
 
 <!-- compiled_truth -->
@@ -180,4 +180,10 @@ Cross-transport semantics **should be written table-driven and run on every tran
   kind: evidence
   summary: "同一地址解析器的端口半边：TCP/UDP 都用 atoi，\"abc\" 变 0（listen 绑随机端口仍返回 OK），70000 被 htons 截断。改为 strtol + 1..65535 全段校验；address_validation 新增 7 行，修复前全红。261/261。"
   source: commit be76128
+  affects: [sibling-transports-must-be-diffed]
+
+- time: 2026-12-20T04:18:23
+  kind: evidence
+  summary: "第十一次漂移：TCP 读缓冲溢出修复(3491777)只改了 TCP，IPC 溢出分支仍在 reset 后继续用那条流。reset 无法重新对齐半帧，连接永不关闭且一直记在 server 台账。read_buffer_overflow 改为 TCP/IPC 表驱动，修复前 IPC 行红（留下客户端 + Invalid frame size），修复后绿；变异负控 ipc-overflow-reports-close 变红。UDP 已审计：无连接、下一个数据报从帧边界重新对齐，reset 属设计差异。"
+  source: commit 56d4a84 / tests/acceptance/read_buffer_overflow.c
   affects: [sibling-transports-must-be-diffed]
