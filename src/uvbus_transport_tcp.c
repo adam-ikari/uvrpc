@@ -48,6 +48,12 @@ struct uvbus_tcp_client {
     /* Set once the TLS connect outcome has been reported, so a handshake
      * failure and a following EOF cannot both invoke connect_cb. */
     int connect_reported;
+    /* Nonzero while the RPC layer is dispatching a request from this block.
+     * That dispatch can run the event loop, and a disconnect processed inside
+     * it must not close (and later free) the block the outer frame is still
+     * reading. The close is deferred to the end of the dispatch instead. */
+    int in_dispatch;
+    int close_pending;
     
     /* Large buffer - placed at end to improve cache locality for small fields */
     uint8_t read_buffer[262144];  /* 256KB read buffer */
@@ -194,6 +200,13 @@ static void tls_report_connect_failed(uvbus_transport_t* transport,
  * by the plaintext path and the TLS path, which differ only in how bytes get
  * into the buffer. */
 static void tcp_process_frames(uvbus_transport_t* transport, uvbus_tcp_client_t* client) {
+    /* Re-entered from a read callback that ran inside a dispatch: the outer
+     * loop will drain what was just buffered, and processing it here would
+     * dispatch the same frame twice. */
+    if (client->in_dispatch) {
+        return;
+    }
+
     while (client->read_pos >= 4) {
         /* Parse frame length (big-endian) */
         uint32_t frame_size = (uint32_t)client->read_buffer[0] << 24 |
@@ -230,6 +243,7 @@ static void tcp_process_frames(uvbus_transport_t* transport, uvbus_tcp_client_t*
             memcpy(frame_copy, client->read_buffer + 4, frame_size);
 
             /* Determine if this is server mode or client mode */
+            client->in_dispatch = 1;
             if (transport->is_server) {
                 /* Server mode: pass client context and server context */
                 transport->recv_cb(frame_copy, frame_size, client, transport->recv_ctx);
@@ -237,10 +251,21 @@ static void tcp_process_frames(uvbus_transport_t* transport, uvbus_tcp_client_t*
                 /* Client mode: pass recv context */
                 transport->recv_cb(frame_copy, frame_size, transport->recv_ctx, transport->recv_ctx);
             }
+            client->in_dispatch = 0;
 
             /* Always free the frame copy after callback returns
              * This ensures cleanup even if callback forgets to free it */
             uvrpc_free(frame_copy);
+
+            if (client->close_pending) {
+                /* A disconnect was processed during the dispatch. The block
+                 * must stay alive until this frame returns to libuv, so the
+                 * actual close happens here, at the end of the callback. */
+                client->close_pending = 0;
+                client->parent_transport = NULL;
+                uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
+                return;
+            }
         }
 
         /* Remove processed frame from buffer */
@@ -371,6 +396,12 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
              * connection's block (256 KB; the read buffer lives inside it)
              * sitting in the server's table until teardown, and left the
              * server's client count permanently at least one too high. */
+            if (client->in_dispatch) {
+                /* Closed at the end of the dispatch; this frame still owns
+                 * the block. */
+                client->close_pending = 1;
+                return;
+            }
             client->parent_transport = NULL;
             uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
         }
