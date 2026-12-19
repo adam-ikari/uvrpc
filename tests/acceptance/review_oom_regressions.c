@@ -934,6 +934,31 @@ static void test_waitgroup_settle_alloc_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* The address is duplicated into the transport at creation. When that copy
+ * failed, new() returned a bus whose address was NULL, and the later
+ * listen()/connect() reported INVALID_PARAM -- an OOM the caller cannot
+ * recognize as retryable. */
+static void test_uvbus_address_alloc_failure(void) {
+    printf("[OOM22] uvbus address allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    uvbus_config_t* cfg = uvbus_config_new();
+    uvbus_config_set_loop(cfg, &loop);
+    uvbus_config_set_address(cfg, "inproc://oom-address");
+    uvbus_config_set_transport(cfg, UVBUS_TRANSPORT_INPROC);
+
+    fail_strdup = 1;
+    uvbus_t* bus = uvbus_server_new(cfg);
+    check(fail_strdup == 0, "the injected failure was consumed");
+    check(bus == NULL, "the allocation failure is reported at creation");
+    if (bus) uvbus_free(bus);
+
+    uvbus_config_free(cfg);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -955,6 +980,7 @@ int main(void) {
     test_all_sync_combined_alloc_failure();
     test_reject_survives_message_alloc_failure();
     test_waitgroup_settle_alloc_failure();
+    test_uvbus_address_alloc_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

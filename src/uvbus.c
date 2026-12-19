@@ -212,6 +212,13 @@ uvbus_t* uvbus_server_new(uvbus_config_t* config) {
     
     if (config->address) {
         bus->transport->address = uvrpc_strdup(config->address);
+        if (!bus->transport->address) {
+            /* Without the address listen()/connect() would later report
+             * INVALID_PARAM; say what actually happened, now. */
+            bus->transport->vtable->free(bus->transport);
+            uvrpc_free(bus);
+            return NULL;
+        }
     }
     
     /* Set callbacks */
@@ -259,6 +266,13 @@ uvbus_t* uvbus_client_new(uvbus_config_t* config) {
     
     if (config->address) {
         bus->transport->address = uvrpc_strdup(config->address);
+        if (!bus->transport->address) {
+            /* Without the address listen()/connect() would later report
+             * INVALID_PARAM; say what actually happened, now. */
+            bus->transport->vtable->free(bus->transport);
+            uvrpc_free(bus);
+            return NULL;
+        }
     }
     
     /* Set callbacks */
