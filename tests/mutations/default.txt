@@ -41,8 +41,10 @@ sameloop-capacity-connected|uvbus_transport_sameloop.c|        return UVBUS_ERRO
 # UVBUS_OK. One entry per transport that has a close to observe.
 inproc-peer-gone-connected|uvbus_transport_inproc.c|                    client_transport->is_connected = 0;|                    (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
 sameloop-peer-gone-connected|uvbus_transport_sameloop.c|                    client_transport->is_connected = 0;|                    (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
-tcp-peer-gone-connected|uvbus_transport_tcp.c|            transport->is_connected = 0;|            (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
-ipc-peer-gone-connected|uvbus_transport_ipc.c|            transport->is_connected = 0;|            (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
+# Multi-line anchor (\n = newline): the bare statement also matches, as a
+# substring, the same statement one indentation level deeper.
+tcp-peer-gone-connected|uvbus_transport_tcp.c|             * time, as a failure. */\n            transport->is_connected = 0;|             * time, as a failure. */\n            (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
+ipc-peer-gone-connected|uvbus_transport_ipc.c|             * reported as UVBUS_OK. */\n            transport->is_connected = 0;|             * reported as UVBUS_OK. */\n            (void)0;|UVBUSTest.SendAfterPeerGoneDoesNotReportSuccess
 
 # A negative retry count is refused, and the old value survives the refusal.
 retry-negative-guard|uvrpc_client.c|if (max_retries < 0) return UVRPC_ERROR_INVALID_PARAM;|if (0) return UVRPC_ERROR_INVALID_PARAM;|UVRPCClientRetryTest.SetMaxRetriesNegative

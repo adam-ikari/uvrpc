@@ -99,6 +99,11 @@ fi
 
 while IFS='|' read -r name file anchor replacement filter test_target; do
     [ -z "$name" ] && continue
+    # A line is not always a unique anchor: the same statement indented one
+    # level deeper contains the shallower one as a substring. \n in an anchor
+    # or replacement adds the context that tells them apart.
+    anchor=${anchor//\\n/$'\n'}
+    replacement=${replacement//\\n/$'\n'}
     test_target=${test_target:-$DEFAULT_TEST_BIN}
     TEST_BIN=$BIN/$test_target
 
