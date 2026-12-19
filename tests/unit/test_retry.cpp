@@ -168,6 +168,8 @@ protected:
 
         uvrpc_config_t* sc = uvrpc_config_new();
         uvrpc_config_set_loop(sc, &loop);
+        /* Needed by INPROC/SAMELOOP; ignored by the socket transports. */
+        uvrpc_config_set_loop_registry(sc, registry);
         uvrpc_config_set_address(sc, addr);
         uvrpc_config_set_transport(sc, type);
         server = uvrpc_server_create(sc);
@@ -180,6 +182,7 @@ protected:
 
         uvrpc_config_t* cc = uvrpc_config_new();
         uvrpc_config_set_loop(cc, &loop);
+        uvrpc_config_set_loop_registry(cc, registry);
         uvrpc_config_set_address(cc, addr);
         uvrpc_config_set_transport(cc, type);
         client = uvrpc_client_create(cc);
@@ -586,5 +589,17 @@ TEST_F(Endpoint, AResponseAfterTheClientLeftDuringTheHandlerIsRefused) {
  * inside the handler must not free the block the frame is still reading. */
 TEST_F(Endpoint, AResponseAfterTheClientLeftDuringTheHandlerIsRefusedOnIpc) {
     BringUp(UVBUS_TRANSPORT_IPC);
+    CheckResponseAfterClientLeft();
+}
+
+/* The in-process transports dispatch inline: the handler runs inside the
+ * sender's call, so a disconnect during it unwinds through the same stack. */
+TEST_F(Endpoint, AResponseAfterTheClientLeftDuringTheHandlerIsRefusedOnInproc) {
+    BringUp(UVBUS_TRANSPORT_INPROC);
+    CheckResponseAfterClientLeft();
+}
+
+TEST_F(Endpoint, AResponseAfterTheClientLeftDuringTheHandlerIsRefusedOnSameloop) {
+    BringUp(UVBUS_TRANSPORT_SAMELOOP);
     CheckResponseAfterClientLeft();
 }
