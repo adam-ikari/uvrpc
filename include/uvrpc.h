@@ -198,7 +198,12 @@ typedef struct uvrpc_response uvrpc_response_t;
 
 /**
  * @brief Request handler callback type (server-side)
- * 
+ *
+ * The request and its client context are valid only for the duration of the
+ * call. Do not run the event loop (or any blocking wait) from a handler: a
+ * disconnect processed inside it can release the client context out from
+ * under you, and the response you send afterwards would target freed memory.
+ *
  * @param req Incoming request object
  * @param ctx User context provided during registration
  */
