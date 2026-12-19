@@ -165,3 +165,7 @@ connect-in-flight-guard|uvrpc_client.c|if (client->is_connecting) {|if (0) {|End
 # A new connect must close the block a failed earlier attempt left behind,
 # not overwrite it.
 connect-closes-previous|uvrpc_client.c|uvbus_disconnect(client->uvbus);|(void)client;|UVRPCClientLifetime.RetryingAFailedConnectDoesNotLeakThePreviousAttempt
+
+# A rejected allSettled entry always carries its NUL-terminated message field,
+# even when the message could not be attached.
+allsettled-message-terminator|uvrpc_primitives.c|total_size += ctx->errors[i] ? strlen(ctx->errors[i]) + 1 : 1;|if (ctx->errors[i]) total_size += strlen(ctx->errors[i]) + 1;|Promises.AllSettledRejectedEntryWithoutAMessageStaysWellFormed

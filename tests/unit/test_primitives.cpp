@@ -687,6 +687,39 @@ TEST_F(Promises, AllSettledCompletesEvenWhenOneRejects) {
     uvrpc_promise_destroy(b);
 }
 
+/* A rejection whose message could not be attached (reject with NULL) must
+ * still produce an entry the documented layout can walk to: status, code, then
+ * a NUL-terminated (empty) message. Without the terminator a reader runs off
+ * the end of the blob. */
+TEST_F(Promises, AllSettledRejectedEntryWithoutAMessageStaysWellFormed) {
+    auto* a = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+    InitCombined();
+
+    uvrpc_promise_t* promises[] = {a};
+    ASSERT_EQ(uvrpc_promise_all_settled(promises, 1, &combined, &loop), UVRPC_OK);
+
+    uvrpc_promise_reject(a, UVRPC_ERROR_TIMEOUT, nullptr);
+    EXPECT_EQ(uvrpc_promise_wait(&combined), UVRPC_OK);
+
+    uint8_t* result = nullptr;
+    size_t size = 0;
+    ASSERT_EQ(uvrpc_promise_get_result(&combined, &result, &size), UVRPC_OK);
+    ASSERT_NE(result, nullptr);
+
+    /* int count, status 2, int32 code, one NUL byte. */
+    EXPECT_EQ(size, sizeof(int) + 1 + sizeof(int32_t) + 1);
+    ASSERT_GT(size, sizeof(int) + 1 + sizeof(int32_t));
+    EXPECT_EQ(result[sizeof(int)], 2);
+    int32_t code = 0;
+    memcpy(&code, result + sizeof(int) + 1, sizeof(code));
+    EXPECT_EQ(code, UVRPC_ERROR_TIMEOUT);
+    EXPECT_EQ(result[size - 1], 0) << "the message is not NUL-terminated";
+
+    FinishCombined();
+    uvrpc_promise_destroy(a);
+}
+
 /* A fulfilled promise with an EMPTY payload: get_result succeeds with a
  * zero-size buffer. allSettled must record it as fulfilled with size 0 -- not
  * fall through to the "pending" status -- and the combined blob must still
