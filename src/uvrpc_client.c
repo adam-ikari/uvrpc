@@ -591,6 +591,14 @@ uvrpc_client_t* uvrpc_client_create(uvrpc_config_t* config) {
     return client;
 }
 
+/* Close the transport block an earlier attempt left behind, so a new connect
+ * does not overwrite it. No-op when there is nothing to close. */
+static void connect_close_previous(uvrpc_client_t* client) {
+    if (client->uvbus) {
+        uvbus_disconnect(client->uvbus);
+    }
+}
+
 /* Reserve the single connect attempt. Returns 0 when another one is already
  * in flight: its callback owns the client state until it runs, and a second
  * attempt would overwrite the transport's block under it. */
@@ -608,6 +616,10 @@ int uvrpc_client_connect(uvrpc_client_t* client) {
     
     if (client->is_connected) return UVRPC_OK;
     if (!connect_begin(client)) return UVRPC_ERROR_INVALID_STATE;
+
+    /* A failed earlier attempt -- or a connection that dropped -- can leave
+     * the transport's block in place. */
+    connect_close_previous(client);
     
     /* Hold the client until the connect callback has run: it carries
      * this pointer, and uvbus_connect is asynchronous on the socket
@@ -651,6 +663,9 @@ int uvrpc_client_connect_with_callback(uvrpc_client_t* client,
         return UVRPC_OK;
     }
     if (!connect_begin(client)) return UVRPC_ERROR_INVALID_STATE;
+
+    /* See uvrpc_client_connect(): a stale attempt is closed, not overwritten. */
+    connect_close_previous(client);
 
     /* Store user callback */
     client->user_connect_callback = callback;
@@ -700,11 +715,9 @@ int uvrpc_client_connect_with_callback(uvrpc_client_t* client,
 /* Disconnect from server */
 void uvrpc_client_disconnect(uvrpc_client_t* client) {
     if (!client) return;
-    
-    if (client->uvbus) {
-        uvbus_disconnect(client->uvbus);
-    }
-    
+
+    connect_close_previous(client);
+
     client->is_connected = 0;
 }
 

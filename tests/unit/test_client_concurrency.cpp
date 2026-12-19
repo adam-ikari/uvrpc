@@ -296,3 +296,47 @@ TEST(UVRPCQuotaLiveTest, AZeroConfigFieldMeansTheDefault) {
     uv_run(&loop, UV_RUN_DEFAULT);
     EXPECT_EQ(0, uv_loop_close(&loop));
 }
+
+/* Retrying a connect after a failed attempt must not leak the failed
+ * attempt's transport block: connect used to allocate a second one over it,
+ * and only the last is closed at teardown (uv_loop_close then returns EBUSY).
+ * The port is held by a bound-but-not-listening socket, so both attempts fail
+ * deterministically with ECONNREFUSED. */
+TEST(UVRPCClientLifetime, RetryingAFailedConnectDoesNotLeakThePreviousAttempt) {
+    uv_loop_t loop;
+    ASSERT_EQ(0, uv_loop_init(&loop));
+
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GE(fd, 0);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    ASSERT_EQ(0, bind(fd, (struct sockaddr*)&addr, sizeof(addr)));
+    socklen_t len = sizeof(addr);
+    ASSERT_EQ(0, getsockname(fd, (struct sockaddr*)&addr, &len));
+
+    char address[64];
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d",
+             (int)ntohs(addr.sin_port));
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_address(cfg, address);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    ASSERT_NE(client, nullptr);
+
+    ASSERT_EQ(uvrpc_client_connect(client), UVRPC_OK);
+    for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    close(fd);
+
+    /* Retry without an explicit disconnect first. */
+    ASSERT_EQ(uvrpc_client_connect(client), UVRPC_OK);
+    for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    uvrpc_client_free(client);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    EXPECT_EQ(0, uv_loop_close(&loop));
+}

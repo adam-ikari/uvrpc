@@ -452,3 +452,19 @@ TEST_F(Endpoint, ASecondConnectWhileTheFirstIsInFlightIsRefused) {
 
     for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
 }
+
+/* Giving up on a connect that is still in flight must not leave the client
+ * permanently "connecting": the attempt's callback ends it, so a later
+ * connect is accepted again. */
+TEST_F(Endpoint, DisconnectingDuringAConnectStillAllowsTheNextOne) {
+    BringUp();
+
+    uvrpc_client_disconnect(client);
+    ASSERT_EQ(uvrpc_client_connect(client), UVRPC_OK);
+    /* Give up before the attempt completes. */
+    uvrpc_client_disconnect(client);
+    for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    EXPECT_EQ(uvrpc_client_connect(client), UVRPC_OK);
+    for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+}
