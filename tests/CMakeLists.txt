@@ -963,6 +963,24 @@ set_tests_properties(broadcast_callback_disconnect PROPERTIES
     TIMEOUT 60
 )
 
+# The INPROC half of this test is a use-after-free: the plain run reads the
+# freed block without noticing. Only a checking tool sees it, so the case is
+# only a regression gate when valgrind runs it.
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
+    add_test(NAME broadcast_callback_disconnect_memcheck
+        COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
+            --quiet
+            --error-exitcode=9
+            --leak-check=full
+            --show-leak-kinds=definite
+            --errors-for-leak-kinds=definite
+            $<TARGET_FILE:broadcast_callback_disconnect>
+    )
+    set_tests_properties(broadcast_callback_disconnect_memcheck PROPERTIES
+        LABELS "memcheck"
+        TIMEOUT 120)
+endif()
+
 # uvbus_send(), uvbus_send_to() and uvbus_broadcast() pass their payload
 # straight down, and the transports that build a frame out of it read `size`
 # bytes from it. IPC, INPROC and SAMELOOP rejected an empty payload; TCP and
