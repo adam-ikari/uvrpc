@@ -405,3 +405,69 @@ TEST(UVRPCQuotaLiveTest, ARingCollisionIsRefusedAndRecovers) {
     uv_run(&loop, UV_RUN_DEFAULT);
     EXPECT_EQ(0, uv_loop_close(&loop));
 }
+
+/* A batch that hits a ring collision partway has already registered and sent
+ * the entries before it. It reports the whole batch as failed, so it must
+ * take those slots back (brain: ring-buffer-over-uthash). */
+TEST(UVRPCQuotaLiveTest, ABatchRefusalRollsBackRegisteredSlots) {
+    uv_loop_t loop;
+    ASSERT_EQ(uv_loop_init(&loop), 0);
+
+    int port = acceptance_free_port();
+    ASSERT_GT(port, 0);
+    char address[64];
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+
+    uvrpc_config_t* server_config = uvrpc_config_new();
+    uvrpc_config_set_loop(server_config, &loop);
+    uvrpc_config_set_address(server_config, address);
+    uvrpc_server_t* server = uvrpc_server_create(server_config);
+    ASSERT_NE(server, nullptr);
+    uvrpc_server_register(server, "ping", quota_ping_handler, nullptr);
+    ASSERT_EQ(uvrpc_server_start(server), UVRPC_OK);
+
+    uvrpc_config_t* client_config = uvrpc_config_new();
+    uvrpc_config_set_loop(client_config, &loop);
+    uvrpc_config_set_address(client_config, address);
+    uvrpc_config_set_max_pending_callbacks(client_config, 64);
+    uvrpc_client_t* client = uvrpc_client_create(client_config);
+    uvrpc_config_free(client_config);
+    ASSERT_NE(client, nullptr);
+
+    int connected = 0;
+    ASSERT_EQ(uvrpc_client_connect_with_callback(client, quota_mark_connected,
+                                                 &connected),
+              UVRPC_OK);
+    for (int i = 0; i < 200 && connected == 0; i++) uv_run(&loop, UV_RUN_ONCE);
+    ASSERT_EQ(connected, 1);
+
+    const char* methods[65];
+    const uint8_t* params[65];
+    size_t sizes[65];
+    uvrpc_callback_t callbacks[65];
+    void* contexts[65];
+    for (int i = 0; i < 65; i++) {
+        methods[i] = "ping";
+        params[i] = nullptr;
+        sizes[i] = 0;
+        callbacks[i] = quota_noop_response;
+        contexts[i] = nullptr;
+    }
+
+    EXPECT_EQ(uvrpc_client_call_batch(client, methods, params, sizes, callbacks,
+                                      contexts, 65),
+              UVRPC_ERROR_CALLBACK_LIMIT);
+    EXPECT_EQ(uvrpc_client_get_pending_count(client), 0)
+        << "the slots taken before the refusal were not rolled back";
+
+    for (int i = 0; i < 2000 && uvrpc_client_get_pending_count(client) > 0; i++) {
+        uv_run(&loop, UV_RUN_ONCE);
+    }
+
+    uvrpc_client_free(client);
+    uvrpc_server_stop(server);
+    uvrpc_server_free(server);
+    uvrpc_config_free(server_config);
+    uv_run(&loop, UV_RUN_DEFAULT);
+    EXPECT_EQ(0, uv_loop_close(&loop));
+}

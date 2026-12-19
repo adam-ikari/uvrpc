@@ -169,3 +169,6 @@ connect-closes-previous|uvrpc_client.c|uvbus_disconnect(client->uvbus);|(void)cl
 # A rejected allSettled entry always carries its NUL-terminated message field,
 # even when the message could not be attached.
 allsettled-message-terminator|uvrpc_primitives.c|total_size += ctx->errors[i] ? strlen(ctx->errors[i]) + 1 : 1;|if (ctx->errors[i]) total_size += strlen(ctx->errors[i]) + 1;|Promises.AllSettledRejectedEntryWithoutAMessageStaysWellFormed
+
+# A refused batch takes back the slots its earlier entries registered.
+batch-refusal-rollback|uvrpc_client.c|for (int i = registered - 1; i >= 0; i--) {|for (int i = registered - 1; i >= 0 && 0; i--) {|UVRPCQuotaLiveTest.ABatchRefusalRollsBackRegisteredSlots
