@@ -1061,6 +1061,37 @@ static void test_tcp_listen_client_alloc_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* INPROC's listener allocates its client table too, and did not check it:
+ * listen reported OK with a NULL table, and the first connecting client was
+ * stored through it. Same shape as [OOM25], one transport over. */
+static void test_inproc_listen_client_alloc_failure(void) {
+    printf("[OOM26] inproc listen client table allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+    check(registry != NULL, "registry created");
+    if (registry) {
+        uvrpc_config_t* cfg = uvrpc_config_new();
+        uvrpc_config_set_loop(cfg, &loop);
+        uvrpc_config_set_address(cfg, "inproc://oom26");
+        uvrpc_config_set_loop_registry(cfg, registry);
+        uvrpc_server_t* server = uvrpc_server_create(cfg);
+        uvrpc_config_free(cfg);
+        check(server != NULL, "server created");
+        if (server) {
+            fail_alloc_size = sizeof(void*) * UVBUS_INITIAL_CLIENT_CAPACITY;
+            fail_alloc_skip = 0;
+            int rc = uvrpc_server_start(server);
+            check(fail_alloc_size == 0, "the injected failure was consumed");
+            check(rc == UVRPC_ERROR_NO_MEMORY, "the allocation failure is reported");
+            uvrpc_server_free(server);
+        }
+        uvbus_loop_registry_free(registry);
+    }
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -1086,6 +1117,7 @@ int main(void) {
     test_uvbus_address_alloc_failure();
     test_all_sync_final_copy_failure();
     test_tcp_listen_client_alloc_failure();
+    test_inproc_listen_client_alloc_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

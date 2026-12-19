@@ -239,6 +239,14 @@ static int inproc_listen(void* impl_ptr, const char* address) {
     }
     endpoint->server_transport = transport;
     endpoint->clients = (void**)uvrpc_alloc(sizeof(void*) * UVBUS_INITIAL_CLIENT_CAPACITY);
+    if (!endpoint->clients) {
+        /* Nothing else references the endpoint yet, so it can be given back
+         * cleanly -- but the registry reference taken above must go with it. */
+        uvrpc_free(endpoint->name);
+        uvrpc_free(endpoint);
+        uvbus_loop_registry_release(transport->registry);
+        return UVBUS_ERROR_NO_MEMORY;
+    }
     endpoint->client_capacity = UVBUS_INITIAL_CLIENT_CAPACITY;
     endpoint->client_count = 0;
     endpoint->next = NULL;
