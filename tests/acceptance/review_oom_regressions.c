@@ -959,6 +959,43 @@ static void test_uvbus_address_alloc_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* allSettled's combined blob is copied into the promise as well; a failure
+ * there must reject it instead of leaving it pending forever. */
+static void test_all_settled_combined_alloc_failure(void) {
+    printf("[OOM23] allSettled combined result allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvrpc_promise_t* p = uvrpc_promise_create(&loop);
+    uvrpc_promise_t* combined = uvrpc_promise_create(&loop);
+    check(p != NULL && combined != NULL, "promises created");
+    if (p && combined) {
+        uint8_t value[61];
+        memset(value, 0xab, sizeof(value));
+        uvrpc_promise_t* pair[1] = {p};
+
+        check(uvrpc_promise_all_settled(pair, 1, combined, &loop) == UVRPC_OK,
+              "allSettled registered");
+        check(uvrpc_promise_resolve(p, value, sizeof(value)) == UVRPC_OK,
+              "participant resolved");
+        /* Blob = int count + status + size_t + payload, and it is copied
+         * twice: once for the blob, once by resolve(). Skip the first. */
+        fail_alloc_size = sizeof(int) + sizeof(uint8_t) + sizeof(size_t) + sizeof(value);
+        fail_alloc_skip = 1;
+        for (int i = 0; i < 40 && uvrpc_promise_is_pending(combined); i++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+        }
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(uvrpc_promise_is_rejected(combined),
+              "the combined promise is rejected, not left pending");
+        check(uvrpc_promise_get_error_code(combined) == UVRPC_ERROR_NO_MEMORY,
+              "reported as NO_MEMORY");
+    }
+    if (p) uvrpc_promise_destroy(p);
+    if (combined) uvrpc_promise_destroy(combined);
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -971,6 +1008,7 @@ int main(void) {
     test_concurrent_result_alloc_failure();
     test_promise_all_result_copy_failure();
     test_promise_all_settled_result_copy_failure();
+    test_all_settled_combined_alloc_failure();
     test_batch_wait_result_copy_failure();
     test_combinator_deadline_setup_failure();
     test_server_method_lower_alloc_failure();
