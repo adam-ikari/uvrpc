@@ -575,6 +575,23 @@ TEST_F(Promises, AllSettledRefusesRepeatedAndNullParticipants) {
     uvrpc_promise_destroy(a);
 }
 
+/* The sync wrapper goes through the same duplicate check, and its failure
+ * path (release combined, return) is a different one from the async case. */
+TEST_F(Promises, AllSyncRefusesRepeatedParticipants) {
+    auto* a = uvrpc_promise_create(&loop);
+    ASSERT_NE(a, nullptr);
+
+    uvrpc_promise_t* repeated[2] = {a, a};
+    uint8_t* result = nullptr;
+    size_t size = 0;
+    EXPECT_EQ(uvrpc_promise_all_sync(repeated, 2, &result, &size, &loop),
+              UVRPC_ERROR_INVALID_PARAM);
+    EXPECT_EQ(result, nullptr);
+    EXPECT_EQ(size, 0u);
+
+    uvrpc_promise_destroy(a);
+}
+
 /* race shares the NULL problem with all/allSettled but not the duplicate one:
  * a NULL element can never report, so an array whose only entries are NULL
  * leaves the combined promise pending forever; a repeated promise is harmless

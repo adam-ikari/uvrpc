@@ -180,3 +180,7 @@ error-message-truncated|uvrpc_client.c|if (message_len >= sizeof(error_text)) {|
 # A response is only written to a client the server still tracks: a handler
 # that ran the loop may have lost it.
 live-target-guard|uvrpc_server.c|return found ? UVRPC_OK : UVRPC_ERROR_NOT_CONNECTED;|return found + 1 ? UVRPC_OK : UVRPC_ERROR_NOT_CONNECTED;|Endpoint.AResponseAfterTheClientLeftDuringTheHandlerIsRefused
+
+# A promise passed twice can never report both slots, so every combinator
+# refuses the input up front -- the sync wrapper included.
+duplicate-participants-refused|uvrpc_primitives.c|if (promises[j] == promises[i]) {|if (0) {|Promises.AllSyncRefusesRepeatedParticipants
