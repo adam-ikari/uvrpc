@@ -1,14 +1,20 @@
 /*
- * A TCP read that would overrun the 256 KB frame buffer closes the connection.
- * That close has to go through the same bookkeeping as every other close: the
- * client leaves the transport's table and the layer above is told. It used to
- * only uv_close() the handle, so the RPC server's ledger kept the client
- * forever (max_clients permanently consumed) and the transport's client table
- * kept a pointer to a block on_client_close was about to free.
+ * A stream read that would overrun the 256 KB frame buffer has to close the
+ * connection through the same bookkeeping as every other close: the client
+ * leaves the transport's table and the layer above is told. TCP used to only
+ * uv_close() the handle, so the RPC server's ledger kept the client forever
+ * (max_clients permanently consumed) and the transport's client table kept a
+ * pointer to a block on_client_close was about to free. IPC used to discard
+ * the buffered bytes and keep the connection: a stream cannot resynchronize
+ * after a partial frame is dropped, so the connection was wedged for good --
+ * still counted, still "connected", every later frame misparsed.
  *
  * Reachable without an attacker: a handler that runs the loop (a blocking
  * await does) stops frame processing for its connection, so the peer's
  * in-flight bytes pile up in the read buffer while the handler runs.
+ *
+ * Runs on both stream transports. A sibling driver is exactly where this
+ * defect shape recurs, so the scenario is table-driven instead of TCP-only.
  *
  * Run: ctest -R read_buffer_overflow
  */
@@ -56,15 +62,19 @@ static void flood_handler(uvrpc_request_t* req, void* ctx) {
     }
 }
 
-int main(void) {
+/* One full server+client run over the given address. Owns its loop so one
+ * scenario cannot leave handles behind for the next. */
+static void run_scenario(const char* label, const char* address) {
     uv_loop_t loop;
     uv_timer_t watchdog;
 
-    setvbuf(stdout, NULL, _IONBF, 0);
+    printf("-- %s (%s)\n", label, address);
+    handler_calls = 0;
 
     if (uv_loop_init(&loop) != 0) {
         printf("FAIL: uv_loop_init\n");
-        return 1;
+        failures++;
+        return;
     }
     handler_loop = &loop;
 
@@ -72,12 +82,15 @@ int main(void) {
     uv_timer_start(&watchdog, watchdog_cb, WATCHDOG_MS, 0);
     uv_unref((uv_handle_t*)&watchdog);
 
-    int port = acceptance_free_port();
-    check(port > 0, "a free port");
-    char address[64];
-    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
-
     uvrpc_config_t* cfg = uvrpc_config_new();
+    if (!cfg) {
+        printf("FAIL: uvrpc_config_new\n");
+        failures++;
+        uv_close((uv_handle_t*)&watchdog, NULL);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        uv_loop_close(&loop);
+        return;
+    }
     uvrpc_config_set_loop(cfg, &loop);
     uvrpc_config_set_address(cfg, address);
     uvrpc_server_t* server = uvrpc_server_create(cfg);
@@ -87,8 +100,10 @@ int main(void) {
     if (!server || !client) {
         if (client) uvrpc_client_free(client);
         if (server) uvrpc_server_free(server);
+        uv_close((uv_handle_t*)&watchdog, NULL);
+        uv_run(&loop, UV_RUN_NOWAIT);
         uv_loop_close(&loop);
-        return 1;
+        return;
     }
 
     check(uvrpc_server_register(server, "flood", flood_handler, NULL) == UVRPC_OK,
@@ -112,7 +127,7 @@ int main(void) {
     /* The overflowed connection was closed; the client must be off the ledger
      * just like any other closed connection. */
     check(uvrpc_server_get_client_count(server) == 0,
-          "the closed client is not left on the server ledger");
+          "the overflowed client is not left on the server ledger");
 
     uvrpc_client_free(client);
     uvrpc_server_free(server);
@@ -124,6 +139,24 @@ int main(void) {
         printf("FAIL: uv_loop_close did not return 0 -- a handle was never closed\n");
         failures++;
     }
+}
+
+int main(void) {
+    char tcp_address[64];
+    char ipc_address[64];
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+
+    int port = acceptance_free_port();
+    check(port > 0, "a free port");
+    snprintf(tcp_address, sizeof(tcp_address), "tcp://127.0.0.1:%d", port);
+    snprintf(ipc_address, sizeof(ipc_address), "ipc:///tmp/uvrpc_overflow_%d.sock",
+             (int)getpid());
+    unlink(ipc_address + strlen("ipc://"));
+
+    run_scenario("tcp", tcp_address);
+    run_scenario("ipc", ipc_address);
+    unlink(ipc_address + strlen("ipc://"));
 
     if (failures) {
         printf("\nread_buffer_overflow: %d failure(s)\n", failures);

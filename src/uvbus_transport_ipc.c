@@ -265,11 +265,35 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
             memcpy(client->read_buffer + client->read_pos, buf->base, nread);
             client->read_pos += nread;
         } else {
-            /* Buffer overflow - reset and log error */
-            UVBUS_LOG_ERROR("Buffer overflow: read_pos=%zu, nread=%zd, buffer_size=%zu",  /* cppcheck-suppress invalidPrintfArgType_sint */
+            /* Buffer overflow detected - close connection to prevent attacks.
+             * Resetting instead was worse than dropping the bytes: a stream
+             * cannot resynchronize after a partial frame is lost, so every
+             * later frame was misparsed, the connection never closed, and the
+             * client stayed counted on the server ledger for good. */
+            UVBUS_LOG_ERROR("Buffer overflow detected: read_pos=%zu, nread=%zd, buffer_size=%zu",  /* cppcheck-suppress invalidPrintfArgType_sint */
                     client->read_pos, nread, sizeof(client->read_buffer));
-            client->read_pos = 0;
             uvrpc_free(buf->base);
+            /* Same bookkeeping as every other close (see on_client_read's
+             * nread<0 path): tell the layer above and take the client out of
+             * the server's table before the block can be released. */
+            ipc_forget_client(transport, client);
+            if (!transport->is_server) {
+                /* The block belongs to uvrpc_client, which closes it; stop
+                 * reading and clear the flag the send path checks. */
+                uv_read_stop((uv_stream_t*)&client->pipe_handle);
+                transport->is_connected = 0;
+                return;
+            }
+            if (client->in_dispatch) {
+                /* Closed at the end of the dispatch; this frame still owns
+                 * the block. */
+                client->close_pending = 1;
+                return;
+            }
+            client->parent_transport = NULL;
+            if (!uv_is_closing((uv_handle_t*)&client->pipe_handle)) {
+                uv_close((uv_handle_t*)&client->pipe_handle, on_ipc_client_closed);
+            }
             return;
         }
 

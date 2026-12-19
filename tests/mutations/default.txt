@@ -190,3 +190,4 @@ duplicate-participants-refused|uvrpc_primitives.c|if (promises[j] == promises[i]
 # Without the report the client is counted forever and the transport table
 # keeps a pointer to a block the close callback frees.
 tcp-overflow-reports-close|uvbus_transport_tcp.c|        transport->conn_close_cb(client, transport->conn_close_ctx);|        (void)0;|ReadBufferOverflow|read_buffer_overflow
+ipc-overflow-reports-close|uvbus_transport_ipc.c|        transport->conn_close_cb(client, transport->conn_close_ctx);|        (void)0;|ReadBufferOverflow|read_buffer_overflow
