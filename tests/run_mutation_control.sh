@@ -22,6 +22,10 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILD=${1:-$ROOT/build-verify}
 MUTATION_FILE=${2:-}
+# A mutated build can hang instead of failing (measured: dropping the server
+# ledger's array update corrupts the heap and the run never returns). Without
+# a limit the whole gate waits forever. Override for a slow machine.
+MUTATION_TIMEOUT=${MUTATION_TIMEOUT:-300}
 # Prefer the checked-in list so new entries are data, not script edits.
 if [ -z "$MUTATION_FILE" ] && [ -f "$ROOT/tests/mutations/default.txt" ]; then
     MUTATION_FILE=$ROOT/tests/mutations/default.txt
@@ -147,9 +151,15 @@ PY
         continue
     fi
 
-    "$TEST_BIN" --gtest_filter="$filter" >"$TMP/out.log" 2>&1
+    timeout "$MUTATION_TIMEOUT" "$TEST_BIN" --gtest_filter="$filter" >"$TMP/out.log" 2>&1
     rc=$?
-    if [ $rc -eq 0 ]; then
+    if [ $rc -eq 124 ]; then
+        # A hang is a detection, but not a clean one: without this timeout
+        # the whole gate (and its CI job) would wait forever, because the
+        # test never reaches its own failure. Say so instead of calling it
+        # an ordinary red.
+        echo "ok   $name: $filter hung and was killed after ${MUTATION_TIMEOUT}s"
+    elif [ $rc -eq 0 ]; then
         echo "FAIL $name: mutation survived -- $filter does not detect it"
         survived=$((survived + 1))
     else
