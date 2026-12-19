@@ -33,6 +33,11 @@ static int fail_msgid_ctx;
 static int fail_bus_config;
 /* One-shot: fail the next uvrpc_alloc() of exactly this size. */
 static size_t fail_alloc_size;
+/* One-shot: fail the next uvrpc_alloc() of at least this size. Used when the
+ * exact size is not known up front (a frame copy's size depends on the
+ * encoded request), but everything smaller in the window is known not to be
+ * the target. */
+static size_t fail_alloc_min_size;
 /* Skip this many matching allocations first (the same payload is copied more
  * than once on the way to an async result). */
 static int fail_alloc_skip;
@@ -63,6 +68,13 @@ uvbus_config_t* __wrap_uvbus_config_new(void) {
 }
 
 void* __wrap_uvrpc_alloc(size_t size) {
+    /* libuv's read alloc callback asks for exactly 64 KB on every read event.
+     * It is not the target of the frame-copy case, and it runs before the
+     * frames in the same callback, so let it through. */
+    if (fail_alloc_min_size != 0 && size >= fail_alloc_min_size && size != 65536) {
+        fail_alloc_min_size = 0;
+        return NULL;
+    }
     if (fail_alloc_size != 0 && size == fail_alloc_size) {
         if (fail_alloc_skip > 0) {
             fail_alloc_skip--;
@@ -1170,6 +1182,92 @@ static void test_read_alloc_failure_is_not_a_disconnect(void) {
     run_read_alloc_failure_case("IPC", address);
 }
 
+/* A frame that cannot be copied is one lost request, not a lost stream.
+ * read_pos was reset, so every frame already buffered behind the failed one
+ * was discarded too -- and if the buffer ended mid-frame, everything after it
+ * was parsed at the wrong offset. Skipping exactly the failed frame keeps the
+ * stream aligned. */
+static int skipped_frame_calls;
+
+static void counting_handler(uvrpc_request_t* req, void* ctx) {
+    (void)req;
+    (void)ctx;
+    skipped_frame_calls++;
+}
+
+static void run_frame_alloc_failure_case(const char* label, const char* address) {
+    printf("      %s\n", label);
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_address(cfg, address);
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    check(server != NULL && client != NULL, "server and client created");
+    if (!server || !client) {
+        if (client) uvrpc_client_free(client);
+        if (server) uvrpc_server_free(server);
+        for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+        uv_loop_close(&loop);
+        return;
+    }
+
+    check(uvrpc_server_register(server, "count", counting_handler, NULL) == UVRPC_OK,
+          "handler registered");
+    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
+    for (int i = 0; i < 50; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    /* Warm-up: the first read allocates the connection's 64 KB read buffer.
+     * Without it the injected failure below would hit that allocation
+     * instead of the frame copy. */
+    skipped_frame_calls = 0;
+    check(uvrpc_client_call_oneway(client, "count", NULL, 0) == UVRPC_OK,
+          "warm-up request accepted");
+    for (int i = 0; i < 500 && skipped_frame_calls == 0; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    check(skipped_frame_calls == 1, "the warm-up request ran");
+    skipped_frame_calls = 0;
+
+    enum { REQUESTS = 30 };
+    uint8_t params[2000];
+    memset(params, 0x5a, sizeof(params));
+    for (int i = 0; i < REQUESTS; i++) {
+        check(uvrpc_client_call_oneway(client, "count", params, sizeof(params)) == UVRPC_OK,
+              "oneway request accepted");
+    }
+
+    /* Nothing else in flight is this large: the read buffer already exists
+     * and the requests were encoded before this line, so the next big
+     * allocation is the server's per-frame copy. */
+    fail_alloc_min_size = 1500;
+    for (int i = 0; i < 2000 && fail_alloc_min_size != 0; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    check(fail_alloc_min_size == 0, "the injected frame-copy failure was consumed");
+    for (int i = 0; i < 2000 && skipped_frame_calls < REQUESTS - 1; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    check(skipped_frame_calls == REQUESTS - 1,
+          "every frame but the one that could not be copied was dispatched");
+
+    uvrpc_client_free(client);
+    uvrpc_server_free(server);
+    for (int i = 0; i < 50; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
+static void test_frame_alloc_failure_keeps_framing(void) {
+    printf("[OOM29] frame copy allocation failure keeps the stream framed\n");
+    char address[128];
+    int port = acceptance_free_port();
+    check(port > 0, "a free port");
+    if (port <= 0) return;
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+    run_frame_alloc_failure_case("TCP", address);
+    snprintf(address, sizeof(address), "ipc:///tmp/uvrpc_oom29_%d.sock", (int)getpid());
+    unlink(address + 6);
+    run_frame_alloc_failure_case("IPC", address);
+}
+
 /* The server's client-tracking array starts at 128 entries. When it has to
  * grow and the realloc fails, the request used to be dropped without a word:
  * the client was connected, waited for an answer, and only its deadline ended
@@ -1287,6 +1385,7 @@ int main(void) {
     test_tcp_listen_client_alloc_failure();
     test_inproc_listen_client_alloc_failure();
     test_read_alloc_failure_is_not_a_disconnect();
+    test_frame_alloc_failure_keeps_framing();
     test_server_client_table_grow_failure();
 
     if (failures == 0) {

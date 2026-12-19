@@ -407,8 +407,14 @@ static void on_client_recv(uv_udp_t* handle, ssize_t nread, const uv_buf_t* buf,
                     if (transport->error_cb) {
                         transport->error_cb(UVBUS_ERROR_NO_MEMORY, "Frame allocation failed", transport->callback_ctx);
                     }
-                    client->read_pos = 0;
-                    break;
+                    /* One frame is lost, the stream is not: drop exactly this
+                     * frame instead of every frame buffered behind it. */
+                    size_t remaining = client->read_pos - total_size;
+                    if (remaining > 0 && remaining < sizeof(client->read_buffer)) {
+                        memmove(client->read_buffer, client->read_buffer + total_size, remaining);
+                    }
+                    client->read_pos = remaining;
+                    continue;
                 }
                 memcpy(frame_copy, client->read_buffer + 4, frame_size);
 
