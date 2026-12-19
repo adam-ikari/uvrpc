@@ -340,3 +340,68 @@ TEST(UVRPCClientLifetime, RetryingAFailedConnectDoesNotLeakThePreviousAttempt) {
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
     EXPECT_EQ(0, uv_loop_close(&loop));
 }
+
+/* Two msgids with the same low bits share a ring slot, and a call that finds
+ * it occupied is refused, not queued (brain: ring-buffer-over-uthash). With
+ * the minimum ring of 64 slots the 65th call must collide with the first;
+ * the 64 accepted ones drain normally afterwards. */
+TEST(UVRPCQuotaLiveTest, ARingCollisionIsRefusedAndRecovers) {
+    uv_loop_t loop;
+    ASSERT_EQ(uv_loop_init(&loop), 0);
+
+    int port = acceptance_free_port();
+    ASSERT_GT(port, 0);
+    char address[64];
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+
+    uvrpc_config_t* server_config = uvrpc_config_new();
+    uvrpc_config_set_loop(server_config, &loop);
+    uvrpc_config_set_address(server_config, address);
+    uvrpc_server_t* server = uvrpc_server_create(server_config);
+    ASSERT_NE(server, nullptr);
+    uvrpc_server_register(server, "ping", quota_ping_handler, nullptr);
+    ASSERT_EQ(uvrpc_server_start(server), UVRPC_OK);
+
+    uvrpc_config_t* client_config = uvrpc_config_new();
+    uvrpc_config_set_loop(client_config, &loop);
+    uvrpc_config_set_address(client_config, address);
+    uvrpc_config_set_max_pending_callbacks(client_config, 64);
+    uvrpc_client_t* client = uvrpc_client_create(client_config);
+    uvrpc_config_free(client_config);
+    ASSERT_NE(client, nullptr);
+
+    int connected = 0;
+    ASSERT_EQ(uvrpc_client_connect_with_callback(client, quota_mark_connected,
+                                                 &connected),
+              UVRPC_OK);
+    for (int i = 0; i < 200 && connected == 0; i++) uv_run(&loop, UV_RUN_ONCE);
+    ASSERT_EQ(connected, 1);
+
+    int accepted = 0;
+    int refused = 0;
+    for (int i = 0; i < 65; i++) {
+        int ret = uvrpc_client_call(client, "ping", nullptr, 0,
+                                    quota_noop_response, nullptr);
+        if (ret == UVRPC_OK) {
+            accepted++;
+        } else {
+            EXPECT_EQ(ret, UVRPC_ERROR_CALLBACK_LIMIT);
+            refused++;
+        }
+    }
+    EXPECT_EQ(accepted, 64);
+    EXPECT_EQ(refused, 1);
+    EXPECT_EQ(uvrpc_client_get_pending_count(client), 64);
+
+    for (int i = 0; i < 2000 && uvrpc_client_get_pending_count(client) > 0; i++) {
+        uv_run(&loop, UV_RUN_ONCE);
+    }
+    EXPECT_EQ(uvrpc_client_get_pending_count(client), 0);
+
+    uvrpc_client_free(client);
+    uvrpc_server_stop(server);
+    uvrpc_server_free(server);
+    uvrpc_config_free(server_config);
+    uv_run(&loop, UV_RUN_DEFAULT);
+    EXPECT_EQ(0, uv_loop_close(&loop));
+}
