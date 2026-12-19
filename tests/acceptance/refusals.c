@@ -223,6 +223,27 @@ static void run_retry_case(uv_loop_t* loop, uvbus_loop_registry_t* registry,
     check(uvrpc_client_get_pending_count(client) == 0,
           "every refused attempt returned its slot");
 
+    /* A batch whose send fails partway has the same rollback duty: the entry
+     * that failed is registered but was never sent, and the caller is told
+     * the whole batch failed. */
+    check(uvrpc_client_set_max_retries(client, 0) == UVRPC_OK, "retries off");
+    int pending_before = uvrpc_client_get_pending_count(client);
+    send_attempts = 0;
+    fail_sends = 1;  /* the first entry's send fails after it registered */
+    const char* batch_methods[2] = {"count", "count"};
+    const uint8_t* batch_params[2] = {NULL, NULL};
+    size_t batch_sizes[2] = {0, 0};
+    uvrpc_callback_t batch_callbacks[2] = {on_response, on_response};
+    void* batch_contexts[2] = {NULL, NULL};
+    int batch_rc = uvrpc_client_call_batch(client, batch_methods, batch_params,
+                                           batch_sizes, batch_callbacks,
+                                           batch_contexts, 2);
+    fail_sends = 0;
+    check(batch_rc == UVRPC_ERROR_TRANSPORT_BUSY,
+          "a failed batch send is reported as busy");
+    check(uvrpc_client_get_pending_count(client) == pending_before,
+          "the failed batch returned the slot it had taken");
+
     uvrpc_client_free(client);
     uvrpc_server_stop(server);
     uvrpc_server_free(server);
