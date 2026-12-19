@@ -140,7 +140,12 @@ void uvrpc_async_result_free(uvrpc_async_result_t* result);
  *        uvrpc_async_result_free(). It is left untouched on failure.
  * @param count number of calls
  * @param timeout_ms timeout in milliseconds (0 for no timeout)
- * @return UVRPC_OK on success, UVRPC_ERROR_TIMEOUT on timeout
+ * @return UVRPC_OK when every call completed, UVRPC_ERROR_TIMEOUT on timeout,
+ *         or the first synchronous error when no call could be started at all
+ *         (the wait then ends early: a refused call can never complete).
+ *         A call the server answered with an error frame still counts as
+ *         completed -- like allSettled, the error is in results[i]
+ *         (status/error_code), so check it before using the payload.
  */
 int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
                      uvrpc_client_t** clients,
@@ -162,7 +167,10 @@ int uvrpc_async_all(uvrpc_async_ctx_t* ctx,
  * @param completed_index index of the completed call
  * @param count number of calls
  * @param timeout_ms timeout in milliseconds (0 for no timeout)
- * @return UVRPC_OK on success, UVRPC_ERROR_TIMEOUT on timeout
+ * @return UVRPC_OK with the first completed answer in @p result (and its
+ *         index in @p completed_index), UVRPC_ERROR_TIMEOUT on timeout, or the
+ *         first synchronous error when no call could be started. A call that
+ *         was refused synchronously never wins, even though it has a slot.
  */
 int uvrpc_async_any(uvrpc_async_ctx_t* ctx,
                      uvrpc_client_t** clients,
