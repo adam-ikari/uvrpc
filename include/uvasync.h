@@ -531,6 +531,9 @@ int uvasync_submit_and_wait(
  * @param result_sizes Output array of result sizes
  * @param timeout_ms Timeout in milliseconds
  * @return UVASYNC_OK on success, uvasync error code on failure
+ *
+ * @note On failure both output pointers are set to NULL -- there is no
+ *       half-filled array to interpret, and the caller must not free them.
  */
 int uvasync_submit_batch_and_wait(
     uvasync_scheduler_t* scheduler,
