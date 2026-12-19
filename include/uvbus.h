@@ -376,6 +376,10 @@ uvbus_t* uvbus_server_new(uvbus_config_t* config);
 
 /**
  * Start listening
+ *
+ * Binds the address on the first call. The listener stays bound across
+ * uvbus_stop(), so a later call only resumes admission -- the same idempotent
+ * rule uvbus_connect() follows for clients.
  */
 uvbus_error_t uvbus_listen(uvbus_t* bus);
 
