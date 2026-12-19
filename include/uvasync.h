@@ -323,7 +323,10 @@ uvasync_scheduler_t* uvasync_scheduler_create(
 /**
  * @brief Destroy async scheduler
  *
- * Waits for all pending tasks to complete, then cleans up resources.
+ * Does not block. If tasks are still running it runs one non-blocking loop
+ * turn first, then queues the closes and returns -- an asynchronous task that
+ * spans turns is not waited for, and the caller must not free data its task
+ * function still uses.
  *
  * The block is not returned to the allocator on this call. Its concurrency
  * semaphore and its completion waitgroup each hold a uv_async_t *inside* it,
