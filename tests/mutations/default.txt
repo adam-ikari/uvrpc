@@ -176,3 +176,7 @@ batch-refusal-rollback|uvrpc_client.c|for (int i = registered - 1; i >= 0; i--) 
 # A peer-controlled error message is truncated to the client's fixed buffer,
 # never overrun.
 error-message-truncated|uvrpc_client.c|if (message_len >= sizeof(error_text)) {|if (0) {|Endpoint.ALongErrorFromThePeerIsTruncatedNotOverflowed
+
+# A response is only written to a client the server still tracks: a handler
+# that ran the loop may have lost it.
+live-target-guard|uvrpc_server.c|return found ? UVRPC_OK : UVRPC_ERROR_NOT_CONNECTED;|return found + 1 ? UVRPC_OK : UVRPC_ERROR_NOT_CONNECTED;|Endpoint.AResponseAfterTheClientLeftDuringTheHandlerIsRefused

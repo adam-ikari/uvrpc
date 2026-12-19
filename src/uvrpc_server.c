@@ -517,6 +517,31 @@ int uvrpc_server_get_client_count(uvrpc_server_t* server) {
     return server ? server->current_clients : 0;
 }
 
+/* What a response send should report about its target: OK when the client
+ * that sent the request is still in the server's table, NOT_CONNECTED when it
+ * is gone, INVALID_PARAM when the request itself is unusable.
+ *
+ * A handler may run the event loop (a blocking await), and a disconnect
+ * processed inside it removes the client from the table before the transport
+ * can free its block (server_conn_closed() runs first on every transport).
+ * The table is therefore the authority on "is this target still alive", and
+ * the pointer is only compared, never dereferenced, so looking up a stale one
+ * is safe. */
+static int request_target_error(uvrpc_request_t* req) {
+    if (!req || !req->server || !req->client_ctx) {
+        return UVRPC_ERROR_INVALID_PARAM;
+    }
+    uvrpc_server_t* server = req->server;
+    int found = 0;
+    for (int i = 0; i < server->current_clients; i++) {
+        if (server->client_ctxs[i] == req->client_ctx) {
+            found = 1;
+            break;
+        }
+    }
+    return found ? UVRPC_OK : UVRPC_ERROR_NOT_CONNECTED;
+}
+
 /* Send response */
 void uvrpc_request_send_response(uvrpc_request_t* req, int status,
                                   const uint8_t* result, size_t result_size) {
@@ -530,9 +555,9 @@ void uvrpc_request_send_response(uvrpc_request_t* req, int status,
         return;
     }
 
-    if (!req || !req->server || !req->client_ctx) {
-        UVRPC_LOG_ERROR("send_response: invalid request or client_ctx is NULL (req=%p, server=%p, client_ctx=%p)",
-                (void*)req, req ? (void*)req->server : NULL, req ? (void*)req->client_ctx : NULL);
+    int target_error = request_target_error(req);
+    if (target_error != UVRPC_OK) {
+        UVRPC_LOG_ERROR("send_response: no live client (req=%p, error=%d)", (void*)req, target_error);
         return;
     }
 
@@ -569,6 +594,11 @@ void uvrpc_request_send_response_more(uvrpc_request_t* req, const uint8_t* resul
                 (void*)req, req ? (void*)req->server : NULL, req ? (void*)req->client_ctx : NULL);
         return;
     }
+    int target_error = request_target_error(req);
+    if (target_error != UVRPC_OK) {
+        UVRPC_LOG_ERROR("send_response_more: no live client (req=%p, error=%d)", (void*)req, target_error);
+        return;
+    }
 
     uvrpc_server_t* server = req->server;
 
@@ -600,6 +630,10 @@ void uvrpc_request_free(uvrpc_request_t* req) {
 int uvrpc_response_send(uvrpc_request_t* req, const uint8_t* result, size_t result_size) {
     if (!req || !req->server || !req->client_ctx) {
         return UVRPC_ERROR_INVALID_PARAM;
+    }
+    int target_error = request_target_error(req);
+    if (target_error != UVRPC_OK) {
+        return target_error;
     }
 
     /* Encode response */
@@ -633,6 +667,10 @@ int uvrpc_response_send(uvrpc_request_t* req, const uint8_t* result, size_t resu
 int uvrpc_response_send_error(uvrpc_request_t* req, int32_t error_code, const char* error_message) {
     if (!req || !req->server || !req->client_ctx) {
         return UVRPC_ERROR_INVALID_PARAM;
+    }
+    int target_error = request_target_error(req);
+    if (target_error != UVRPC_OK) {
+        return target_error;
     }
 
     /* Encode error in response data payload: code + message */
@@ -673,6 +711,10 @@ int uvrpc_response_send_stream(uvrpc_request_t* req, const uint8_t* chunk,
 
     if (!req || !req->server || !req->client_ctx) {
         return UVRPC_ERROR_INVALID_PARAM;
+    }
+    int target_error = request_target_error(req);
+    if (target_error != UVRPC_OK) {
+        return target_error;
     }
 
     /* A non-final chunk is a ResponseMore (type=2) so the client keeps its

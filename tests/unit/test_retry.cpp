@@ -66,6 +66,20 @@ protected:
     /* Answer with an error whose message is longer than the client's fixed
      * copy buffer, to pin the truncation. */
     bool long_error = false;
+    /* Run the loop inside the handler before answering -- what a blocking
+     * await does -- so a disconnect armed by the test is processed mid-call. */
+    bool nested_wait = false;
+    int nested_send_result = 12345;
+
+    /* Member, not a lambda: a lambda is not a member of Endpoint and cannot
+     * reach its protected fields through `self`. */
+    static void kill_client(uv_timer_t* timer) {
+        auto* self = static_cast<Endpoint*>(timer->data);
+        if (self->client) {
+            uvrpc_client_free(self->client);
+            self->client = nullptr;
+        }
+    }
 
     void SetUp() override {
         uv_loop_init(&loop);
@@ -98,6 +112,16 @@ protected:
          * stack local in the dispatch function -- so returning here simply
          * leaves the call unanswered. */
         if (self->silent) return;
+        if (self->nested_wait) {
+            for (int i = 0; i < 200; i++) {
+                uv_run(&self->loop, UV_RUN_NOWAIT);
+                usleep(1000);
+            }
+            self->nested_send_result =
+                uvrpc_response_send(req, (const uint8_t*)"late", 4);
+            uvrpc_request_free(req);
+            return;
+        }
         if (self->long_error) {
             char message[301];
             memset(message, 'e', sizeof(message) - 1);
@@ -504,4 +528,35 @@ TEST_F(Endpoint, ALongErrorFromThePeerIsTruncatedNotOverflowed) {
     }
 
     EXPECT_EQ(captured_error.size(), 255u);
+}
+
+/* A handler may run the event loop (a blocking await). If that processes the
+ * client's disconnect, the transport block behind req->client_ctx can be
+ * freed before the handler answers. The server's tracking table is the
+ * authority on whether the target is still live, and the send is refused
+ * instead of written through a dead pointer. */
+TEST_F(Endpoint, AResponseAfterTheClientLeftDuringTheHandlerIsRefused) {
+    BringUp();
+    nested_wait = true;
+    nested_send_result = 12345;
+
+    uv_timer_t killer;
+    ASSERT_EQ(0, uv_timer_init(&loop, &killer));
+    killer.data = this;
+    ASSERT_EQ(0, uv_timer_start(&killer, kill_client, 10, 0));
+
+    /* No response callback: a pending slot would only complicate what is
+     * being tested. */
+    EXPECT_EQ(uvrpc_client_call(client, "echo", (const uint8_t*)"x", 1,
+                                nullptr, nullptr),
+              UVRPC_OK);
+    for (int i = 0; i < 400 && nested_send_result == 12345; i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(1000);
+    }
+
+    uv_close((uv_handle_t*)&killer, nullptr);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    EXPECT_EQ(nested_send_result, UVRPC_ERROR_NOT_CONNECTED);
 }

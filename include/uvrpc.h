@@ -199,10 +199,13 @@ typedef struct uvrpc_response uvrpc_response_t;
 /**
  * @brief Request handler callback type (server-side)
  *
- * The request and its client context are valid only for the duration of the
- * call. Do not run the event loop (or any blocking wait) from a handler: a
- * disconnect processed inside it can release the client context out from
- * under you, and the response you send afterwards would target freed memory.
+ * The request is valid only for the duration of the call. Avoid running the
+ * event loop from a handler (a blocking await does): a disconnect processed
+ * inside it can tear down the peer -- and the server -- while the handler
+ * still holds this request. Response sends to a client that is gone are
+ * refused (UVRPC_ERROR_NOT_CONNECTED, logged by the void entry points)
+ * rather than written through a dead pointer, but nothing else about the
+ * request is protected.
  *
  * @param req Incoming request object
  * @param ctx User context provided during registration
