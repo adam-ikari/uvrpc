@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-18T17:24:21.357Z._
+_Auto-generated. Last updated 2026-12-19T08:07:32.691Z._
 
 - [a-client-must-be-told-its-connection-died](pages/a-client-must-be-told-its-connection-died.md) — category: decision | tags: [client, transport, uvbus, lifecycle, error-reporting] | ## Constraint
 - [async-callback-lifetime-token](pages/async-callback-lifetime-token.md) — category: decision | tags: [libuv, lifetime, async, callback, refcount] | ## Constraint
@@ -29,6 +29,7 @@ _Auto-generated. Last updated 2026-12-18T17:24:21.357Z._
 - [server-client-accounting-needs-identity-removal](pages/server-client-accounting-needs-identity-removal.md) — category: decision | tags: [server, transport, uvbus, api-design, resource-accounting] | ## Constraint
 - [server-stop-is-admission-not-unbind](pages/server-stop-is-admission-not-unbind.md) — category: decision | tags: [server, transport, api-design, protocol] | ## Constraint
 - [sibling-transports-must-be-diffed](pages/sibling-transports-must-be-diffed.md) — category: decision | tags: [transport, uvbus, maintenance, review-process] | ## Constraint
+- [test-port-probe-is-not-a-reservation](pages/test-port-probe-is-not-a-reservation.md) — category: concept | tags: [testing, flaky, ports, parallel] | ## Constraint
 - [tls-auth-deferred](pages/tls-auth-deferred.md) — category: decision | tags: [security, scope, roadmap] | ## Current state (2026-12-11: mTLS mandatory, minimal capability)
 - [uv-run-once-benchmark-methodology](pages/uv-run-once-benchmark-methodology.md) — category: concept | tags: [benchmark, measurement, methodology] | ## What these numbers measure
 - [uvbus-transport-abstraction](pages/uvbus-transport-abstraction.md) — category: decision | tags: [transport, architecture, uvbus] | UVBus is uvrpc's transport layer: one `uvbus_t` bus object + **one 7-slot vtable**, implemented as peers by 5 transport drivers (tcp / udp /
