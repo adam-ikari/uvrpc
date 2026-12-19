@@ -184,3 +184,9 @@ live-target-guard|uvrpc_server.c|return found ? UVRPC_OK : UVRPC_ERROR_NOT_CONNE
 # A promise passed twice can never report both slots, so every combinator
 # refuses the input up front -- the sync wrapper included.
 duplicate-participants-refused|uvrpc_primitives.c|if (promises[j] == promises[i]) {|if (0) {|Promises.AllSyncRefusesRepeatedParticipants
+
+# The overflow close must do the same bookkeeping as every other close: the
+# layer above is told, so the RPC server drops the client from its ledger.
+# Without the report the client is counted forever and the transport table
+# keeps a pointer to a block the close callback frees.
+tcp-overflow-reports-close|uvbus_transport_tcp.c|        transport->conn_close_cb(client, transport->conn_close_ctx);|        (void)0;|ReadBufferOverflow|read_buffer_overflow

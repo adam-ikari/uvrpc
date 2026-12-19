@@ -32,6 +32,14 @@ DEFAULT_TEST_BIN=uvrpc_integration_tests
 # Every binary a mutation can target: settled before the archive is touched
 # and rebuilt by restore(), so whichever one ran last is left intact.
 TEST_TARGETS="uvrpc_integration_tests uvrpc_tests"
+# A mutation may name a plain C acceptance binary in its sixth field. Those
+# take part in the settling and the restore too: a target that is not rebuilt
+# after the archive is restored stays linked against the mutated archive.
+if [ -f "$MUTATION_FILE" ]; then
+    EXTRA_TARGETS=$(awk -F'|' '!/^[[:space:]]*(#|$)/ && NF >= 6 && $6 != "" {print $6}' \
+        "$MUTATION_FILE" | sort -u | tr '\n' ' ')
+    TEST_TARGETS="$TEST_TARGETS $EXTRA_TARGETS"
+fi
 TMP=$(mktemp -d /tmp/uvrpc-mutation.XXXXXX)
 FLAGS_FILE=$BUILD/CMakeFiles/uvrpc.dir/flags.make
 
