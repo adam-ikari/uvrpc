@@ -36,8 +36,11 @@ static size_t fail_alloc_size;
 /* Skip this many matching allocations first (the same payload is copied more
  * than once on the way to an async result). */
 static int fail_alloc_skip;
+/* One-shot: fail the next uvrpc_realloc() of exactly this size. */
+static size_t fail_realloc_size;
 
 void* __real_uvrpc_alloc(size_t size);
+void* __real_uvrpc_realloc(void* ptr, size_t size);
 char* __real_uvrpc_strdup(const char* s);
 void* __real_flatcc_builder_finalize_buffer(flatcc_builder_t* B, size_t* size_out);
 uvrpc_msgid_ctx_t* __real_uvrpc_msgid_ctx_new(void);
@@ -73,6 +76,14 @@ void* __wrap_uvrpc_alloc(size_t size) {
         return NULL;
     }
     return __real_uvrpc_alloc(size);
+}
+
+void* __wrap_uvrpc_realloc(void* ptr, size_t size) {
+    if (fail_realloc_size != 0 && size == fail_realloc_size) {
+        fail_realloc_size = 0;
+        return NULL;
+    }
+    return __real_uvrpc_realloc(ptr, size);
 }
 
 char* __wrap_uvrpc_strdup(const char* s) {
@@ -1159,6 +1170,96 @@ static void test_read_alloc_failure_is_not_a_disconnect(void) {
     run_read_alloc_failure_case("IPC", address);
 }
 
+/* The server's client-tracking array starts at 128 entries. When it has to
+ * grow and the realloc fails, the request used to be dropped without a word:
+ * the client was connected, waited for an answer, and only its deadline ended
+ * the wait. Every other refusal path answers with an error frame. */
+static int ping_seen;
+static int ping_status;
+
+static void ping_handler(uvrpc_request_t* req, void* ctx) {
+    (void)ctx;
+    uvrpc_request_send_response(req, UVRPC_OK, (const uint8_t*)"p", 1);
+}
+
+static void ping_callback(uvrpc_response_t* resp, void* ctx) {
+    (void)ctx;
+    ping_seen++;
+    ping_status = resp->status;
+}
+
+static void test_server_client_table_grow_failure(void) {
+    printf("[OOM28] server client tracking table growth failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvbus_loop_registry_t* registry = uvbus_loop_registry_new();
+    check(registry != NULL, "registry created");
+    if (!registry) {
+        uv_loop_close(&loop);
+        return;
+    }
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_loop_registry(cfg, registry);
+    uvrpc_config_set_address(cfg, "inproc://oom-table-growth");
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    check(server != NULL, "server created");
+    if (!server) {
+        uvrpc_config_free(cfg);
+        uvbus_loop_registry_free(registry);
+        uv_loop_close(&loop);
+        return;
+    }
+
+    check(uvrpc_server_register(server, "ping", ping_handler, NULL) == UVRPC_OK,
+          "handler registered");
+    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+
+    enum { CAPACITY = 128, TOTAL = CAPACITY + 1 };
+    uvrpc_client_t* clients[TOTAL];
+    memset(clients, 0, sizeof(clients));
+    int created = 0;
+    for (int i = 0; i < TOTAL; i++) {
+        clients[i] = uvrpc_client_create(cfg);
+        check(clients[i] != NULL, "client created");
+        if (!clients[i]) break;
+        check(uvrpc_client_connect(clients[i]) == UVRPC_OK, "client connected");
+        created++;
+    }
+
+    /* Fill every tracking slot, one distinct client each. INPROC delivers
+     * inline, so each answer has already run when the call returns. */
+    for (int i = 0; i < CAPACITY && i < created; i++) {
+        check(uvrpc_client_call(clients[i], "ping", NULL, 0, ping_callback, NULL) == UVRPC_OK,
+              "filling call accepted");
+    }
+    check(ping_seen == CAPACITY, "the filling calls were answered");
+
+    if (created == TOTAL) {
+        ping_seen = 0;
+        ping_status = 12345;
+        /* 128 -> 256 entries. INPROC's own client table is a different size
+         * at this point (160 entries), so this hits the server's array. */
+        fail_realloc_size = sizeof(void*) * 256;
+        check(uvrpc_client_call(clients[CAPACITY], "ping", NULL, 0, ping_callback, NULL) == UVRPC_OK,
+              "the call on a full table is accepted");
+        check(fail_realloc_size == 0, "the injected realloc failure was consumed");
+        check(ping_seen == 1, "the client is answered instead of dropped");
+        check(ping_status == UVRPC_ERROR_NO_MEMORY,
+              "the growth failure is reported as NO_MEMORY");
+    }
+
+    for (int i = 0; i < TOTAL; i++) {
+        if (clients[i]) uvrpc_client_free(clients[i]);
+    }
+    uvrpc_server_free(server);
+    uvrpc_config_free(cfg);
+    for (int i = 0; i < 50; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uvbus_loop_registry_free(registry);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -1186,6 +1287,7 @@ int main(void) {
     test_tcp_listen_client_alloc_failure();
     test_inproc_listen_client_alloc_failure();
     test_read_alloc_failure_is_not_a_disconnect();
+    test_server_client_table_grow_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

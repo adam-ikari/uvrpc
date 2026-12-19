@@ -1471,6 +1471,7 @@ target_include_directories(review_oom_regressions
 )
 target_link_options(review_oom_regressions PRIVATE
     -Wl,--wrap=uvrpc_alloc
+    -Wl,--wrap=uvrpc_realloc
     -Wl,--wrap=uvrpc_strdup
     -Wl,--wrap=flatcc_builder_finalize_buffer
     -Wl,--wrap=uvrpc_msgid_ctx_new

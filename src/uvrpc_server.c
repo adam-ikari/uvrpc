@@ -90,6 +90,26 @@ static void server_conn_closed(void* client_ctx, void* server_ctx) {
     }
 }
 
+/* Answer one request with an error frame, addressed to the transport's client
+ * identity. Used when a request cannot be admitted or tracked: the caller is
+ * connected and waiting, so silence costs it the whole deadline. The msgid is
+ * extracted only from a frame flatcc has verified -- the old direct
+ * RpcFrame_as_root() read a peer-chosen uoffset without a size check. */
+static void refuse_request(uvrpc_server_t* server, void* client_ctx,
+                           const uint8_t* data, size_t size,
+                           int32_t error_code, const char* error_msg) {
+    uint32_t msgid = 0;
+    uvrpc_frame_msgid_or_zero(data, size, &msgid);
+
+    uint8_t* resp_buf = NULL;
+    size_t resp_size = 0;
+    if (uvrpc_encode_error(msgid, error_code, error_msg,
+                           &resp_buf, &resp_size) == UVRPC_OK) {
+        uvbus_send_to(server->uvbus, resp_buf, resp_size, client_ctx);
+        uvrpc_free_encoded(resp_buf);
+    }
+}
+
 /* Server receive callback */
 static void server_recv_callback(const uint8_t* data, size_t size, void* client_ctx, void* server_ctx) {
     uvrpc_server_t* server = (uvrpc_server_t*)server_ctx;
@@ -161,14 +181,7 @@ static void server_recv_callback(const uint8_t* data, size_t size, void* client_
 
         int32_t error_code = not_accepting ? UVRPC_ERROR_INVALID_STATE
                                            : UVRPC_ERROR_MAX_CLIENTS;
-
-        uint8_t* resp_buf = NULL;
-        size_t resp_size = 0;
-        if (uvrpc_encode_error(msgid, error_code, error_msg,
-                               &resp_buf, &resp_size) == UVRPC_OK) {
-            uvbus_send_to(server->uvbus, resp_buf, resp_size, client_ctx);
-            uvrpc_free_encoded(resp_buf);
-        }
+        refuse_request(server, client_ctx, data, size, error_code, error_msg);
         return;
     }
     
@@ -180,6 +193,13 @@ static void server_recv_callback(const uint8_t* data, size_t size, void* client_
             void** new_array = (void**)uvrpc_realloc(server->client_ctxs, sizeof(void*) * new_capacity);
             if (!new_array) {
                 UVRPC_LOG_ERROR("Failed to expand client tracking array");
+                /* The transport knows who sent this and the request is
+                 * addressed; only the tracking table is out of room. Answer
+                 * instead of dropping it -- a silent drop leaves the caller
+                 * waiting for its deadline with no way to learn why. */
+                refuse_request(server, client_ctx, data, size,
+                               UVRPC_ERROR_NO_MEMORY,
+                               "Out of memory tracking the client");
                 return;
             }
             server->client_ctxs = new_array;
