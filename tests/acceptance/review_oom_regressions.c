@@ -1396,7 +1396,12 @@ static void test_server_client_table_grow_failure(void) {
 
         /* The same request once the table can grow: the failure above must
          * not have left the array or its capacity half-updated. This is also
-         * the only case that runs the growth success path at all. */
+         * the only case that runs the growth success path at all.
+         *
+         * Reverse control: dropping the capacity update survives (a stale
+         * capacity only redoes the same realloc), while dropping the array
+         * update corrupts the heap past the old table and hangs the run. So
+         * this pins the end-to-end behavior, not the capacity field. */
         ping_seen = 0;
         ping_status = 12345;
         check(uvrpc_client_call(clients[CAPACITY], "ping", NULL, 0, ping_callback, NULL) == UVRPC_OK,
