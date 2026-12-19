@@ -853,8 +853,8 @@ Client response routing uses a fixed-size pointer array, `idx = msgid & (max_pen
 - **Memory cost**: the array itself is one pointer per slot, about 8 KB for the default 1,024 slots
   (the old default of 65,536 slots was about 512 KB; measured on the same machine, peak RSS went
   from 3,184 to 2,676 KiB with no latency difference); each in-flight request also allocates a
-  `pending_callback_t`, measured here at `sizeof` 24 bytes (`msgid` + callback + ctx,
-  `src/uvrpc_client.c:29-34`). The entry used to carry a 152-byte `uv_timer_t` and never-read fields
+  `pending_callback_t`, `sizeof` 40 bytes on 64-bit (`msgid`, callback, ctx, the slot's release
+  hook and its deadline). The entry used to carry a 152-byte `uv_timer_t` and never-read fields
   such as `generation` / `method` / `is_polling`, all deleted on 2026-09-29
 
 The cost you should know: two msgids with the same low bits collide in one slot, and a new call is
