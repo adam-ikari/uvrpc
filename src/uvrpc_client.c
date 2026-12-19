@@ -46,6 +46,11 @@ struct uvrpc_client {
     char* address;
     uvbus_t* uvbus;
     int is_connected;
+    /* A connect attempt is in flight. One at a time: a second uvbus_connect()
+     * would overwrite the transport's connection block, leaking the first and
+     * delivering every message twice. Cleared by the callback that ends the
+     * attempt, or by the refusal path. */
+    int is_connecting;
     uvrpc_msgid_ctx_t* msgid_ctx;  /* Message ID generator */
 
     /* User-defined context */
@@ -266,6 +271,7 @@ static void client_connect_callback(int status, void* ctx) {
               status, (void*)client, (void*)(client ? client->user_connect_ctx : NULL));
 
     if (client) {
+        client->is_connecting = 0;
         client->is_connected = (status == 0);
 
         /* Set bus->is_active for synchronous transports (INPROC, SAMELOOP) */
@@ -585,11 +591,23 @@ uvrpc_client_t* uvrpc_client_create(uvrpc_config_t* config) {
     return client;
 }
 
+/* Reserve the single connect attempt. Returns 0 when another one is already
+ * in flight: its callback owns the client state until it runs, and a second
+ * attempt would overwrite the transport's block under it. */
+static int connect_begin(uvrpc_client_t* client) {
+    if (client->is_connecting) {
+        return 0;
+    }
+    client->is_connecting = 1;
+    return 1;
+}
+
 /* Connect to server */
 int uvrpc_client_connect(uvrpc_client_t* client) {
     if (!client || !client->uvbus) return UVRPC_ERROR_INVALID_PARAM;
     
     if (client->is_connected) return UVRPC_OK;
+    if (!connect_begin(client)) return UVRPC_ERROR_INVALID_STATE;
     
     /* Hold the client until the connect callback has run: it carries
      * this pointer, and uvbus_connect is asynchronous on the socket
@@ -602,6 +620,7 @@ int uvrpc_client_connect(uvrpc_client_t* client) {
         /* The transport refused on the spot, so no callback is coming to drop
          * the hold taken just above. Leaving it means uvrpc_client_free()
          * stops one short of zero and the client is never destroyed. */
+        client->is_connecting = 0;
         client_drop_connect_hold(client);
         /* An unusable address is the caller's argument, not the transport:
          * report it as such, the same code uvrpc_server_start() returns for
@@ -631,6 +650,7 @@ int uvrpc_client_connect_with_callback(uvrpc_client_t* client,
         if (callback) callback(0, ctx);
         return UVRPC_OK;
     }
+    if (!connect_begin(client)) return UVRPC_ERROR_INVALID_STATE;
 
     /* Store user callback */
     client->user_connect_callback = callback;
@@ -663,6 +683,7 @@ int uvrpc_client_connect_with_callback(uvrpc_client_t* client,
          * the hold is dropped, because that drop may be the last reference. */
         client->user_connect_callback = NULL;
         client->user_connect_ctx = NULL;
+        client->is_connecting = 0;
         /* No callback is coming, so the hold taken just above has to be
          * dropped here -- same reason as uvrpc_client_connect() above. */
         client_drop_connect_hold(client);

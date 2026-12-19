@@ -438,3 +438,17 @@ TEST_F(Endpoint, ATimedOutCallReleasesItsQuota) {
 
     uvrpc_async_ctx_free(ctx);
 }
+
+/* One connect attempt at a time. A second one while the first is in flight
+ * would overwrite the transport's connection block: the first connection is
+ * leaked and every message is delivered twice. */
+TEST_F(Endpoint, ASecondConnectWhileTheFirstIsInFlightIsRefused) {
+    BringUp();
+
+    uvrpc_client_disconnect(client);
+    ASSERT_EQ(uvrpc_client_connect(client), UVRPC_OK);
+    /* No loop turn since, so the attempt has not completed yet. */
+    EXPECT_EQ(uvrpc_client_connect(client), UVRPC_ERROR_INVALID_STATE);
+
+    for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+}

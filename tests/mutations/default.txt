@@ -157,3 +157,7 @@ batch-quota-counts-frames|uvrpc_client.c|int quota_needed = 0;|int quota_needed 
 # A partial batch submission is still reported as an error: the caller has to
 # know that it may not release the promises of the entries already taken.
 submit-batch-reports-partial|uvasync.c|return (success_count == count) ? UVASYNC_OK : UVASYNC_ERROR;|return UVASYNC_OK;|UVRPCAsyncTest.PartialBatchSubmissionKeepsTheEarlierTask
+
+# One connect attempt at a time: a second overwrites the transport's block,
+# leaking the first connection.
+connect-in-flight-guard|uvrpc_client.c|if (client->is_connecting) {|if (0) {|Endpoint.ASecondConnectWhileTheFirstIsInFlightIsRefused
