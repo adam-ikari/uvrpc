@@ -441,9 +441,12 @@ void uvrpc_server_free(uvrpc_server_t* server) {
         uvbus_free(server->uvbus);
     }
     
-    /* Free handlers */
-    handler_entry_t* entry, *tmp;
-    HASH_ITER(hh, server->handlers, entry, tmp) {
+    /* Free handlers. Plain removal of the head instead of HASH_ITER: cppcheck
+     * cannot parse uthash's iterator macro and reports its temporaries as
+     * uninitialized (the CI static-analysis job runs with --error-exitcode). */
+    while (server->handlers) {
+        handler_entry_t* entry = server->handlers;
+        /* cppcheck-suppress internalAstError */
         HASH_DEL(server->handlers, entry);
         uvrpc_free(entry->name);
         uvrpc_free(entry);
