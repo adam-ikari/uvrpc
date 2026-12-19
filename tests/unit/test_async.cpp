@@ -252,3 +252,43 @@ TEST_F(UVRPCAsyncTest, TimedOutBatchAndWaitDoesNotRunTheTasksLater) {
     }
     uvasync_context_destroy(ctx);
 }
+/* submit_batch is not atomic: when a later entry cannot be submitted, the
+ * earlier ones are already owned by the scheduler and will run. The caller is
+ * told only "error", so it must keep those promises alive -- this pins that
+ * the earlier task really runs and settles its promise. */
+TEST_F(UVRPCAsyncTest, PartialBatchSubmissionKeepsTheEarlierTask) {
+    uvasync_context_t* ctx = uvasync_context_create(&loop);
+    ASSERT_NE(ctx, nullptr);
+    uvasync_scheduler_t* sched = uvasync_scheduler_create(ctx, 2);
+    ASSERT_NE(sched, nullptr);
+
+    uvrpc_promise_t* p0 = uvrpc_promise_create(&loop);
+    uvrpc_promise_t* p1 = uvrpc_promise_create(&loop);
+    ASSERT_NE(p0, nullptr);
+    ASSERT_NE(p1, nullptr);
+
+    int ran = 0;
+    uvasync_task_t tasks[2];
+    memset(tasks, 0, sizeof(tasks));
+    tasks[0].fn = async_count_task;
+    tasks[0].data = &ran;
+    tasks[1].fn = nullptr;  /* submit() refuses it after the first was taken */
+    uvrpc_promise_t* promises[2] = {p0, p1};
+
+    EXPECT_EQ(uvasync_submit_batch(sched, tasks, 2, promises), UVASYNC_ERROR);
+
+    for (int i = 0; i < 40; i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+    }
+    EXPECT_EQ(ran, 1) << "the already-submitted task did not run";
+    EXPECT_EQ(uvrpc_promise_is_fulfilled(p0), 1);
+    EXPECT_EQ(uvrpc_promise_is_pending(p1), 1);
+
+    uvrpc_promise_destroy(p0);
+    uvrpc_promise_destroy(p1);
+    uvasync_scheduler_destroy(sched);
+    for (int i = 0; i < 40; i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+    }
+    uvasync_context_destroy(ctx);
+}

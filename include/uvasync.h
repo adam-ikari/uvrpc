@@ -387,6 +387,11 @@ int uvasync_submit(
  * @param count Number of tasks
  * @param promises Array of promises (must have count elements)
  * @return UVASYNC_OK on success, uvasync error code on failure
+ *
+ * @note Not atomic. On failure the tasks submitted before the failing one are
+ *       already owned by the scheduler and will run; the caller must keep
+ *       their promises alive until they settle (or destroy the scheduler).
+ *       The error does not name which entries were accepted.
  */
 int uvasync_submit_batch(
     uvasync_scheduler_t* scheduler,

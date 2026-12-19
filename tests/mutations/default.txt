@@ -153,3 +153,7 @@ max-concurrent-zero-default|uvrpc_client.c|return value > 0 ? value : UVRPC_MAX_
 # The batch quota counts entries with callbacks, not frames: fire-and-forget
 # entries register no slot.
 batch-quota-counts-frames|uvrpc_client.c|int quota_needed = 0;|int quota_needed = count;|UVRPCClientGuardTest.BatchQuotaCountsOnlyEntriesWithCallbacks
+
+# A partial batch submission is still reported as an error: the caller has to
+# know that it may not release the promises of the entries already taken.
+submit-batch-reports-partial|uvasync.c|return (success_count == count) ? UVASYNC_OK : UVASYNC_ERROR;|return UVASYNC_OK;|UVRPCAsyncTest.PartialBatchSubmissionKeepsTheEarlierTask
