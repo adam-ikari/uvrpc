@@ -868,6 +868,14 @@ static int tcp_listen(void* impl_ptr, const char* address) {
     server->parent_transport = transport;
     ref_init(&server->ref_count);
     server->clients = (uvbus_tcp_client_t**)uvrpc_alloc(sizeof(uvbus_tcp_client_t*) * UVBUS_INITIAL_CLIENT_CAPACITY);
+    if (!server->clients) {
+        /* Nothing was initialized on the handle yet, so the block can go back
+         * directly. Reporting OK here left the first accepted connection
+         * storing through a NULL table. */
+        uvrpc_free(host);
+        uvrpc_free(server);
+        return UVBUS_ERROR_NO_MEMORY;
+    }
     server->client_capacity = UVBUS_INITIAL_CLIENT_CAPACITY;
     server->client_count = 0;
     

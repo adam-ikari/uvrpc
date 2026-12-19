@@ -15,6 +15,8 @@
 #include "uvrpc_flatbuffers.h"
 #include "uvrpc_msgid.h"
 #include "uvbus.h"
+#include "uvbus_config.h"
+#include "free_port.h"
 #include "uvasync.h"
 #include <flatcc/flatcc_builder.h>
 
@@ -1028,6 +1030,37 @@ static void test_all_sync_final_copy_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* The TCP listener allocates its client table before it binds. A failure
+ * there used to go unnoticed: listen reported OK and the first accepted
+ * connection stored through a NULL array. */
+static void test_tcp_listen_client_alloc_failure(void) {
+    printf("[OOM25] tcp listen client table allocation failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    int port = acceptance_free_port();
+    check(port > 0, "a free port");
+    char address[64];
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_address(cfg, address);
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    uvrpc_config_free(cfg);
+    check(server != NULL, "server created");
+    if (server) {
+        fail_alloc_size = sizeof(void*) * UVBUS_INITIAL_CLIENT_CAPACITY;
+        fail_alloc_skip = 0;
+        int rc = uvrpc_server_start(server);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(rc == UVRPC_ERROR_NO_MEMORY, "the allocation failure is reported");
+        uvrpc_server_free(server);
+    }
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -1052,6 +1085,7 @@ int main(void) {
     test_waitgroup_settle_alloc_failure();
     test_uvbus_address_alloc_failure();
     test_all_sync_final_copy_failure();
+    test_tcp_listen_client_alloc_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");
