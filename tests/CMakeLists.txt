@@ -963,6 +963,33 @@ set_tests_properties(broadcast_callback_disconnect PROPERTIES
     TIMEOUT 60
 )
 
+# Overrunning the TCP read buffer closes the connection. That close must do
+# the same bookkeeping as every other one, or the RPC ledger keeps the client
+# forever and the transport table keeps a freed pointer.
+add_executable(read_buffer_overflow
+    acceptance/read_buffer_overflow.c
+)
+
+target_link_libraries(read_buffer_overflow
+    uvrpc
+    pthread
+    m
+    rt
+)
+
+target_include_directories(read_buffer_overflow
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+
+add_test(NAME read_buffer_overflow COMMAND read_buffer_overflow)
+set_tests_properties(read_buffer_overflow PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60
+)
+
 # The INPROC half of this test is a use-after-free: the plain run reads the
 # freed block without noticing. Only a checking tool sees it, so the case is
 # only a regression gate when valgrind runs it.

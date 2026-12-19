@@ -502,7 +502,25 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
             UVBUS_LOG_ERROR("Buffer overflow detected: read_pos=%zu, nread=%zd, buffer_size=%zu",  /* cppcheck-suppress invalidPrintfArgType_sint */
                     client->read_pos, nread, sizeof(client->read_buffer));
             uvrpc_free(buf->base);
-            /* Close the connection instead of just resetting */
+            /* Every other close goes through this: tell the layer above and
+             * take the client out of the server's table. Closing the handle
+             * alone left the RPC ledger holding the client forever and the
+             * table holding a pointer to a block on_client_close would free. */
+            tcp_forget_client(transport, client);
+            if (!transport->is_server) {
+                /* The block belongs to uvrpc_client, which closes it; stop
+                 * reading and clear the flag the send path checks. */
+                uv_read_stop((uv_stream_t*)&client->tcp_handle);
+                transport->is_connected = 0;
+                return;
+            }
+            if (client->in_dispatch) {
+                /* Closed at the end of the dispatch; this frame still owns
+                 * the block. */
+                client->close_pending = 1;
+                return;
+            }
+            client->parent_transport = NULL;
             if (!uv_is_closing((uv_handle_t*)&client->tcp_handle)) {
                 uv_close((uv_handle_t*)&client->tcp_handle, on_client_close);
             }
