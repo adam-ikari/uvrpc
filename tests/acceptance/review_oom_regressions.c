@@ -1393,6 +1393,18 @@ static void test_server_client_table_grow_failure(void) {
         check(ping_seen == 1, "the client is answered instead of dropped");
         check(ping_status == UVRPC_ERROR_NO_MEMORY,
               "the growth failure is reported as NO_MEMORY");
+
+        /* The same request once the table can grow: the failure above must
+         * not have left the array or its capacity half-updated. This is also
+         * the only case that runs the growth success path at all. */
+        ping_seen = 0;
+        ping_status = 12345;
+        check(uvrpc_client_call(clients[CAPACITY], "ping", NULL, 0, ping_callback, NULL) == UVRPC_OK,
+              "the retried call is accepted");
+        check(ping_seen == 1, "the client is answered after the table grows");
+        check(ping_status == UVRPC_OK, "the answer is a success");
+        check(uvrpc_server_get_client_count(server) == TOTAL,
+              "every connected client is tracked");
     }
 
     for (int i = 0; i < TOTAL; i++) {
