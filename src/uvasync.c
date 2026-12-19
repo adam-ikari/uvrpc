@@ -901,6 +901,10 @@ int uvasync_submit_batch_and_wait(
     if (!*results || !*result_sizes) {
         if (*results) UVASYNC_FREE(*results);
         if (*result_sizes) UVASYNC_FREE(*result_sizes);
+        /* The entry path promises cleared outputs on every error: a caller
+         * that releases them on failure would free these twice. */
+        *results = NULL;
+        *result_sizes = NULL;
         for (int i = 0; i < count; i++) {
             uvrpc_promise_destroy(promises[i]);
         }

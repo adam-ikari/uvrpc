@@ -1268,6 +1268,53 @@ static void test_frame_alloc_failure_keeps_framing(void) {
     run_frame_alloc_failure_case("IPC", address);
 }
 
+/* The batch entry clears both outputs before anything can fail, and the
+ * partial-failure path further down keeps that promise. The two result arrays
+ * are allocated back to back; when the second allocation failed, the first was
+ * freed but the caller's variable kept pointing at it -- so a caller that
+ * releases on error (the documented pattern) would free it twice. */
+static void batch_noop_task(void* data, uvrpc_promise_t* promise) {
+    (void)data;
+    uvrpc_promise_resolve(promise, (const uint8_t*)"x", 1);
+}
+
+static void test_batch_result_alloc_failure_clears_outputs(void) {
+    printf("[OOM30] batch result allocation failure clears both outputs\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvasync_context_t* ctx = uvasync_context_create(&loop);
+    check(ctx != NULL, "async context created");
+    uvasync_scheduler_t* scheduler = ctx ? uvasync_scheduler_create(ctx, 0) : NULL;
+    check(scheduler != NULL, "scheduler created");
+
+    if (scheduler) {
+        enum { COUNT = 100 };
+        uvasync_task_t tasks[COUNT];
+        for (int i = 0; i < COUNT; i++) {
+            tasks[i].fn = batch_noop_task;
+            tasks[i].data = NULL;
+            tasks[i].promise = NULL;
+            tasks[i].user_data = NULL;
+        }
+        uint8_t** results = (uint8_t**)0x1;
+        size_t* result_sizes = (size_t*)0x1;
+        /* promises[] and contexts[] are each COUNT * sizeof(void*) too; skip
+         * both so the failure lands on the results array. */
+        fail_alloc_size = sizeof(void*) * COUNT;
+        fail_alloc_skip = 2;
+        int rc = uvasync_submit_batch_and_wait(scheduler, tasks, COUNT,
+                                               &results, &result_sizes, 1000);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(rc == UVASYNC_ERROR_NO_MEMORY, "the allocation failure is reported");
+        check(results == NULL, "results is cleared");
+        check(result_sizes == NULL, "result_sizes is cleared even when it was allocated");
+        uvasync_scheduler_destroy(scheduler);
+    }
+    uvasync_context_destroy(ctx);
+    for (int i = 0; i < 50; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 /* The server's client-tracking array starts at 128 entries. When it has to
  * grow and the realloc fails, the request used to be dropped without a word:
  * the client was connected, waited for an answer, and only its deadline ended
@@ -1386,6 +1433,7 @@ int main(void) {
     test_inproc_listen_client_alloc_failure();
     test_read_alloc_failure_is_not_a_disconnect();
     test_frame_alloc_failure_keeps_framing();
+    test_batch_result_alloc_failure_clears_outputs();
     test_server_client_table_grow_failure();
 
     if (failures == 0) {
