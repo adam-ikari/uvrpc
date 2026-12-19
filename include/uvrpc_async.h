@@ -85,6 +85,11 @@ void uvrpc_async_ctx_free(uvrpc_async_ctx_t* ctx);
  *
  * The timeout applies to each awaited call individually, not to the block.
  *
+ * A block is a region of the caller's code, not something the library can
+ * detect the end of: it ends with uvrpc_async_cancel_all() (or by freeing the
+ * context). Until then the context counts as running, and a second
+ * uvrpc_async_exec() returns UVRPC_ERROR_INVALID_PARAM.
+ *
  * @param ctx async context
  * @param timeout_ms timeout in milliseconds. 0 means no deadline: each awaited
  *        call then blocks until the response arrives or the loop runs out of
