@@ -996,6 +996,38 @@ static void test_all_settled_combined_alloc_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* The sync helper copies the combined payload one last time for its caller.
+ * That copy can fail after everything else succeeded; it must be reported as
+ * NO_MEMORY with no result handed out, not as a success with a NULL buffer. */
+static void test_all_sync_final_copy_failure(void) {
+    printf("[OOM24] all_sync final result copy failure\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvrpc_promise_t* p = uvrpc_promise_create(&loop);
+    check(p != NULL, "promise created");
+    if (p) {
+        uint8_t value[61];
+        memset(value, 0xab, sizeof(value));
+        uvrpc_promise_t* pair[1] = {p};
+        uint8_t* result = NULL;
+        size_t size = 0;
+
+        check(uvrpc_promise_resolve(p, value, sizeof(value)) == UVRPC_OK,
+              "participant resolved");
+        /* Same blob size three times: the blob, resolve()'s copy into the
+         * combined promise, and the final copy for the caller. Fail the last. */
+        fail_alloc_size = sizeof(int) + sizeof(size_t) + sizeof(value);
+        fail_alloc_skip = 2;
+        int rc = uvrpc_promise_all_sync(pair, 1, &result, &size, &loop);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(rc == UVRPC_ERROR_NO_MEMORY, "the copy failure is reported");
+        check(result == NULL && size == 0, "no result is handed out");
+        uvrpc_promise_destroy(p);
+    }
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -1019,6 +1051,7 @@ int main(void) {
     test_reject_survives_message_alloc_failure();
     test_waitgroup_settle_alloc_failure();
     test_uvbus_address_alloc_failure();
+    test_all_sync_final_copy_failure();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");
