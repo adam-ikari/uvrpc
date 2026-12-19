@@ -7,6 +7,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "uvrpc.h"
 #include "uvrpc_allocator.h"
@@ -1092,6 +1093,72 @@ static void test_inproc_listen_client_alloc_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* The read-buffer alloc callback is allowed to fail. libuv then reports
+ * UV_ENOBUFS to the read callback -- it is not the peer going away, the bytes
+ * are still queued and libuv reads again on a later turn. TCP and IPC treated
+ * every negative nread but EOF as a peer failure: the server forgot the
+ * client and closed it, the client cleared is_connected. Under memory
+ * pressure a healthy connection was dropped and its pending call left to
+ * time out. */
+static void run_read_alloc_failure_case(const char* label, const char* address) {
+    printf("      %s\n", label);
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    uvrpc_config_set_loop(cfg, &loop);
+    uvrpc_config_set_address(cfg, address);
+    uvrpc_server_t* server = uvrpc_server_create(cfg);
+    uvrpc_client_t* client = uvrpc_client_create(cfg);
+    uvrpc_config_free(cfg);
+    check(server != NULL && client != NULL, "server and client created");
+    if (!server || !client) {
+        if (client) uvrpc_client_free(client);
+        if (server) uvrpc_server_free(server);
+        for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+        uv_loop_close(&loop);
+        return;
+    }
+
+    check(uvrpc_server_register(server, "big", big_result_handler, NULL) == UVRPC_OK,
+          "handler registered");
+    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
+    for (int i = 0; i < 50; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    response_seen = 0;
+    response_status = 12345;
+    /* The accepted connection's 64 KB read buffer is the next allocation of
+     * exactly this size; failing it makes libuv report UV_ENOBUFS. */
+    fail_alloc_size = 65536;
+    fail_alloc_skip = 0;
+    int rc = uvrpc_client_call(client, "big", NULL, 0, big_result_callback, NULL);
+    check(rc == UVRPC_OK, "the call is accepted");
+
+    for (int i = 0; i < 500 && !response_seen; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    check(fail_alloc_size == 0, "the injected failure was consumed");
+    check(response_seen, "the connection survived the allocation failure");
+    check(response_status == UVRPC_OK, "the response is a success");
+
+    uvrpc_client_free(client);
+    uvrpc_server_free(server);
+    for (int i = 0; i < 50; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
+static void test_read_alloc_failure_is_not_a_disconnect(void) {
+    printf("[OOM27] read buffer allocation failure is not a disconnect\n");
+    char address[128];
+    int port = acceptance_free_port();
+    check(port > 0, "a free port");
+    if (port <= 0) return;
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+    run_read_alloc_failure_case("TCP", address);
+    snprintf(address, sizeof(address), "ipc:///tmp/uvrpc_oom27_%d.sock", (int)getpid());
+    unlink(address + 6);
+    run_read_alloc_failure_case("IPC", address);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -1118,6 +1185,7 @@ int main(void) {
     test_all_sync_final_copy_failure();
     test_tcp_listen_client_alloc_failure();
     test_inproc_listen_client_alloc_failure();
+    test_read_alloc_failure_is_not_a_disconnect();
 
     if (failures == 0) {
         printf("review OOM regressions: OK\n");

@@ -354,6 +354,15 @@ static void on_client_read(uv_stream_t* stream, ssize_t nread, const uv_buf_t* b
 
     if (nread < 0) {
         UVBUS_LOG("on_client_read: error nread=%zd (%s)", nread, uv_strerror(nread));
+        if (nread == UV_ENOBUFS) {
+            /* The alloc callback could not get a buffer. The peer is fine and
+             * the bytes are still queued in the socket; libuv reads them on a
+             * later turn. Treating this as a peer failure dropped a healthy
+             * connection under memory pressure and left its pending call to
+             * time out. */
+            uvrpc_free(buf->base);
+            return;
+        }
         if (nread != UV_EOF) {
             if (transport->error_cb) {
                 transport->error_cb(UVBUS_ERROR_IO, uv_strerror(nread), transport->callback_ctx);
@@ -517,7 +526,10 @@ static void on_client_alloc(uv_handle_t* handle, size_t suggested_size, uv_buf_t
         alloc_size = 65536;  /* 64KB minimum for high concurrency */
     }
     buf->base = (char*)uvrpc_alloc(alloc_size);
-    buf->len = alloc_size;
+    /* libuv's contract for a failed allocation is base NULL and len 0. It
+     * reports UV_ENOBUFS to the read callback either way, but a nonzero len
+     * next to a NULL base describes a buffer that does not exist. */
+    buf->len = buf->base ? alloc_size : 0;
 }
 
 /* Server connection callback */
