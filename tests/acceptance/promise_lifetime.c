@@ -349,6 +349,75 @@ static void test_race_sync_gives_up(uv_loop_t* loop) {
     printf("[       OK ] race_sync_gives_up\n");
 }
 
+/* (7) combinator churn with a loser that is settled after the context was
+ * released. Detaching the remaining participants is what keeps that safe, and
+ * a regression is invisible to ASan here (see promise-handle-lifetime) -- it
+ * shows up as an invalid access under valgrind. */
+static void idle_noop(uv_idle_t* idle) {
+    (void)idle;
+}
+
+static void test_combinator_churn(uv_loop_t* loop) {
+    printf("[ RUN      ] combinator_churn\n");
+
+    /* Keep the loop referenced so the promise callbacks (their handles are
+     * unref'd) are actually dispatched by the pump. */
+    uv_idle_t keepalive;
+    uv_idle_init(loop, &keepalive);
+    uv_idle_start(&keepalive, idle_noop);
+
+    for (int round = 0; round < 48; round++) {
+        uvrpc_promise_t* a = uvrpc_promise_create(loop);
+        uvrpc_promise_t* b = uvrpc_promise_create(loop);
+        uvrpc_promise_t* combined = uvrpc_promise_create(loop);
+        CHECK(a && b && combined, "promise_create failed");
+        if (!a || !b || !combined) break;
+
+        uvrpc_promise_t* pair[2] = {a, b};
+        int rc;
+        if (round % 3 == 0) {
+            rc = uvrpc_promise_all(pair, 2, combined, loop);
+            CHECK(rc == UVRPC_OK, "all returned %d", rc);
+            /* One settles, the other is settled only after the context is
+             * gone -- the case the detach protects. */
+            if (round % 2) {
+                uvrpc_promise_reject(a, UVRPC_ERROR_TIMEOUT, "x");
+            } else {
+                uvrpc_promise_resolve(a, (const uint8_t*)"a", 1);
+            }
+        } else if (round % 3 == 1) {
+            rc = uvrpc_promise_race(pair, 2, combined, loop);
+            CHECK(rc == UVRPC_OK, "race returned %d", rc);
+            uvrpc_promise_resolve(a, (const uint8_t*)"a", 1);
+        } else {
+            rc = uvrpc_promise_all_settled(pair, 2, combined, loop);
+            CHECK(rc == UVRPC_OK, "allSettled returned %d", rc);
+            uvrpc_promise_resolve(a, (const uint8_t*)"a", 1);
+            uvrpc_promise_reject(b, UVRPC_ERROR_TIMEOUT, "x");
+        }
+        pump(loop, 10);
+
+        if (round % 3 != 2) {
+            /* The loser reports in after its combinator is done. */
+            uvrpc_promise_resolve(b, (const uint8_t*)"late", 4);
+            pump(loop, 10);
+        }
+
+        uvrpc_promise_destroy(combined);
+        uvrpc_promise_destroy(a);
+        uvrpc_promise_destroy(b);
+        pump(loop, 10);
+    }
+
+    uv_idle_stop(&keepalive);
+    uv_close((uv_handle_t*)&keepalive, NULL);
+    pump(loop, 10);
+
+    CHECK(uv_loop_close(loop) == 0, "loop did not close after combinator churn");
+    CHECK(uv_loop_init(loop) == 0, "loop did not re-init");
+    printf("[       OK ] combinator_churn\n");
+}
+
 int main(void) {
     uv_loop_t loop;
 
@@ -363,6 +432,7 @@ int main(void) {
     test_sync_combinators(&loop);
     test_all_sync_gives_up(&loop);
     test_race_sync_gives_up(&loop);
+    test_combinator_churn(&loop);
     test_race_with_a_never_finishing_loser(&loop);
     test_race_propagates_rejection(&loop);
 
