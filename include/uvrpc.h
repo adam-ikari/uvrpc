@@ -214,7 +214,12 @@ typedef void (*uvrpc_handler_t)(uvrpc_request_t* req, void* ctx);
 
 /**
  * @brief Response callback type (client-side)
- * 
+ *
+ * Do not free the client that delivered this callback from inside it: the
+ * library still uses the client and its transport after the callback returns.
+ * Defer teardown until the loop returns. (The connect callback is different --
+ * it runs under a hold and may tear the client down.)
+ *
  * @param resp Response object containing result or error
  * @param ctx User context provided during call
  */
