@@ -1364,10 +1364,11 @@ int uvrpc_promise_all_settled(uvrpc_promise_t** promises, int count, uvrpc_promi
  * Detach them and release the context first, or a later settlement writes into
  * freed memory (valgrind: invalid read/write in on_promise_all_callback).
  *
- * The context is recovered from a participant's callback data: for all and
- * allSettled that is a slot whose first field is the context, race passes the
- * context itself. Nothing is done when the combinator already completed: it
- * detached its participants and freed itself before combined settled.
+ * The context is recovered from a participant's callback data: for all it is
+ * a slot whose first field is the context, race passes the context itself.
+ * allSettled has no sync wrapper, so there is no branch for it. Nothing is
+ * done when the combinator already completed: it detached its participants
+ * and freed itself before combined settled.
  */
 static void promise_combine_abandon(uvrpc_promise_t** promises, int count,
                                     int (*combine)(uvrpc_promise_t**, int,
@@ -1381,26 +1382,6 @@ static void promise_combine_abandon(uvrpc_promise_t** promises, int count,
             promise_all_slot_t* slot = (promise_all_slot_t*)p->callback_data;
             if (slot && slot->ctx) {
                 promise_all_context_free(slot->ctx);
-                return;
-            }
-        }
-
-        if (combine == uvrpc_promise_all_settled &&
-            p->callback == on_promise_all_settled_callback) {
-            promise_all_settled_slot_t* slot =
-                (promise_all_settled_slot_t*)p->callback_data;
-            if (slot && slot->ctx) {
-                /* This context keeps no participant copy: the caller's array
-                 * is the same set, in slot order. */
-                for (int j = 0; j < count; j++) {
-                    uvrpc_promise_t* q = promises[j];
-                    if (q && q->callback == on_promise_all_settled_callback &&
-                        q->callback_data == &slot->ctx->slots[j]) {
-                        q->callback = promise_detached_noop;
-                        q->callback_data = NULL;
-                    }
-                }
-                promise_all_settled_context_free(slot->ctx);
                 return;
             }
         }
