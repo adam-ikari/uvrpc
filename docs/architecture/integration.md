@@ -88,7 +88,7 @@ if (err != UVBUS_OK) {
 
 There is no single `convert_uvbus_error()`: each entry point maps the branches it cares about. On the client side the send path distinguishes `UVBUS_ERROR_BUFFER_FULL → UVRPC_ERROR_TRANSPORT_BUSY`, and a refused connect distinguishes `UVBUS_ERROR_INVALID_PARAM → UVRPC_ERROR_INVALID_PARAM` (an unusable address is the caller's argument, not the transport); everything else becomes `UVRPC_ERROR_TRANSPORT` (`src/uvrpc_client.c`).
 
-`uvrpc_server_stop()` only clears `is_running` (`:333-337`): it does **not** close the transport; the actual disconnect happens in `uvrpc_server_free()` → `uvbus_free()`.
+`uvrpc_server_stop()` only clears `is_running`: it does **not** close the transport, so the listener stays bound, and `uvrpc_server_start()` after it resumes admission instead of listening again (`uvbus_listen()` is idempotent for a bus that is already up). The actual disconnect happens in `uvrpc_server_free()` → `uvbus_free()`.
 
 ### Receive callback
 
@@ -100,7 +100,7 @@ static void server_recv_callback(const uint8_t* data, size_t size,
 
 `client_ctx` identifies the connection the message came from, and `server_ctx` is the `server` passed at creation. The callback does three things:
 
-1. **Connection dedup + limit rejection**: linearly scan `client_ctxs[]` to see whether this is a new connection; if it is new and `current_clients >= max_clients`, it encodes a `type=1` Response frame on the spot with flatcc, puts a hand-written `[error_code:u32][len:u32][message]` in `data`, and returns (`src/uvrpc_server.c:70-121`). **This is exactly what "errors have no dedicated frame type" looks like**: the error message is squeezed into the opaque `[ubyte]` `data` and expressed by convention through the error code.
+1. **Connection dedup + limit rejection**: linearly scan `client_ctxs[]` to see whether this is a new connection; if it is new and the server is stopped or `current_clients >= max_clients`, it reads the msgid from the frame (only after the FlatCC verifier accepted it, `uvrpc_frame_msgid_or_zero()`), encodes a `RESPONSE_ERROR` frame with `uvrpc_encode_error()` and sends it back to that peer before returning. The error is a frame type of its own, not an `[error_code][len][message]` convention squeezed into `data`.
 2. Decode the `RpcFrame`, look up the handler by `method` in the uthash table.
 3. Build a `uvrpc_request_t` and invoke the handler. The handler type is `typedef void (*uvrpc_handler_t)(uvrpc_request_t* req, void* ctx)` (`include/uvrpc.h:200`): it gets a **request object**, not a `(msgid, params, size)` triple.
 
@@ -108,7 +108,7 @@ Replies always go through `uvbus_send_to(server->uvbus, resp, resp_size, client_
 
 ## The real client-side wiring
 
-Real fields of `src/uvrpc_client.c:36-70` (excerpt):
+Real fields of `struct uvrpc_client` (`src/uvrpc_client.c`, excerpt):
 
 ```c
 struct uvrpc_client {
@@ -116,6 +116,7 @@ struct uvrpc_client {
     char* address;
     uvbus_t* uvbus;
     int is_connected;
+    int is_connecting;                  /* one connect attempt at a time */
     uvrpc_msgid_ctx_t* msgid_ctx;        /* msgid generator, not a bare next_msgid */
     uvrpc_context_t* ctx;
     uvrpc_connect_callback_t user_connect_callback;  void* user_connect_ctx;
@@ -123,12 +124,14 @@ struct uvrpc_client {
     int max_pending_callbacks;                        /* must be a power of 2 */
     int max_concurrent;      /* in-flight request quota */
     int current_concurrent;  /* number of registered pending callbacks, oneway excluded */
+    int timeout_ms;          /* request deadline; 0 = disabled */
+    int sweep_active_deadlines;  uint64_t sweep_min_deadline_ms;  /* sweep index */
+    int ref_count;           /* connect attempts hold one */
     int max_retries;
-    uvasync_scheduler_t* scheduler;
 };
 ```
 
-The creation flow mirrors the server (`src/uvrpc_client.c:206-240`), except it goes through `uvbus_client_new()` and also sets a `uvbus_config_set_connect_callback()`.
+The creation flow mirrors the server (`uvrpc_client_create()`), except it goes through `uvbus_client_new()` and also sets a `uvbus_config_set_connect_callback()`.
 
 ### Connecting is asynchronous
 
@@ -137,10 +140,16 @@ The creation flow mirrors the server (`src/uvrpc_client.c:206-240`), except it g
  * what keeps the client alive until the callback, and is omitted here */
 int uvrpc_client_connect(uvrpc_client_t* client) {
     if (client->is_connected) return UVRPC_OK;
+    if (!connect_begin(client)) return UVRPC_ERROR_INVALID_STATE; /* one at a time */
+    connect_close_previous(client);  /* a stale attempt is closed, not overwritten */
+    client->ref_count++;             /* hold until the callback */
     uvbus_error_t err = uvbus_connect(client->uvbus);
-    if (err != UVBUS_OK) return err == UVBUS_ERROR_INVALID_PARAM
-                                ? UVRPC_ERROR_INVALID_PARAM
-                                : UVRPC_ERROR_TRANSPORT;
+    if (err != UVBUS_OK) {
+        client->is_connecting = 0;
+        client_drop_connect_hold(client);
+        return err == UVBUS_ERROR_INVALID_PARAM ? UVRPC_ERROR_INVALID_PARAM
+                                                : UVRPC_ERROR_TRANSPORT;
+    }
     /* note: is_connected is set by the async callback */
     return UVRPC_OK;
 }
@@ -150,11 +159,11 @@ Returning `UVRPC_OK` does **not** mean connected. And `uvrpc_client_call()` retu
 
 Note that `uvrpc_client_connect()` (`include/uvrpc.h:578`) **takes no callback parameter**: it just initiates the connection and returns. To do something once connected you must use `connect_with_callback`; similar names, different signatures.
 
-`connect_with_callback` rewrites `uvbus->config.connect_cb` and the transport object's callback slot in place (`src/uvrpc_client.c:459-476`): this is the **only** path that changes callbacks after `uvbus_*_new()`. It is a controlled exception; do not read it as evidence that a setter API exists.
+`connect_with_callback` rewrites `uvbus->config.connect_cb` and the transport object's callback slot in place: this is the **only** path that changes callbacks after `uvbus_*_new()`. It is a controlled exception; do not read it as evidence that a setter API exists.
 
 ### Routing responses
 
-`client_recv_callback` in `src/uvrpc_client.c:206` also has the 4-parameter signature. After decoding a response it does **not** search by walking; it hits the slot directly by msgid:
+`client_recv_callback` in `src/uvrpc_client.c` also has the 4-parameter signature. After decoding a response it does **not** search by walking; it hits the slot directly by msgid:
 
 ```c
 uint32_t idx = msgid & (client->max_pending_callbacks - 1);   /* :250 */
@@ -164,7 +173,7 @@ if (pending && pending->msgid == msgid) { /* build uvrpc_response_t and invoke t
 
 The user callback type is `typedef void (*uvrpc_callback_t)(uvrpc_response_t* resp, void* ctx)` (`include/uvrpc.h:190`): status, error code, error text, and result bytes all live on `resp` (`resp->status` / `error_code` / `error_message` / `result` / `result_size` / `frame_type`, `include/uvrpc.h:247-256`), not as `(error, result, size, ctx)` parameters.
 
-When `frame_type == 2` (ResponseMore) the slot is **kept**; only the final frame `frame_type == 1` clears it (`src/uvrpc_client.c:194-199`).
+When `frame_type == 2` (ResponseMore) the slot is **kept**; a final frame -- `Response` or `ResponseError` -- clears it (`src/uvrpc_client.c`).
 
 ## User code examples (real API)
 
