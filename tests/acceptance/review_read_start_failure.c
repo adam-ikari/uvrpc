@@ -198,8 +198,17 @@ static void udp_client_counting_recv(const uint8_t* data, size_t size,
 /* UDP has the same shape in two places: uv_udp_recv_start in server listen and
  * in client connect. Both close the embedded handle and return an error, and
  * the next attempt on the same bus must work -- end to end, not just bind. */
-static void run_udp_case(int port) {
+static void run_udp_case(void) {
     printf("transport %d\n", (int)UVBUS_TRANSPORT_UDP);
+    /* Probe here, not once at startup: this case runs after the TCP and IPC
+     * ones, and a port picked that long before binding is what a parallel
+     * test takes (observed as UDP EADDRINUSE in a Debug run). */
+    int port = acceptance_free_port();
+    if (port <= 0) {
+        printf("FAIL: no free port for udp\n");
+        failures++;
+        return;
+    }
     uv_loop_t loop;
     uv_loop_init(&loop);
     char address[64];
@@ -286,7 +295,7 @@ int main(void) {
     run_case(UVBUS_TRANSPORT_IPC, ipc_address, 0, ipc_path);
     unlink(ipc_path);
 
-    run_udp_case(port);
+    run_udp_case();
 
     if (failures == 0) {
         printf("review read-start failure: OK\n");
