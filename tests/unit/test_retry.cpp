@@ -27,6 +27,7 @@
 #include "uvrpc_primitives.h"
 
 #include <chrono>
+#include <string>
 #include <cstring>
 #include <unistd.h>
 
@@ -62,6 +63,9 @@ protected:
      * same as failures_to_send, which sends an error frame -- an error frame is
      * a complete answer and ends the call, so it can never produce a timeout. */
     bool silent = false;
+    /* Answer with an error whose message is longer than the client's fixed
+     * copy buffer, to pin the truncation. */
+    bool long_error = false;
 
     void SetUp() override {
         uv_loop_init(&loop);
@@ -94,6 +98,14 @@ protected:
          * stack local in the dispatch function -- so returning here simply
          * leaves the call unanswered. */
         if (self->silent) return;
+        if (self->long_error) {
+            char message[301];
+            memset(message, 'e', sizeof(message) - 1);
+            message[sizeof(message) - 1] = '\0';
+            uvrpc_response_send_error(req, UVRPC_ERROR_TIMEOUT, message);
+            uvrpc_request_free(req);
+            return;
+        }
         if (self->served <= self->failures_to_send) {
             /* An error frame, not a successful result carrying a bad status:
              * uvrpc_request_send_response() ignores its status argument
@@ -467,4 +479,29 @@ TEST_F(Endpoint, DisconnectingDuringAConnectStillAllowsTheNextOne) {
 
     EXPECT_EQ(uvrpc_client_connect(client), UVRPC_OK);
     for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+}
+
+/* The error message is peer-controlled and copied into a fixed buffer in the
+ * client: it must be truncated, never overrun. 300 bytes in, 255 + NUL out. */
+static std::string captured_error;
+
+static void capture_error(uvrpc_response_t* resp, void* ctx) {
+    (void)ctx;
+    captured_error = resp->error_message ? resp->error_message : "";
+}
+
+TEST_F(Endpoint, ALongErrorFromThePeerIsTruncatedNotOverflowed) {
+    BringUp();
+    long_error = true;
+    captured_error.clear();
+
+    EXPECT_EQ(uvrpc_client_call(client, "echo", (const uint8_t*)"x", 1,
+                                capture_error, nullptr),
+              UVRPC_OK);
+    for (int i = 0; i < 200 && captured_error.empty(); i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(1000);
+    }
+
+    EXPECT_EQ(captured_error.size(), 255u);
 }

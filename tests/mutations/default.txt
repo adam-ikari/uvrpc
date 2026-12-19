@@ -172,3 +172,7 @@ allsettled-message-terminator|uvrpc_primitives.c|total_size += ctx->errors[i] ? 
 
 # A refused batch takes back the slots its earlier entries registered.
 batch-refusal-rollback|uvrpc_client.c|for (int i = registered - 1; i >= 0; i--) {|for (int i = registered - 1; i >= 0 && 0; i--) {|UVRPCQuotaLiveTest.ABatchRefusalRollsBackRegisteredSlots
+
+# A peer-controlled error message is truncated to the client's fixed buffer,
+# never overrun.
+error-message-truncated|uvrpc_client.c|if (message_len >= sizeof(error_text)) {|if (0) {|Endpoint.ALongErrorFromThePeerIsTruncatedNotOverflowed
