@@ -317,6 +317,38 @@ static void test_all_sync_gives_up(uv_loop_t* loop) {
     printf("[       OK ] all_sync_gives_up\n");
 }
 
+/* (6) same for race_sync: it releases a different context type, so the
+ * all_sync case above does not cover it. */
+static void test_race_sync_gives_up(uv_loop_t* loop) {
+    printf("[ RUN      ] race_sync_gives_up\n");
+
+    uvrpc_promise_t* a = uvrpc_promise_create(loop);
+    uvrpc_promise_t* b = uvrpc_promise_create(loop);
+    CHECK(a && b, "promise_create failed");
+    if (a && b) {
+        uvrpc_promise_t* pair[2] = {a, b};
+        uint8_t* result = NULL;
+        size_t size = 0;
+
+        int rc = uvrpc_promise_race_sync(pair, 2, &result, &size, loop);
+        CHECK(rc == UVRPC_ERROR_TIMEOUT, "race_sync returned %d, want TIMEOUT",
+              rc);
+
+        pump(loop, 10);
+
+        /* Settling a participant afterwards must not reach the released
+         * combined promise through the race context. */
+        uvrpc_promise_resolve(a, (const uint8_t*)"late", 4);
+        pump(loop, 10);
+    }
+
+    uvrpc_promise_destroy(a);
+    uvrpc_promise_destroy(b);
+    pump(loop, 10);
+
+    printf("[       OK ] race_sync_gives_up\n");
+}
+
 int main(void) {
     uv_loop_t loop;
 
@@ -330,6 +362,7 @@ int main(void) {
     test_destroy_churn(&loop);
     test_sync_combinators(&loop);
     test_all_sync_gives_up(&loop);
+    test_race_sync_gives_up(&loop);
     test_race_with_a_never_finishing_loser(&loop);
     test_race_propagates_rejection(&loop);
 
