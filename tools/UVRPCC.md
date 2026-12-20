@@ -11,7 +11,7 @@
 - ✅ Generate type-safe client code
 - ✅ Bundled FlatCC for serialization
 - ✅ Jinja2-based templating
-- ✅ Support for both RPC and broadcast modes
+- ❌ Broadcast mode is refused: its templates target a removed API (see below)
 - ✅ PyInstaller packaging for standalone distribution
 
 ## Architecture
@@ -36,11 +36,13 @@ For each service, generates:
 - `{namespace}_{service}_server_stub.c` - Server stub
 - `{namespace}_{service}_client.c` - Client code
 
-#### Broadcast Mode
-For each broadcast service, generates:
-- `{namespace}_{service}_api.h` - Broadcast API header
-- `{namespace}_{service}_broadcast_publisher.c` - Publisher code
-- `{namespace}_{service}_broadcast_subscriber.c` - Subscriber code
+#### Broadcast Mode (refused)
+The broadcast templates (`broadcast_api.h.j2`, `broadcast_publisher.c.j2`,
+`broadcast_subscriber.c.j2`) still call `uvrpc_publisher_create()`,
+`uvrpc_subscriber_create()`, `UVRPC_COMM_BROADCAST` and `UVRPC_TRANSPORT_UDP`,
+which the library no longer provides -- the generated files did not compile.
+A service whose name contains `Broadcast` is refused with an error instead.
+Use the `uvbus` broadcast API directly.
 
 ## Usage
 
@@ -96,18 +98,8 @@ rpc_service BenchmarkService {
 
 ### Broadcast Service
 
-```flatbuffers
-namespace broadcast;
-
-table NewsMessage {
-    title: string;
-    content: string;
-}
-
-rpc_service BroadcastService {
-    PublishNews(NewsRequest):NewsResponse;
-}
-```
+Not supported: a service named `Broadcast...` is refused (see above). The
+`uvbus` broadcast API is the supported way to fan out.
 
 ### Oneway Methods
 

@@ -547,6 +547,16 @@ def main():
     print("Found {} services:".format(len(rpc_data['services'])))
     for service in rpc_data['services']:
         print("  - {}: {} methods".format(service['name'], len(service['methods'])))
+
+    # Broadcast mode is selected by the service name, and its templates target
+    # an API the library no longer has (uvrpc_publisher_t/uvrpc_subscriber_t/
+    # UVRPC_COMM_BROADCAST). Generating them wrote files that could not
+    # compile, so refuse here, before flatcc or any output file.
+    if any('Broadcast' in service['name'] for service in rpc_data['services']):
+        print("Error: broadcast services are not supported: the broadcast "
+              "templates target a removed API (uvrpc_publisher_t/uvrpc_subscriber_t). "
+              "Use the uvbus broadcast API directly.")
+        return 1
     
     # Determine flatcc path
     flatcc_path = args.flatcc

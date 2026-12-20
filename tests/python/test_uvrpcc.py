@@ -164,3 +164,24 @@ def test_array_size_companion_name_is_refused(tmp_path):
     )
     with pytest.raises(ValueError, match='length companion'):
         parse(schema)
+
+
+def test_broadcast_service_is_refused(tmp_path, monkeypatch, capsys):
+    # Selecting broadcast mode by service name is old; its templates call
+    # uvrpc_publisher_create / uvrpc_subscriber_create and UVRPC_COMM_BROADCAST,
+    # none of which the library has any more. The output never compiled.
+    import uvrpcc
+
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Req { a: int; }\n'
+        'table Resp { b: int; }\n'
+        'rpc_service BroadcastService { M(Req):Resp; }\n',
+    )
+    out = tmp_path / 'out'
+    monkeypatch.setattr(sys, 'argv',
+                        ['uvrpcc.py', str(schema), '-o', str(out)])
+    assert uvrpcc.main() == 1
+    assert 'broadcast services are not supported' in capsys.readouterr().out
+    assert not out.exists() or not any(out.iterdir())
