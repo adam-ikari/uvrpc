@@ -351,6 +351,11 @@ uvasync_scheduler_t* uvasync_scheduler_create(
  * never released: every uvrpc_client_free() is already followed by one, and it
  * was the turn immediately after it that used to read freed memory.
  *
+ * The block itself outlives the outstanding tasks: it is released when the
+ * last of them settles, so a task completing after this call never reads freed
+ * memory. A task still queued for a permit is never admitted -- it does not
+ * run, and the promise it was given is left pending.
+ *
  * @param scheduler Scheduler to destroy
  */
 void uvasync_scheduler_destroy(uvasync_scheduler_t* scheduler);

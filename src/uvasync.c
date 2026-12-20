@@ -329,6 +329,15 @@ static uint64_t get_time_ms(void) {
     return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* Once destroy() has run and its close completed, the waitgroup count is this
+ * block's refcount: every path that settles a task has to try to release it,
+ * or the last one leaves the block behind. */
+static void scheduler_release_if_settled(uvasync_scheduler_t* scheduler) {
+    if (scheduler->closing == 2 && scheduler->waitgroup.count == 0) {
+        scheduler_release(scheduler);
+    }
+}
+
 static void on_task_permit_acquired(uvrpc_promise_t* permit_promise, void* user_data) {
     task_context_t* task_ctx = (task_context_t*)user_data;
 
@@ -337,6 +346,7 @@ static void on_task_permit_acquired(uvrpc_promise_t* permit_promise, void* user_
      * fn(): its data belongs to a caller that has every right to have freed it
      * once the wait reported a timeout. */
     if (task_ctx->abandoned) {
+        uvasync_scheduler_t* scheduler = task_ctx->scheduler;
         uvrpc_semaphore_release(&task_ctx->scheduler->concurrency_limit);
         uvrpc_waitgroup_done(&task_ctx->scheduler->waitgroup);
         ++task_ctx->scheduler->failed_tasks;
@@ -346,6 +356,8 @@ static void on_task_permit_acquired(uvrpc_promise_t* permit_promise, void* user_
             *task_ctx->owner_slot = NULL;
         }
         UVASYNC_FREE(task_ctx);
+        /* Same refcount as on_task_complete: this settled the last task. */
+        scheduler_release_if_settled(scheduler);
         return;
     }
     task_ctx->permit_acquired = 1;
@@ -436,11 +448,8 @@ static void on_task_complete(uvrpc_promise_t* result_promise, void* user_data) {
     UVASYNC_FREE(task_ctx);
 
     /* destroy() already ran and its close completed: this was the last task,
-     * so the block goes now -- the close callback left it for us. Both reads
-     * are of this block, which the waitgroup count has kept alive until here. */
-    if (scheduler->closing == 2 && scheduler->waitgroup.count == 0) {
-        scheduler_release(scheduler);
-    }
+     * so the block goes now -- the close callback left it for us. */
+    scheduler_release_if_settled(scheduler);
 }
 
 /* Shared body of submit(): the public entry point drops the task context,
