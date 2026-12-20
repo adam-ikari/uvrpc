@@ -80,6 +80,7 @@ export default defineConfig({
                 { text: 'Modules: Session', link: '/api-reference/session' },
                 { text: 'Modules: uvasync', link: '/api-reference/uvasync' },
                 { text: 'Modules: Streaming', link: '/api-reference/uvstream' },
+                { text: 'Modules: msgid & codec', link: '/api-reference/msgid-codec' },
                 { text: 'Generated API', link: '/api/generated-api' }
               ]
             },
