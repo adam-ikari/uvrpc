@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [protocol, schema, flatbuffers]
 created: "2026-09-28T17:09:45"
-updated: "2026-12-16T13:01:07"
+updated: "2026-12-20T13:30:14"
 ---
 
 <!-- compiled_truth -->
@@ -101,4 +101,10 @@ A naming pitfall from the past: `params` → `data` (`f77d728`); changing a sche
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [minimal-rpcframe-schema]
+
+- time: 2026-12-20T13:30:14
+  kind: evidence
+  summary: "2026-12-20 复测负载边界: TCP 65480、IPC 65480、UDP 65440（spread 40，两次运行一致），跨传输安全上限是 65440；本页此前的 65488/65484/65452 与 65452 已过期。tests/acceptance/payload_bounds.c 的注释同步更新（d94396f），并注明以运行输出为准。"
+  source: "commit d94396f / payload_bounds 两次运行"
   affects: [minimal-rpcframe-schema]
