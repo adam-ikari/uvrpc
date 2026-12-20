@@ -374,6 +374,15 @@ add_test(NAME no_globals
 )
 set_tests_properties(no_globals PROPERTIES LABELS "invariant" TIMEOUT 60)
 
+# The API reference index must list exactly what the public headers declare.
+# The script exists; running it by hand was the only thing keeping the two in
+# sync, so make it a gate.
+if(UVRPC_DSL_PYTHON)
+    add_test(NAME api_index_check
+        COMMAND ${UVRPC_DSL_PYTHON} ${CMAKE_SOURCE_DIR}/scripts/check_api_index.py)
+    set_tests_properties(api_index_check PROPERTIES LABELS "invariant" TIMEOUT 60)
+endif()
+
 # These two, like the boundary suite below, had a main() and no build target.
 # Unlike that one they were not broken -- they compile, link and pass as they
 # stand, which means 46 assertions had been sitting unrun for months simply
