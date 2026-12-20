@@ -5,7 +5,7 @@ category: concept
 status: active
 tags: [valgrind, gtest, mimalloc, testing]
 created: "2026-12-20T16:56:30"
-updated: "2026-12-20T21:42:24"
+updated: "2026-12-20T22:02:47"
 ---
 
 <!-- compiled_truth -->
@@ -50,4 +50,10 @@ valgrind 看来变成 new[]/free 不匹配，**不是项目缺陷**。
   kind: evidence
   summary: "2026-12-20 helgrind 在 multiloop_threads 上: mimalloc 构建报多处, 换 system allocator 后只剩 4 处, 且全部在 libuv (uv__hrtime / uv__kernel_version / uv__iou_init 的原子与缓存), 没有一处指向 uvrpc 代码。结论: helgrind 对 mimalloc 与 libuv 原子噪声大, 不能当作 uvrpc 的数据竞争证据; TSan 仍是唯一可靠工具(本机不可用)。"
   source: "valgrind --tool=helgrind tests/acceptance/multiloop_threads.c"
+  affects: [valgrind-gtest-mimalloc-noise]
+
+- time: 2026-12-20T22:02:47
+  kind: note
+  summary: "2026-12-20 TSan 在本机可运行: setarch $(uname -m) -R 关闭 ASLR 后不再报 unexpected memory mapping。multiloop_threads 在 TSan 下唯一的报告是 libuv uv_pipe 里 pipe2 的 fd 复用假阳性（写 fd 号的合成地址，不是内存），没有任何一处指向 uvrpc。gtest 二进制仍无法在 TSan 构建，因为 CMake 在构建期运行测试二进制做用例发现。"
+  source: "setarch -R dist/bin/multiloop_threads (build-tsan)"
   affects: [valgrind-gtest-mimalloc-noise]
