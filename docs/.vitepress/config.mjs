@@ -78,6 +78,7 @@ export default defineConfig({
                 { text: 'Modules: Server', link: '/api-reference/server' },
                 { text: 'Modules: Client', link: '/api-reference/client' },
                 { text: 'Modules: Session', link: '/api-reference/session' },
+                { text: 'Modules: uvasync', link: '/api-reference/uvasync' },
                 { text: 'Generated API', link: '/api/generated-api' }
               ]
             },
