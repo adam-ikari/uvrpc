@@ -1813,3 +1813,27 @@ endif()
 # Integration tests
 add_subdirectory(integration)
 
+
+# The merged archive is a release asset that no target links: users consume it
+# as -l:libuvrpc_full.a. Link a program through it with nothing else on the
+# line, so a dropped member fails here instead of in a CI shell step.
+# Only the static configuration produces a meaningful merged archive.
+if(TARGET uvrpc_merged AND UVRPC_STATIC_LINKING)
+    add_executable(full_archive_smoke full_archive_smoke.c)
+    add_dependencies(full_archive_smoke uvrpc_merged)
+    target_include_directories(full_archive_smoke
+        PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    )
+    target_link_libraries(full_archive_smoke
+        ${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/libuvrpc_full.a
+        pthread
+        m
+        rt
+        dl
+    )
+    add_test(NAME full_archive_smoke COMMAND full_archive_smoke)
+    set_tests_properties(full_archive_smoke PROPERTIES
+        LABELS "acceptance"
+        TIMEOUT 60)
+endif()
