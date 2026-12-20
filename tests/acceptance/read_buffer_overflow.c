@@ -51,6 +51,11 @@ static void watchdog_cb(uv_timer_t* timer) {
     _exit(1);
 }
 
+static void noop_response(uvrpc_response_t* resp, void* ctx) {
+    (void)resp;
+    (void)ctx;
+}
+
 /* Deliberately runs the loop from inside the handler: that is what keeps
  * process_frames from draining this connection, so more bytes arrive. */
 static void flood_handler(uvrpc_request_t* req, void* ctx) {
@@ -138,6 +143,14 @@ static int run_scenario(const char* label, const char* address) {
      * just like any other closed connection. */
     check(uvrpc_server_get_client_count(server) == 0,
           "the overflowed client is not left on the server ledger");
+
+    /* The server closed the connection; the client must learn it, or it keeps
+     * accepting calls that can never be answered and the caller waits out a
+     * deadline it was never going to beat. */
+    for (int i = 0; i < 2000; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    check(uvrpc_client_call(client, "flood", params, sizeof(params),
+                            noop_response, NULL) == UVRPC_ERROR_NOT_CONNECTED,
+          "the client was told the connection died");
 
     uvrpc_client_free(client);
     uvrpc_server_free(server);
