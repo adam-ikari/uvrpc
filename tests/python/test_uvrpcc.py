@@ -150,3 +150,17 @@ def test_c_keyword_field_name_is_refused(tmp_path):
     )
     with pytest.raises(ValueError, match='C/C\\+\\+ keyword'):
         parse(schema)
+
+
+def test_array_size_companion_name_is_refused(tmp_path):
+    # An array field x generates `T* x; size_t x_size;`. A schema field also
+    # called x_size would be a duplicate member, which does not compile.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Req { x: [int32]; x_size: int32; }\n'
+        'table Resp { ok: bool; }\n'
+        'rpc_service S { M(Req):Resp; }\n',
+    )
+    with pytest.raises(ValueError, match='length companion'):
+        parse(schema)

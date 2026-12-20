@@ -283,6 +283,17 @@ class RPCParser:
                     'is_struct_array': is_struct_array,
                     'is_string_array': is_string_array
                 })
+        # An array field brings a companion member named <field>_size. A schema
+        # field of that name collides with it (`int32_t* x; size_t x_size;
+        # int32_t x_size;`), which does not compile.
+        names = {f['name'] for f in fields}
+        for f in fields:
+            if f['is_array'] and f['name'] + '_size' in names:
+                raise ValueError(
+                    "field '{}_size': reserved -- it is the length companion "
+                    "of array field '{}'; rename one of them"
+                    .format(f['name'], f['name']))
+
         return fields
     
     def _parse_methods(self, methods_str):
