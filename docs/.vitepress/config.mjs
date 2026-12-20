@@ -77,6 +77,7 @@ export default defineConfig({
                 { text: 'Full API Index', link: '/api-reference/' },
                 { text: 'Modules: Server', link: '/api-reference/server' },
                 { text: 'Modules: Client', link: '/api-reference/client' },
+                { text: 'Modules: Session', link: '/api-reference/session' },
                 { text: 'Generated API', link: '/api/generated-api' }
               ]
             },
