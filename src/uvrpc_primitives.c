@@ -285,26 +285,41 @@ int uvrpc_promise_reject(uvrpc_promise_t* promise, int32_t error_code, const cha
 }
 
 /* Set completion callback */
-int uvrpc_promise_then(uvrpc_promise_t* promise, uvrpc_promise_callback_t callback, void* user_data) {
+/* Install the single callback slot. `guarded` is the public then(): it refuses
+ * to replace a callback that is already there, because the first one would
+ * silently never run. The runtime's own set_callback chains deliberately (it
+ * saves the previous pair before installing its own), so it assigns raw. */
+static int promise_install_callback(uvrpc_promise_t* promise,
+                                    uvrpc_promise_callback_t callback,
+                                    void* user_data, int guarded) {
     if (!promise) {
         return UVRPC_ERROR_INVALID_PARAM;
     }
-    
+
+    if (guarded && promise->callback && callback &&
+        promise->callback != callback) {
+        return UVRPC_ERROR_INVALID_STATE;
+    }
+
     promise->callback = callback;
     promise->callback_data = user_data;
-    
+
     /* If already completed, schedule callback */
     if (promise->state != UVRPC_PROMISE_PENDING && callback) {
         uv_ref((uv_handle_t*)&promise->async_handle);
         uv_async_send(&promise->async_handle);
     }
-    
+
     return UVRPC_OK;
+}
+
+int uvrpc_promise_then(uvrpc_promise_t* promise, uvrpc_promise_callback_t callback, void* user_data) {
+    return promise_install_callback(promise, callback, user_data, 1);
 }
 
 /* Set intermediate callback for chaining (used internally) */
 int uvrpc_promise_set_callback(uvrpc_promise_t* promise, uvrpc_promise_callback_t callback, void* user_data) {
-    return uvrpc_promise_then(promise, callback, user_data);
+    return promise_install_callback(promise, callback, user_data, 0);
 }
 
 /* Check state */

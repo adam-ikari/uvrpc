@@ -1067,6 +1067,30 @@ TEST_F(Promises, SetCallbackIsAnAliasForThen) {
     uvrpc_promise_destroy(promise);
 }
 
+/* One callback slot: a second then() with a different callback used to
+ * overwrite the first, which then never ran -- no error, no callback. */
+TEST_F(Promises, ThenRefusesASecondCallback) {
+    auto* promise = uvrpc_promise_create(&loop);
+    ASSERT_NE(promise, nullptr);
+
+    int first_calls = 0;
+    int second_calls = 0;
+    ASSERT_EQ(uvrpc_promise_then(promise,
+                  [](uvrpc_promise_t*, void* d) { (*static_cast<int*>(d))++; },
+                  &first_calls), UVRPC_OK);
+    EXPECT_EQ(uvrpc_promise_then(promise,
+                  [](uvrpc_promise_t*, void* d) { (*static_cast<int*>(d))++; },
+                  &second_calls), UVRPC_ERROR_INVALID_STATE);
+
+    uint8_t payload[] = {1};
+    ASSERT_EQ(uvrpc_promise_resolve(promise, payload, sizeof(payload)), UVRPC_OK);
+    EXPECT_TRUE(PumpUntil(&loop, [&] { return first_calls == 1; }))
+        << "the first callback was lost";
+    EXPECT_EQ(second_calls, 0) << "the refused callback ran";
+
+    uvrpc_promise_destroy(promise);
+}
+
 /* ------------------------------------------------------------ semaphore */
 
 TEST_F(Promises, SemaphoreHandsOutPermitsAndGivesThemBack) {
