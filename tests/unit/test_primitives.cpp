@@ -1490,6 +1490,30 @@ TEST_F(Promises, WaitGroupPromiseRejectsBadArguments) {
 
     uvrpc_promise_destroy(p);
 }
+
+/* One completion promise per wait group: a second get_promise() used to
+ * overwrite the first, which was then never settled -- a caller waiting on it
+ * hung with no error anywhere. */
+TEST_F(Promises, WaitGroupRefusesASecondCompletionPromise) {
+    InitWaitGroup();
+    uvrpc_promise_t* first = uvrpc_promise_create(&loop);
+    uvrpc_promise_t* second = uvrpc_promise_create(&loop);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+
+    EXPECT_EQ(uvrpc_waitgroup_add(&waitgroup, 1), UVRPC_OK);
+    EXPECT_EQ(uvrpc_waitgroup_get_promise(&waitgroup, first), UVRPC_OK);
+    EXPECT_EQ(uvrpc_waitgroup_get_promise(&waitgroup, second),
+              UVRPC_ERROR_INVALID_STATE) << "the first promise would be lost";
+
+    EXPECT_EQ(uvrpc_waitgroup_done(&waitgroup), UVRPC_OK);
+    ASSERT_TRUE(PumpUntil(&loop, [&] { return uvrpc_promise_is_fulfilled(first); }))
+        << "the first promise was detached and never settled";
+    EXPECT_TRUE(uvrpc_promise_is_pending(second));
+
+    uvrpc_promise_destroy(second);
+    uvrpc_promise_destroy(first);
+}
 /* ---------------------------------------------------- scheduler lifetime */
 
 /* uvasync_scheduler_create() has a failure path that closes the semaphore's

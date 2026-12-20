@@ -703,6 +703,13 @@ int uvrpc_waitgroup_get_promise(uvrpc_waitgroup_t* wg, uvrpc_promise_t* promise)
         return UVRPC_ERROR_INVALID_PARAM;
     }
 
+    /* One completion promise at a time. A second call used to overwrite the
+     * first, which was then never settled: a caller waiting on it hung with no
+     * error anywhere. Passing the same promise again is idempotent. */
+    if (wg->completion_promise && wg->completion_promise != promise) {
+        return UVRPC_ERROR_INVALID_STATE;
+    }
+
     /* An idle wait group is already satisfied, so this settles at once -- the
      * case the old unconditional resolve happened to get right. With work
      * outstanding the promise stays pending until the count reaches zero, which
