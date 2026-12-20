@@ -159,7 +159,7 @@ All three enforce the same `UVBUS_DEFAULT_MAX_FRAME_SIZE`; the differing results
 
 **So the safe cross-transport limit is the lowest of the three, 65440, not TCP's 65480**: pick a payload at TCP's boundary and on UDP or IPC you will **silently get no response**.
 
-Exceeding the limit **drops the whole frame**, it does not truncate: the server resets its read buffer, the request is gone, and the caller can only wait for its own request to time out rather than receive a short answer.
+Exceeding the limit **drops the whole frame**, it does not truncate, and there are two shapes of that. A length prefix beyond the limit (or zero) makes the transport reset its read buffer: the request is gone and the caller can only wait for its own request to time out rather than receive a short answer. Bytes arriving faster than they can be processed, so the 256 KB read buffer itself overruns (a handler that runs the loop while the peer keeps sending), are different: TCP and IPC close the connection through the normal bookkeeping, so the client is told the connection ended instead of waiting out its deadline. UDP is connectionless and only resets.
 
 > `UVBUS_MAX_FRAME_SIZE` (1MB) is defined in `uvbus_config.h` but referenced nowhere in the library: no payload can approach it, and the effective value is the 64KB default. It looks like a limit, but it is not.
 
