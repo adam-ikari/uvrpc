@@ -192,6 +192,21 @@ class RPCParser:
                     'string': 'const char*',
                     'ubyte': 'uint8_t',
                     'byte': 'int8_t',
+                    # The other spellings FlatBuffers accepts. Without them the
+                    # name was passed through as the C type (`uint8 a;`), which
+                    # is not C.
+                    'int8': 'int8_t',
+                    'uint8': 'uint8_t',
+                    'int16': 'int16_t',
+                    'uint16': 'uint16_t',
+                    'int': 'int32_t',
+                    'uint': 'uint32_t',
+                    'short': 'int16_t',
+                    'ushort': 'uint16_t',
+                    'long': 'int64_t',
+                    'ulong': 'uint64_t',
+                    'float32': 'float',
+                    'float64': 'double',
                 }
 
                 # Handle array types like [ubyte], [LogEntry] or [string]
@@ -218,6 +233,18 @@ class RPCParser:
                     raise ValueError(
                         "field '{}': a table field is only supported as a "
                         "vector; use [{}]".format(field_name, base))
+
+                # Anything that is neither a primitive, a string, an enum nor a
+                # table has no generated path: a FlatBuffers struct or union
+                # field was emitted as a plain member of a type that does not
+                # exist (`Vec3 pos;`, `Any payload;`), and the output did not
+                # compile. Refuse it instead of passing the name through.
+                if (base not in type_mapping and base not in self.table_names
+                        and base not in self.enum_names):
+                    raise ValueError(
+                        "field '{}': unsupported type '{}' (a struct or union "
+                        "field is not generated; use a table, an enum or a "
+                        "primitive)".format(field_name, base))
 
                 # Resolve the schema name to the C spellings flatcc 0.6 emits.
                 # Every name declared in the schema carries the namespace, and

@@ -185,3 +185,25 @@ def test_broadcast_service_is_refused(tmp_path, monkeypatch, capsys):
     assert uvrpcc.main() == 1
     assert 'broadcast services are not supported' in capsys.readouterr().out
     assert not out.exists() or not any(out.iterdir())
+
+
+@pytest.mark.parametrize('decl,field_type', [
+    ('struct Vec3 { x: float; }', 'Vec3'),
+    ('union Any { A, B }', 'Any'),
+])
+def test_struct_or_union_field_is_refused(tmp_path, decl, field_type):
+    # flatcc knows these types; the templates have no branch for them. The
+    # struct member was emitted as `Vec3 pos;` / `Any payload;` and the output
+    # did not compile.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table A { a: int; }\n'
+        'table B { b: int; }\n'
+        + decl + '\n'
+        'table Req { f: ' + field_type + '; }\n'
+        'table Resp { ok: bool; }\n'
+        'rpc_service S { M(Req):Resp; }\n',
+    )
+    with pytest.raises(ValueError, match='unsupported type'):
+        parse(schema)
