@@ -193,3 +193,8 @@ duplicate-participants-refused|uvrpc_primitives.c|if (promises[j] == promises[i]
 # keeps a pointer to a block the close callback frees.
 tcp-overflow-reports-close|uvbus_transport_tcp.c|        transport->conn_close_cb(client, transport->conn_close_ctx);|        (void)0;|ReadBufferOverflow|read_buffer_overflow
 ipc-overflow-reports-close|uvbus_transport_ipc.c|        transport->conn_close_cb(client, transport->conn_close_ctx);|        (void)0;|ReadBufferOverflow|read_buffer_overflow
+
+# The batch entry promises cleared outputs on every error. Dropping the two
+# assignments leaves *result_sizes pointing at freed memory, and a caller
+# that releases on failure frees it twice.
+uvasync-batch-outputs-cleared|uvasync.c|        *results = NULL;\n        *result_sizes = NULL;\n        for (int i = 0; i < count; i++) {|        for (int i = 0; i < count; i++) {|BatchOutputs|review_oom_regressions
