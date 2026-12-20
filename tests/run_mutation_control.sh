@@ -151,8 +151,10 @@ PY
         continue
     fi
 
+    run_start=$SECONDS
     timeout "$MUTATION_TIMEOUT" "$TEST_BIN" --gtest_filter="$filter" >"$TMP/out.log" 2>&1
     rc=$?
+    took=$((SECONDS - run_start))
     if [ $rc -eq 124 ]; then
         # A hang is a detection, but not a clean one: without this timeout
         # the whole gate (and its CI job) would wait forever, because the
@@ -160,10 +162,10 @@ PY
         # an ordinary red.
         echo "ok   $name: $filter hung and was killed after ${MUTATION_TIMEOUT}s"
     elif [ $rc -eq 0 ]; then
-        echo "FAIL $name: mutation survived -- $filter does not detect it"
+        echo "FAIL $name: mutation survived -- $filter does not detect it (${took}s)"
         survived=$((survived + 1))
     else
-        echo "ok   $name: $filter went red"
+        echo "ok   $name: $filter went red (${took}s)"
     fi
 
     cp "$TMP/lib_backup.a" "$LIB"
