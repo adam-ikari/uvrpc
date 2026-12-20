@@ -61,12 +61,26 @@ static void plain_handler(uvrpc_request_t* req, void* ctx) {
 
 static int chunks_seen;
 static int end_seen;
+static int order_wrong;
 
 static void stream_callback(uvrpc_response_t* resp, void* ctx) {
     (void)ctx;
+    /* The payload has to arrive in order: "chunk 0".."chunk N-2" on the MORE
+     * frames, then "final" on the end marker. Counting alone would accept a
+     * stream delivered out of order or with a chunk repeated. */
+    char expected[32];
     if (uvrpc_response_is_stream_more(resp)) {
+        snprintf(expected, sizeof(expected), "chunk %d", chunks_seen);
+        if (!resp->result || resp->result_size != strlen(expected) + 1 ||
+            memcmp(resp->result, expected, resp->result_size) != 0) {
+            order_wrong++;
+        }
         chunks_seen++;
     } else if (uvrpc_response_is_stream_end(resp)) {
+        if (!resp->result || resp->result_size != 6 ||
+            memcmp(resp->result, "final", 6) != 0) {
+            order_wrong++;
+        }
         chunks_seen++;
         end_seen++;
     }
@@ -127,11 +141,13 @@ static void run_case(const char* label, const char* address) {
 
     chunks_seen = 0;
     end_seen = 0;
+    order_wrong = 0;
     check(uvrpc_client_call(client, "stream", NULL, 0, stream_callback, NULL) == UVRPC_OK,
           "streamed call accepted");
     pump(&loop, &end_seen, 2000);
     check(end_seen == 1, "the final response arrived");
-    check(chunks_seen == CHUNKS, "every chunk arrived, in order before the end");
+    check(chunks_seen == CHUNKS, "every chunk arrived before the end");
+    check(order_wrong == 0, "the chunks arrived in order with their own payloads");
 
     plain_seen = 0;
     check(uvrpc_client_call(client, "plain", NULL, 0, plain_callback, NULL) == UVRPC_OK,
