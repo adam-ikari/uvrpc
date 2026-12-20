@@ -12,6 +12,7 @@
 
 #include "uvasync.h"
 #include "../include/uvrpc_allocator.h"
+#include "uvrpc_semaphore_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -255,6 +256,20 @@ uvasync_scheduler_t* uvasync_scheduler_create(
     return scheduler;
 }
 
+/* Teardown for a task still queued for a permit when the scheduler is
+ * destroyed: it never ran, so its permit promise is all that is left of it.
+ * The result promise belongs to the submitter and its callback was never
+ * installed, so it is left alone. Accounting the task lets the waitgroup reach
+ * zero, which is what lets the block be released. */
+static void release_queued_task(uvrpc_promise_t* permit_promise, void* ctx) {
+    uvasync_scheduler_t* scheduler = (uvasync_scheduler_t*)ctx;
+    task_context_t* task_ctx = (task_context_t*)permit_promise->callback_data;
+
+    uvrpc_promise_destroy(permit_promise);
+    uvrpc_waitgroup_done(&scheduler->waitgroup);
+    UVASYNC_FREE(task_ctx);
+}
+
 void uvasync_scheduler_destroy(uvasync_scheduler_t* scheduler) {
     if (!scheduler) {
         return;
@@ -287,8 +302,11 @@ void uvasync_scheduler_destroy(uvasync_scheduler_t* scheduler) {
     scheduler_close((uv_handle_t*)&scheduler->concurrency_limit.async_handle,
                     scheduler_semaphore_closed);
 
-    /* Cleanup semaphore */
-    uvrpc_semaphore_cleanup(&scheduler->concurrency_limit);
+    /* Cleanup semaphore. Queued tasks are handed back to us: their permit
+     * promises would otherwise keep an open handle and the block could never
+     * be released. */
+    uvrpc_semaphore_cleanup_with(&scheduler->concurrency_limit,
+                                 release_queued_task, scheduler);
 
     /* Deliberately not freed here. The handle lives inside this block and the
      * close is only queued, so freeing it now would hand libuv back a pointer

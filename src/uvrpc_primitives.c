@@ -12,6 +12,7 @@
 
 #include "../include/uvrpc_primitives.h"
 #include "../include/uvrpc_allocator.h"
+#include "uvrpc_semaphore_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -432,12 +433,24 @@ int uvrpc_semaphore_init(uvrpc_semaphore_t* semaphore, uv_loop_t* loop, int perm
 
 /* Cleanup semaphore */
 void uvrpc_semaphore_cleanup(uvrpc_semaphore_t* semaphore) {
+    uvrpc_semaphore_cleanup_with(semaphore, NULL, NULL);
+}
+
+/* Cleanup with a release hook for queued promises: see the internal header.
+ * The waiter entries are ours to free, the promises are not -- a caller that
+ * owns them (the scheduler's permit promises) has to reap them itself. */
+void uvrpc_semaphore_cleanup_with(uvrpc_semaphore_t* semaphore,
+                                  void (*release)(uvrpc_promise_t* promise, void* ctx),
+                                  void* ctx) {
     if (!semaphore) return;
 
     /* Free remaining waiters */
     while (semaphore->waiter_head) {
         semaphore_waiter_t* waiter = semaphore->waiter_head;
         semaphore->waiter_head = waiter->next;
+        if (release && waiter->promise) {
+            release(waiter->promise, ctx);
+        }
         uvrpc_free(waiter);
     }
 
