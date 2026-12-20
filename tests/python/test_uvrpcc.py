@@ -255,3 +255,60 @@ def test_include_is_refused(tmp_path):
     )
     with pytest.raises(ValueError, match='does not follow includes'):
         parse(schema)
+
+
+def test_services_differing_only_in_case_are_refused(tmp_path):
+    # Files are named after the lowercased service and dispatch is
+    # case-insensitive: Foo and foo overwrite each other's output.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Req { a: int; }\n'
+        'table Resp { b: int; }\n'
+        'rpc_service Foo { Do(Req):Resp; }\n'
+        'rpc_service foo { Do(Req):Resp; }\n',
+    )
+    with pytest.raises(ValueError, match='only in case'):
+        parse(schema)
+
+
+def test_methods_differing_only_in_case_are_refused(tmp_path):
+    # Registering both would fail at runtime: the server lowercases the name.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Req { a: int; }\n'
+        'table Resp { b: int; }\n'
+        'rpc_service S { Echo(Req):Resp; echo(Req):Resp; }\n',
+    )
+    with pytest.raises(ValueError, match='only in case'):
+        parse(schema)
+
+
+def test_methods_on_one_line_are_all_parsed(tmp_path):
+    # A declaration ends at ';', not at a newline: the second method used to
+    # be dropped without a word.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Req { a: int; }\n'
+        'table Resp { b: int; }\n'
+        'rpc_service S { First(Req):Resp; Second(Req):Resp; }\n',
+    )
+    methods = [m['name'] for m in parse(schema)['services'][0]['methods']]
+    assert methods == ['First', 'Second']
+
+
+def test_oneway_attribute_belongs_to_its_own_declaration(tmp_path):
+    # With two declarations on one line the whole-line check marked both
+    # oneway, so the second method silently lost its response.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Req { a: int; }\n'
+        'table Resp { b: int; }\n'
+        'rpc_service S { First(Req):Resp (oneway); Second(Req):Resp; }\n',
+    )
+    methods = parse(schema)['services'][0]['methods']
+    assert methods[0]['is_oneway']
+    assert not methods[1]['is_oneway']

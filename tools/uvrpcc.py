@@ -128,10 +128,30 @@ class RPCParser:
         
         # Extract rpc_service definitions (standard FlatBuffers syntax)
         service_pattern = r'rpc_service\s+(\w+)\s*\{([^}]+)\}'
+        seen_services = {}
         for match in re.finditer(service_pattern, content, re.DOTALL):
             service_name = match.group(1)
+            # Output files are named after the lowercased service, and method
+            # lookup is case-insensitive too: Foo and foo would overwrite each
+            # other's files and register the same methods twice.
+            key = service_name.lower()
+            if key in seen_services:
+                raise ValueError(
+                    "service '{}' differs from '{}' only in case; names are "
+                    "case-insensitive when generated and dispatched"
+                    .format(service_name, seen_services[key]))
+            seen_services[key] = service_name
             methods_str = match.group(2)
             methods = self._parse_methods(methods_str)
+            seen_methods = {}
+            for method in methods:
+                mkey = method['name'].lower()
+                if mkey in seen_methods:
+                    raise ValueError(
+                        "method '{}' in service '{}' differs from '{}' only in "
+                        "case; method lookup is case-insensitive"
+                        .format(method['name'], service_name, seen_methods[mkey]))
+                seen_methods[mkey] = method['name']
             self.services.append({
                 'name': service_name,
                 'methods': methods
@@ -346,24 +366,27 @@ class RPCParser:
     def _parse_methods(self, methods_str):
         """Parse RPC methods"""
         methods = []
-        lines = methods_str.split('\n')
-        
-        for i, line in enumerate(lines):
-            line = line.strip()
+        # A declaration ends at a semicolon, not at a newline: two methods
+        # written on one line used to lose the second one silently (the same
+        # lesson the table-field parser already learned).
+        for chunk in re.split(r'[;\n]', methods_str):
+            line = chunk.strip()
             if not line or line.startswith('//'):
                 continue
-            
+            line = re.sub(r'//.*$', '', line).strip()
+            if not line:
+                continue
+
             # Method attributes in FlatBuffers syntax: (oneway), (stream).
-            # Read them before the next line strips them, so the declaration --
+            # Read them before the next step strips them, so the declaration --
             # not the name of the response table -- decides the shape.
             is_stream = '(stream)' in line
             is_oneway = '(oneway)' in line
 
-            # Remove FlatBuffers attributes like (stream), (oneway), etc.
-            line = re.sub(r'\s*\([^)]*\)\s*;', ';', line).strip()
-            
-            if not line or not line.endswith(';'):
-                continue
+            # Remove a trailing FlatBuffers attribute group like (stream) or
+            # (oneway). The request-type parentheses are followed by ':',
+            # never at the end of a declaration, so they stay.
+            line = re.sub(r'\s*\([^)]*\)\s*$', '', line).strip()
             
             # Parse: MethodName(RequestType):ReturnType;
             # Format: Add(BenchmarkAddRequest):BenchmarkAddResponse;
