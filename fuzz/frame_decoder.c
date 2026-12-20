@@ -5,8 +5,14 @@
  * uvrpc_decode_request / uvrpc_decode_response. That is the attack surface of
  * an RPC library -- the flatbuffers verifier is the only thing between an
  * arbitrary peer's bytes and code that trusts offsets. This drives those two
- * decoders (plus the frame-type probe) with whatever the fuzzer produces, so
- * a malformed frame that crashes or corrupts is what the run reports.
+ * decoders (plus the frame-type and msgid probes) with whatever the fuzzer
+ * produces, so a malformed frame that crashes or corrupts is what the run
+ * reports.
+ *
+ * That is the complete set of peer-byte parse entries in src/: the four
+ * declared in uvrpc_flatbuffers.h. The transports' own framing needs a socket
+ * to reach and is covered by tests/acceptance/protocol_robustness.c and the
+ * per-transport guards instead.
  *
  * Build with clang and the fuzzer sanitizer. Not part of the default build;
  * the ci.yml undefined-check / fuzz job invokes it explicitly.
