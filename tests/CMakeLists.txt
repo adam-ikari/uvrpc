@@ -990,6 +990,24 @@ set_tests_properties(read_buffer_overflow PROPERTIES
     TIMEOUT 60
 )
 
+# The overflow close frees a 256 KB client block through a chain of queued
+# callbacks: a leak or a read of the freed block there is invisible to the
+# plain run. Valgrind is what makes the teardown half an actual gate.
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
+    add_test(NAME read_buffer_overflow_memcheck
+        COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
+            --quiet
+            --error-exitcode=9
+            --leak-check=full
+            --show-leak-kinds=definite
+            --errors-for-leak-kinds=definite
+            $<TARGET_FILE:read_buffer_overflow>
+    )
+    set_tests_properties(read_buffer_overflow_memcheck PROPERTIES
+        LABELS "memcheck"
+        TIMEOUT 300)
+endif()
+
 # The INPROC half of this test is a use-after-free: the plain run reads the
 # freed block without noticing. Only a checking tool sees it, so the case is
 # only a regression gate when valgrind runs it.
