@@ -1333,6 +1333,64 @@ static void ping_callback(uvrpc_response_t* resp, void* ctx) {
     ping_status = resp->status;
 }
 
+/* A batch that fails partway has already submitted some tasks. Their permit
+ * callbacks are queued (the permit was granted immediately), so the cleanup in
+ * the failure path has to mark them abandoned -- otherwise their task
+ * functions run after the caller was told the batch failed, using data the
+ * caller may free as soon as it sees the error. */
+static int abandoned_task_ran;
+
+static void abandoned_task(void* data, uvrpc_promise_t* promise) {
+    (void)data;
+    (void)promise;
+    abandoned_task_ran++;
+}
+
+static void test_batch_submit_failure_abandons_earlier_tasks(void) {
+    printf("[OOM31] batch submit failure abandons earlier tasks\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    uvasync_context_t* ctx = uvasync_context_create(&loop);
+    check(ctx != NULL, "async context created");
+    uvasync_scheduler_t* scheduler = ctx ? uvasync_scheduler_create(ctx, 0) : NULL;
+    check(scheduler != NULL, "scheduler created");
+
+    if (scheduler) {
+        enum { COUNT = 3 };
+        uvasync_task_t tasks[COUNT];
+        for (int i = 0; i < COUNT; i++) {
+            tasks[i].fn = abandoned_task;
+            tasks[i].data = NULL;
+            tasks[i].promise = NULL;
+            tasks[i].user_data = NULL;
+        }
+
+        uint8_t** results = (uint8_t**)0x1;
+        size_t* result_sizes = (size_t*)0x1;
+
+        abandoned_task_ran = 0;
+        /* Three result promises are created first, then each task allocates
+         * its task context and its permit promise. Skip the three creates and
+         * the first task's permit promise, so the second task fails. */
+        fail_alloc_size = sizeof(uvrpc_promise_t);
+        fail_alloc_skip = 4;
+        int rc = uvasync_submit_batch_and_wait(scheduler, tasks, COUNT,
+                                               &results, &result_sizes, 1000);
+        check(fail_alloc_size == 0, "the injected failure was consumed");
+        check(rc == UVASYNC_ERROR_NO_MEMORY, "the submit failure is reported");
+        check(results == NULL && result_sizes == NULL, "outputs are cleared");
+
+        for (int i = 0; i < 50; i++) uv_run(&loop, UV_RUN_NOWAIT);
+        check(abandoned_task_ran == 0,
+              "the admitted task never ran after the batch failed");
+
+        uvasync_scheduler_destroy(scheduler);
+    }
+    uvasync_context_destroy(ctx);
+    for (int i = 0; i < 50; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 static void test_server_client_table_grow_failure(void) {
     printf("[OOM28] server client tracking table growth failure\n");
     uv_loop_t loop;
@@ -1451,6 +1509,7 @@ int main(void) {
     test_read_alloc_failure_is_not_a_disconnect();
     test_frame_alloc_failure_keeps_framing();
     test_batch_result_alloc_failure_clears_outputs();
+    test_batch_submit_failure_abandons_earlier_tasks();
     test_server_client_table_grow_failure();
 
     if (failures == 0) {

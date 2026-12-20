@@ -205,3 +205,8 @@ uvasync-batch-outputs-cleared|uvasync.c|        *results = NULL;\n        *resul
 tcp-frame-skip-keeps-rest|uvbus_transport_tcp.c|                size_t remaining = client->read_pos - total_size;\n                if (remaining > 0 && remaining < sizeof(client->read_buffer)) {\n                    memmove(client->read_buffer, client->read_buffer + total_size, remaining);\n                }\n                client->read_pos = remaining;\n                continue;|                client->read_pos = 0;|NoFilter|review_oom_regressions
 stream-more-keeps-slot|uvrpc_client.c|            frame_type == UVRPC_FRAME_TYPE_RESPONSE_ERROR) {|            1) {|NoFilter|stream_transports
 stream-frame-type-kept|uvrpc_client.c|        resp.frame_type = frame_type;|        resp.frame_type = UVRPC_FRAME_TYPE_RESPONSE;|NoFilter|stream_transports
+
+# The batch stops submitting at the first failure: continuing would
+# overwrite the error with a later success and leave the failed entry
+# half-owned.
+batch-submit-failure-stops|uvasync.c|                          promises[i], &contexts[i]);\n        if (ret != UVASYNC_OK) {\n            break;|                          promises[i], &contexts[i]);\n        if (ret != UVASYNC_OK) {\n            continue;|NoFilter|review_oom_regressions
