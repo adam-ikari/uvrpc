@@ -5,7 +5,7 @@ category: concept
 status: active
 tags: [valgrind, gtest, mimalloc, testing]
 created: "2026-12-20T16:56:30"
-updated: "2026-12-20T16:56:30"
+updated: "2026-12-20T21:42:24"
 ---
 
 <!-- compiled_truth -->
@@ -44,4 +44,10 @@ valgrind 看来变成 new[]/free 不匹配，**不是项目缺陷**。
   kind: decision
   summary: "mimalloc 接管 free 后 valgrind 误判 libstdc++ 的 new[]/delete[] 配对；不是项目缺陷，检查 C++ 测试时用 system allocator"
   source: "2026-12-20 对照实验"
+  affects: [valgrind-gtest-mimalloc-noise]
+
+- time: 2026-12-20T21:42:24
+  kind: evidence
+  summary: "2026-12-20 helgrind 在 multiloop_threads 上: mimalloc 构建报多处, 换 system allocator 后只剩 4 处, 且全部在 libuv (uv__hrtime / uv__kernel_version / uv__iou_init 的原子与缓存), 没有一处指向 uvrpc 代码。结论: helgrind 对 mimalloc 与 libuv 原子噪声大, 不能当作 uvrpc 的数据竞争证据; TSan 仍是唯一可靠工具(本机不可用)。"
+  source: "valgrind --tool=helgrind tests/acceptance/multiloop_threads.c"
   affects: [valgrind-gtest-mimalloc-noise]
