@@ -13,20 +13,23 @@
  * "max payload = 65536 - 48" is an approximation, not a rule. Each transport's
  * edge is therefore measured here rather than computed.
  *
- * The measured edges differ, and the difference is real and reproducible:
+ * The measured edges differ, and the difference is real and reproducible
+ * (measured on this tree, identical across runs):
  *
- *     TCP   65488 bytes
- *     IPC   65484   (4 fewer)
- *     UDP   65452   (36 fewer)
+ *     TCP   65480 bytes
+ *     IPC   65480
+ *     UDP   65440   (40 fewer)
  *
  * All three enforce the same UVBUS_DEFAULT_MAX_FRAME_SIZE; the edges land where
  * they land because the overhead differs at the size where each one stops.
  * UDP losing the most is unsurprising -- it is a datagram protocol with its own
- * ceiling below the frame limit.
+ * ceiling below the frame limit. The lowest is the number printed by every run;
+ * treat that output as the current value rather than these lines, which are a
+ * snapshot and go stale when the encoder changes.
  *
  * So the number an application should design around is the lowest of the three,
  * not the TCP one. A payload chosen from TCP's edge would silently never come
- * back over UDP or IPC. That is the practical point of this scenario, and it is
+ * back over UDP. That is the practical point of this scenario, and it is
  * the reason the boundaries are measured per transport rather than asserted
  * equal.
  *
@@ -61,7 +64,7 @@
 #define WATCHDOG_MS 60000
 
 /* How far apart the three edges may sit before this calls it a divergence
- * worth shouting about. They are currently 36 bytes apart, 0.05%. */
+ * worth shouting about. They are currently 40 bytes apart, 0.06%. */
 #define EDGE_TOLERANCE 1024
 
 static int failures;
