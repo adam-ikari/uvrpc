@@ -63,8 +63,10 @@ static void flood_handler(uvrpc_request_t* req, void* ctx) {
 }
 
 /* One full server+client run over the given address. Owns its loop so one
- * scenario cannot leave handles behind for the next. */
-static void run_scenario(const char* label, const char* address) {
+ * scenario cannot leave handles behind for the next. Returns 1 when it ran,
+ * 0 when the server could not bind -- the port may have been taken between
+ * the probe and the bind, and the caller retries (see free_port.h). */
+static int run_scenario(const char* label, const char* address) {
     uv_loop_t loop;
     uv_timer_t watchdog;
 
@@ -74,7 +76,7 @@ static void run_scenario(const char* label, const char* address) {
     if (uv_loop_init(&loop) != 0) {
         printf("FAIL: uv_loop_init\n");
         failures++;
-        return;
+        return 0;
     }
     handler_loop = &loop;
 
@@ -89,7 +91,7 @@ static void run_scenario(const char* label, const char* address) {
         uv_close((uv_handle_t*)&watchdog, NULL);
         uv_run(&loop, UV_RUN_NOWAIT);
         uv_loop_close(&loop);
-        return;
+        return 0;
     }
     uvrpc_config_set_loop(cfg, &loop);
     uvrpc_config_set_address(cfg, address);
@@ -103,12 +105,20 @@ static void run_scenario(const char* label, const char* address) {
         uv_close((uv_handle_t*)&watchdog, NULL);
         uv_run(&loop, UV_RUN_NOWAIT);
         uv_loop_close(&loop);
-        return;
+        return 0;
     }
 
     check(uvrpc_server_register(server, "flood", flood_handler, NULL) == UVRPC_OK,
           "handler registered");
-    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    if (uvrpc_server_start(server) != UVRPC_OK) {
+        /* Not a failure: the probed port may have been taken in between. */
+        uvrpc_client_free(client);
+        uvrpc_server_free(server);
+        uv_close((uv_handle_t*)&watchdog, NULL);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        uv_loop_close(&loop);
+        return 0;
+    }
     check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
     for (int i = 0; i < 50; i++) uv_run(&loop, UV_RUN_NOWAIT);
 
@@ -139,22 +149,26 @@ static void run_scenario(const char* label, const char* address) {
         printf("FAIL: uv_loop_close did not return 0 -- a handle was never closed\n");
         failures++;
     }
+    return 1;
+}
+
+static int try_tcp_port(int port) {
+    char address[64];
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+    return run_scenario("tcp", address);
 }
 
 int main(void) {
-    char tcp_address[64];
     char ipc_address[64];
 
     setvbuf(stdout, NULL, _IONBF, 0);
 
-    int port = acceptance_free_port();
-    check(port > 0, "a free port");
-    snprintf(tcp_address, sizeof(tcp_address), "tcp://127.0.0.1:%d", port);
     snprintf(ipc_address, sizeof(ipc_address), "ipc:///tmp/uvrpc_overflow_%d.sock",
              (int)getpid());
     unlink(ipc_address + strlen("ipc://"));
 
-    run_scenario("tcp", tcp_address);
+    check(acceptance_free_port_retry(try_tcp_port) > 0,
+          "the TCP scenario got a port it could bind");
     run_scenario("ipc", ipc_address);
     unlink(ipc_address + strlen("ipc://"));
 
