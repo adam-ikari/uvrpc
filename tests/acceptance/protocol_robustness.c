@@ -353,8 +353,15 @@ int main(void) {
     }
 
     /* Randomized mix, reproducible by seed. Runs only if the hand cases
-     * passed: a failure there is the clearer signal. */
-    for (uint32_t seed = 1; seed <= 8 && failures == 0; seed++) {
+     * passed: a failure there is the clearer signal. The count is 8 in the
+     * suite; UVRPC_ROBUSTNESS_SEEDS widens it for a longer local run without
+     * changing what ctest does. */
+    uint32_t seed_count = 8;
+    const char* seeds_env = getenv("UVRPC_ROBUSTNESS_SEEDS");
+    if (seeds_env && atoi(seeds_env) > 0) {
+        seed_count = (uint32_t)atoi(seeds_env);
+    }
+    for (uint32_t seed = 1; seed <= seed_count && failures == 0; seed++) {
         printf("[random %u] mixed stream\n", seed);
         if (send_random_stream(seed) < 0) {
             printf("FAIL: random %u: could not connect\n", seed);
