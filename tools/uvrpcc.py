@@ -96,6 +96,16 @@ class RPCParser:
         # parsed as a real service and generate code that does not compile.
         content = re.sub(r'/\*.*?\*/', '', content, flags=re.DOTALL)
         content = re.sub(r'//[^\n]*', '', content)
+        # Includes are valid FlatBuffers and flatcc follows them, but this
+        # parser reads one file and assumes one namespace for every declared
+        # name: a type from an included file is invisible, and the field using
+        # it was reported as a struct/union field. Refuse clearly instead.
+        include_match = re.search(r'^\s*include\s+"([^"]+)"\s*;', content, re.MULTILINE)
+        if include_match:
+            raise ValueError(
+                "include '{}': uvrpcc does not follow includes; inline the "
+                "tables into one schema".format(include_match.group(1)))
+
         # Extract namespace. Dotted namespaces are legal FlatBuffers and
         # flatcc mangles them into underscores for C (foo.bar -> foo_bar);
         # keeping the dot produced identifiers like foo.bar_Req_t, and the

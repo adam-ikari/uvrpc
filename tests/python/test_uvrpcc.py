@@ -238,3 +238,20 @@ def test_scalar_field_default_is_dropped(tmp_path):
     fields = {f['name']: f['type'] for f in parse(schema)['tables']['Req']}
     assert fields['a'] == 'int32_t'
     assert fields['level'] == 'probe_Kind_enum_t'
+
+
+def test_include_is_refused(tmp_path):
+    # flatcc follows includes, this parser does not: it reads one file with one
+    # namespace. A field using an included type was reported as a struct/union
+    # field, which names the wrong cause.
+    (tmp_path / 'base.fbs').write_text('namespace base;\ntable Base { v: int; }\n')
+    schema = write_schema(
+        tmp_path,
+        'namespace main;\n'
+        'include "base.fbs";\n'
+        'table Req { items: [Base]; }\n'
+        'table Resp { ok: bool; }\n'
+        'rpc_service S { M(Req):Resp; }\n',
+    )
+    with pytest.raises(ValueError, match='does not follow includes'):
+        parse(schema)
