@@ -106,6 +106,16 @@ target_include_directories(uvrpc_integration_tests
 
 # Register unit tests with CTest
 include(GoogleTest)
+
+# TSan cannot start under this host's ASLR entropy ("unexpected memory
+# mapping"); setarch -R runs the binary with ASLR disabled. Discovery runs the
+# test binary at build time, so the launcher has to be a property of the
+# target, not just of the ctest invocation.
+if(UVRPC_SANITIZING AND CMAKE_C_FLAGS MATCHES "-fsanitize=thread")
+    set_target_properties(uvrpc_tests uvrpc_integration_tests PROPERTIES
+        TEST_LAUNCHER "setarch;${CMAKE_SYSTEM_PROCESSOR};-R")
+endif()
+
 gtest_discover_tests(uvrpc_tests PROPERTIES TIMEOUT 60)
 
 # Register integration tests with CTest
