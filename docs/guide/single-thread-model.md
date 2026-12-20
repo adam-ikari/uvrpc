@@ -147,17 +147,17 @@ Two things to remember: `current_concurrent` counts requests that have **registe
 
 The limit applies to the **encoded frame**, not the payload; and encoding overhead is **not constant**: measured, a 0-byte payload produces a 38-byte frame, 1 byte gives 51, 100 bytes gives 48 (due to FlatBuffers alignment). So "max payload = 65536 - 48" is only an approximation.
 
-Measured, the boundary **differs** for each of the three socket transports:
+Measured on the current tree (2026-12-20, identical across runs), the boundary **differs** for the three socket transports:
 
 |Transport|Max payload|
 |---|---|
-|TCP|65488|
-|IPC|65484|
-|UDP|65452|
+|TCP|65480|
+|IPC|65480|
+|UDP|65440|
 
 All three enforce the same `UVBUS_DEFAULT_MAX_FRAME_SIZE`; the differing results come only from the different encoding overhead at each transport's stopping size. UDP loses the most, which fits it being a datagram protocol with its own ceiling below the frame limit.
 
-**So the safe cross-transport limit is the lowest of the three, 65452, not TCP's 65488**: pick a payload at TCP's boundary and on UDP or IPC you will **silently get no response**.
+**So the safe cross-transport limit is the lowest of the three, 65440, not TCP's 65480**: pick a payload at TCP's boundary and on UDP or IPC you will **silently get no response**.
 
 Exceeding the limit **drops the whole frame**, it does not truncate: the server resets its read buffer, the request is gone, and the caller can only wait for its own request to time out rather than receive a short answer.
 
