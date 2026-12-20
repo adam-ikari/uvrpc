@@ -198,3 +198,8 @@ ipc-overflow-reports-close|uvbus_transport_ipc.c|        transport->conn_close_c
 # assignments leaves *result_sizes pointing at freed memory, and a caller
 # that releases on failure frees it twice.
 uvasync-batch-outputs-cleared|uvasync.c|        *results = NULL;\n        *result_sizes = NULL;\n        for (int i = 0; i < count; i++) {|        for (int i = 0; i < count; i++) {|BatchOutputs|review_oom_regressions
+
+# A frame that cannot be copied is dropped, not the whole stream: without the
+# skip, the frames buffered behind it are discarded and a mid-frame tail
+# leaves the parser misaligned for good.
+tcp-frame-skip-keeps-rest|uvbus_transport_tcp.c|                size_t remaining = client->read_pos - total_size;\n                if (remaining > 0 && remaining < sizeof(client->read_buffer)) {\n                    memmove(client->read_buffer, client->read_buffer + total_size, remaining);\n                }\n                client->read_pos = remaining;\n                continue;|                client->read_pos = 0;|NoFilter|review_oom_regressions
