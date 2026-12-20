@@ -1453,6 +1453,9 @@ static int promise_combine_sync(uvrpc_promise_t** promises, int count,
                 memcpy(*result, internal_result, internal_size);
                 *result_size = internal_size;
             } else {
+                /* Nothing is handed out: the pair must read as empty, not as
+                 * a stale size with a NULL pointer. */
+                *result_size = 0;
                 ret = UVRPC_ERROR_NO_MEMORY;
             }
         } else {

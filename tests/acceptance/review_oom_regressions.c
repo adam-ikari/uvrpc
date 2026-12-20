@@ -884,7 +884,8 @@ static void test_all_sync_combined_alloc_failure(void) {
         memset(value, 0xab, sizeof(value));
         uvrpc_promise_t* pair[1] = {p};
         uint8_t* result = NULL;
-        size_t size = 0;
+        /* Not 0: the failure path must clear it, not inherit a lucky start. */
+        size_t size = 12345;
 
         check(uvrpc_promise_resolve(p, value, sizeof(value)) == UVRPC_OK,
               "participant resolved");
@@ -1036,7 +1037,8 @@ static void test_all_sync_final_copy_failure(void) {
         memset(value, 0xab, sizeof(value));
         uvrpc_promise_t* pair[1] = {p};
         uint8_t* result = NULL;
-        size_t size = 0;
+        /* Not 0: the failure path must clear it, not inherit a lucky start. */
+        size_t size = 12345;
 
         check(uvrpc_promise_resolve(p, value, sizeof(value)) == UVRPC_OK,
               "participant resolved");
