@@ -178,6 +178,16 @@ class RPCParser:
                     # templates duplicate each element and free it individually.
                     is_string_array = base == 'string'
 
+                # A direct table field has no generated path: the templates
+                # only know how to build and read {ns}_{T}_vec_t, so the
+                # struct member was emitted with a type that is never defined
+                # and the output did not compile. Refuse it the same way an
+                # array inside a struct-array element is refused below.
+                if base in self.table_names and not is_array:
+                    raise ValueError(
+                        "field '{}': a table field is only supported as a "
+                        "vector; use [{}]".format(field_name, base))
+
                 # Resolve the schema name to the C spellings flatcc 0.6 emits.
                 # Every name declared in the schema carries the namespace, and
                 # the suffix tells the constructs apart: a table is {ns}_{T}

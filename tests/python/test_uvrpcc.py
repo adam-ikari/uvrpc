@@ -90,11 +90,12 @@ def test_fields_on_one_line_all_survive(tmp_path):
 
 def test_forward_declared_table_and_enum_resolve(tmp_path):
     # Names are collected before any field is parsed, so a table may reference
-    # a table or enum declared after it.
+    # a table or enum declared after it. Tables are only supported as vectors,
+    # so the forward reference is a vector element.
     schema = write_schema(
         tmp_path,
         'namespace probe;\n'
-        'table First { later: Later; kind: Kind; }\n'
+        'table First { later: [Later]; kind: Kind; }\n'
         'enum Kind:byte { A = 0 }\n'
         'table Later { value: int; }\n'
         'table Resp { ok: bool; }\n'
@@ -103,6 +104,22 @@ def test_forward_declared_table_and_enum_resolve(tmp_path):
     fields = {f['name']: f['type'] for f in parse(schema)['tables']['First']}
     assert fields['later'] == 'probe_Later_t'
     assert fields['kind'] == 'probe_Kind_enum_t'
+
+
+def test_direct_table_field_is_refused(tmp_path):
+    # The struct member would be typed {ns}_{T}_t, a typedef only emitted for
+    # vector elements, and no template builds or reads a direct table field --
+    # the generated C did not compile. Refused up front instead.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Inner { label: string; }\n'
+        'table Req { inner: Inner; }\n'
+        'table Resp { ok: bool; }\n'
+        'rpc_service S { M(Req):Resp; }\n',
+    )
+    with pytest.raises(ValueError, match='only supported as a vector'):
+        parse(schema)
 
 
 def test_struct_array_element_with_array_field_is_refused(tmp_path):
