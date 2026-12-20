@@ -27,8 +27,14 @@ fi
 echo ""
 echo -e "${BLUE}3. Checking the code generator...${NC}"
 if ! python3 -c "import jinja2" 2>/dev/null; then
-    echo -e "${BLUE}   Install generator dependencies: pip install jinja2${NC}"
-    pip install jinja2
+    echo -e "${BLUE}   jinja2 is missing; trying to install it...${NC}"
+    if ! pip install jinja2; then
+        # A failed install must not abort the whole quickstart: PEP 668
+        # (externally managed Python) and offline machines both land here,
+        # and the build above already succeeded.
+        echo -e "${YELLOW}   Could not install jinja2.${NC}"
+        echo -e "${YELLOW}   Install it yourself: apt install python3-jinja2, or a venv with pip.${NC}"
+    fi
 fi
 python3 tools/uvrpcc.py --help >/dev/null 2>&1 && \
     echo -e "${GREEN}✓ Code generator available: python3 tools/uvrpcc.py${NC}"
