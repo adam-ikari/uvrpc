@@ -5,7 +5,7 @@ category: decision
 status: active
 tags: [registry, transport, inproc]
 created: "2026-09-28T17:08:39"
-updated: "2026-12-16T12:58:03"
+updated: "2026-12-20T21:18:15"
 ---
 
 <!-- compiled_truth -->
@@ -115,4 +115,10 @@ The registry makes "find the peer" lock-free; rejection when the send queue is f
   kind: decision
   summary: Rewrote compiled_truth to the new best understanding
   source: brain update-truth
+  affects: [loop-data-registry-over-global-hash]
+
+- time: 2026-12-20T21:18:15
+  kind: note
+  summary: "2026-12-20: registry 无锁是设计, 因此不能跨线程并发共享。uvbus.h 的 uvbus_loop_registry_new 文档补上: 同一线程的多个 loop 可以共享, 不同线程各用各的。multiloop_threads 正是每线程一个 registry。"
+  source: "include/uvbus.h + tests/acceptance/multiloop_threads.c"
   affects: [loop-data-registry-over-global-hash]

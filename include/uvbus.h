@@ -304,6 +304,13 @@ typedef struct uvbus_loop_registry uvbus_loop_registry_t;
 
 /**
  * @brief Create a registry for the INPROC and SAMELOOP transports
+ *
+ * The registry carries no lock -- that is exactly what keeps the transports
+ * lock-free. One registry may be shared by several loops that run on the SAME
+ * thread (the intended use), but not by loops driven from different threads
+ * concurrently: its refcount and endpoint lists would race. A program with one
+ * loop per thread gives each thread its own registry.
+ *
  * @return New registry, or NULL on allocation failure
  */
 uvbus_loop_registry_t* uvbus_loop_registry_new(void);
