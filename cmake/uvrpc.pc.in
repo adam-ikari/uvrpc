@@ -1,0 +1,14 @@
+# Relocatable: the file is installed at <prefix>/<libdir>/pkgconfig, so
+# pcfiledir/../.. is the prefix whatever --prefix the install used. A literal
+# CMAKE_INSTALL_PREFIX would keep pointing at the configure-time default.
+prefix=${pcfiledir}/../..
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: uvrpc
+Description: Ultra-fast RPC framework on libuv and FlatBuffers (shared library)
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -luvrpc
+Libs.private: -lm
+Cflags: -I${includedir}

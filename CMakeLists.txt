@@ -768,3 +768,41 @@ target_link_libraries(uvasync_minimal_test uvrpc pthread)
 if(UVRPC_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
+
+# ---------------------------------------------------------------- install ----
+# Release packaging. Consumers need the headers plus one artifact: the merged
+# archive (self-contained) or the shared library (it embeds libuv, flatcc and
+# mimalloc -- ldd shows only libm and libc).
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+install(DIRECTORY include/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+# The public headers include <uv.h>, and the merged archive already carries
+# libuv's objects: install libuv's headers too, so the package needs nothing
+# but a compiler.
+install(DIRECTORY ${UVRPC_DEPS_ROOT}/libuv/include/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(TARGETS uvrpc uvrpc_shared
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/libuvrpc_full.a
+        DESTINATION ${CMAKE_INSTALL_LIBDIR})
+
+configure_package_config_file(
+    cmake/uvrpcConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/uvrpcConfig.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/uvrpc)
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/uvrpcConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion)
+install(FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/uvrpcConfig.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/uvrpcConfigVersion.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/uvrpc)
+
+configure_file(cmake/uvrpc.pc.in ${CMAKE_CURRENT_BINARY_DIR}/uvrpc.pc @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/uvrpc.pc
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)

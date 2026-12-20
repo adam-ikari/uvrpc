@@ -1,0 +1,23 @@
+@PACKAGE_INIT@
+
+# uvrpc::uvrpc_full is the merged archive: uvrpc + libuv + flatcc (+ mimalloc,
+# + mbedtls when TLS is on). Nothing else is needed at link time but the
+# system libraries below.
+if(EXISTS "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libuvrpc_full.a")
+    add_library(uvrpc::uvrpc_full STATIC IMPORTED)
+    set_target_properties(uvrpc::uvrpc_full PROPERTIES
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libuvrpc_full.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@"
+        INTERFACE_LINK_LIBRARIES "pthread;m;rt;dl")
+endif()
+
+# uvrpc::uvrpc is the shared library; it embeds its dependencies (ldd shows
+# only libm and libc).
+if(EXISTS "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libuvrpc.so")
+    add_library(uvrpc::uvrpc SHARED IMPORTED)
+    set_target_properties(uvrpc::uvrpc PROPERTIES
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libuvrpc.so"
+        INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@")
+endif()
+
+check_required_components(uvrpc)
