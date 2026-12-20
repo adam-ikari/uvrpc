@@ -220,6 +220,73 @@ static int send_forged_huge(void) {
     return 0;
 }
 
+/* Deterministic pseudo-random stream.
+ *
+ * The cases above each isolate one shape by hand. This one mixes them the way
+ * a peer would: random chunking of garbage, lying length prefixes, genuine
+ * frames and single-bit mutations of them, over one connection per seed. A
+ * fixed LCG keeps the run reproducible -- if it ever crashes, the seed names
+ * the input. The server must survive every seed and keep accepting.
+ *
+ * The genuine frame targets an unregistered method on purpose: the handler
+ * above treats any dispatch as a failure, and only the not-found path may run.
+ */
+static uint32_t rng_state;
+
+static uint32_t rng_next(void) {
+    rng_state = rng_state * 1664525u + 1013904223u;
+    return rng_state;
+}
+
+static int send_random_stream(uint32_t seed) {
+    uint8_t* genuine = NULL;
+    size_t genuine_size = 0;
+    if (uvrpc_encode_request(2, "random-target", (const uint8_t*)"x", 1,
+                             &genuine, &genuine_size) != UVRPC_OK) {
+        return 0;
+    }
+    if (genuine_size > 480) {
+        free(genuine);
+        return 0;
+    }
+
+    int fd = dial();
+    if (fd < 0) {
+        free(genuine);
+        return -1;
+    }
+
+    rng_state = seed;
+    uint8_t buffer[512];
+    for (int chunk = 0; chunk < 24; chunk++) {
+        size_t len;
+        int shape = (int)(rng_next() % 4);
+        if (shape == 0) {
+            /* Raw garbage: the stream can start mid-anything. */
+            len = rng_next() % sizeof(buffer) + 1;
+            for (size_t i = 0; i < len; i++) buffer[i] = (uint8_t)rng_next();
+        } else if (shape == 1) {
+            /* A length prefix that promises whatever it likes. */
+            len = 4;
+            put32(buffer, rng_next());
+        } else {
+            /* A genuine frame, whole or one bit flipped, with its real length. */
+            memcpy(buffer, genuine, genuine_size);
+            if (shape == 2) {
+                buffer[rng_next() % genuine_size] ^= (uint8_t)(1u << (rng_next() % 8));
+            }
+            len = genuine_size;
+            uint8_t header[4];
+            put32(header, (uint32_t)len);
+            if (write(fd, header, 4) != 4) break;
+        }
+        if (len && write(fd, buffer, len) < 0) break;
+    }
+    close(fd);
+    free(genuine);
+    return 0;
+}
+
 int main(void) {
     uv_loop_t loop = {0};
     uv_loop_init(&loop);
@@ -283,6 +350,26 @@ int main(void) {
         }
         close(probe);
         printf("      server alive\n");
+    }
+
+    /* Randomized mix, reproducible by seed. Runs only if the hand cases
+     * passed: a failure there is the clearer signal. */
+    for (uint32_t seed = 1; seed <= 8 && failures == 0; seed++) {
+        printf("[random %u] mixed stream\n", seed);
+        if (send_random_stream(seed) < 0) {
+            printf("FAIL: random %u: could not connect\n", seed);
+            failures++;
+            break;
+        }
+        pump(&loop, &pump_timer, 60);
+
+        int probe = dial();
+        if (probe < 0) {
+            printf("FAIL: random %u: the server no longer accepts connections\n", seed);
+            failures++;
+            break;
+        }
+        close(probe);
     }
 
     uvrpc_server_stop(server);
