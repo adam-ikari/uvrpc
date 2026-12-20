@@ -171,6 +171,12 @@ class RPCParser:
             if len(parts) == 2:
                 field_name = parts[0].strip()
                 field_type = parts[1].strip().rstrip(';')
+                # A FlatBuffers default (`a: int32 = 5;`, `s: string = "x";`)
+                # is not part of the type. The generated struct always carries
+                # a value and the encoder always writes the field, so the
+                # default is dropped rather than applied; keeping it produced
+                # a member type like `int32 = 5`.
+                field_type = field_type.split('=')[0].strip()
 
                 # The field name becomes a struct member, a parameter and a
                 # local variable in the generated C. A keyword there does not

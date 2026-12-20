@@ -222,3 +222,19 @@ def test_dotted_namespace_is_mangled_like_flatcc(tmp_path):
         'rpc_service S { M(Req):Resp; }\n',
     )
     assert parse(schema)['namespace'] == 'foo_bar'
+
+
+def test_scalar_field_default_is_dropped(tmp_path):
+    # `a: int32 = 5;` is a FlatBuffers default, not part of the type. It used to
+    # end up in the member type (`int32 = 5 a;`), which does not compile.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Req { a: int32 = 5; level: Kind = B; }\n'
+        'enum Kind:byte { A = 0, B = 1 }\n'
+        'table Resp { ok: bool; }\n'
+        'rpc_service S { M(Req):Resp; }\n',
+    )
+    fields = {f['name']: f['type'] for f in parse(schema)['tables']['Req']}
+    assert fields['a'] == 'int32_t'
+    assert fields['level'] == 'probe_Kind_enum_t'
