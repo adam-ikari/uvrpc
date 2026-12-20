@@ -1384,6 +1384,19 @@ static void test_batch_submit_failure_abandons_earlier_tasks(void) {
         check(abandoned_task_ran == 0,
               "the admitted task never ran after the batch failed");
 
+        /* The same batch failing one step earlier, while the result promises
+         * are being created: the promises made so far must be released (only
+         * a checker sees a leak here) and the outputs stay cleared. */
+        results = (uint8_t**)0x1;
+        result_sizes = (size_t*)0x1;
+        fail_alloc_size = sizeof(uvrpc_promise_t);
+        fail_alloc_skip = 1;   /* the second result promise fails */
+        rc = uvasync_submit_batch_and_wait(scheduler, tasks, COUNT,
+                                           &results, &result_sizes, 1000);
+        check(fail_alloc_size == 0, "the second injected failure was consumed");
+        check(rc == UVASYNC_ERROR_NO_MEMORY, "the promise failure is reported");
+        check(results == NULL && result_sizes == NULL, "outputs stay cleared");
+
         uvasync_scheduler_destroy(scheduler);
     }
     uvasync_context_destroy(ctx);
