@@ -684,6 +684,92 @@ static void test_any_null_index(void) {
     close_loop(&loop);
 }
 
+/* A10: a server that answers the same call twice.
+ *
+ * The client releases the pending slot after the first final answer, so the
+ * duplicate never reaches the combinator today -- this does NOT pin its
+ * duplicate-answer branch (verified with a marker in that branch). What it
+ * guards is the observable result: all() still gets every slot's real answer
+ * and keeps the first payload, even if the release timing ever changes and the
+ * extra frame does reach the slot. */
+static void double_handler(uvrpc_request_t* req, void* ctx) {
+    (void)ctx;
+    static const uint8_t first[] = "first";
+    static const uint8_t second[] = "second";
+    uvrpc_request_send_response(req, UVRPC_OK, first, sizeof(first));
+    uvrpc_request_send_response(req, UVRPC_OK, second, sizeof(second));
+    uvrpc_request_free(req);
+}
+
+static void test_duplicate_answer_does_not_complete_all(void) {
+    printf("[A10] a duplicate answer does not complete all()\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    int port = acceptance_free_port();
+    char addr[64];
+    snprintf(addr, sizeof(addr), "tcp://127.0.0.1:%d", port);
+
+    uvrpc_config_t* scfg = uvrpc_config_new();
+    uvrpc_config_set_loop(scfg, &loop);
+    uvrpc_config_set_address(scfg, addr);
+    uvrpc_config_set_transport(scfg, UVBUS_TRANSPORT_TCP);
+    uvrpc_server_t* server = uvrpc_server_create(scfg);
+    uvrpc_config_free(scfg);
+    check(server != NULL, "server created");
+    if (!server) { uv_loop_close(&loop); return; }
+    uvrpc_server_register(server, "double", double_handler, NULL);
+    uvrpc_server_register(server, "silent", silent_handler, &loop);
+    uvrpc_server_start(server);
+    pump(&loop, 10);
+
+    uvrpc_config_t* ccfg = uvrpc_config_new();
+    uvrpc_config_set_loop(ccfg, &loop);
+    uvrpc_config_set_address(ccfg, addr);
+    uvrpc_config_set_transport(ccfg, UVBUS_TRANSPORT_TCP);
+    uvrpc_client_t* client = uvrpc_client_create(ccfg);
+    uvrpc_config_free(ccfg);
+    check(client != NULL, "client created");
+    if (!client) { uvrpc_server_free(server); uv_loop_close(&loop); return; }
+    uvrpc_client_connect(client);
+    pump(&loop, 30);
+
+    uvrpc_async_ctx_t* actx = uvrpc_async_ctx_new(&loop);
+    check(uvrpc_async_exec(actx, 1000) == UVRPC_OK, "async block");
+
+    uvrpc_client_t* clients[2] = {client, client};
+    const char* methods[2] = {"double", "silent"};
+    const uint8_t* params[2] = {NULL, NULL};
+    size_t sizes[2] = {0, 0};
+    uvrpc_async_result_t** results = NULL;
+    int rc = uvrpc_async_all(actx, clients, methods, params, sizes, &results, 2, 1000);
+    check(rc == UVRPC_OK, "all() completed");
+    check(results != NULL && results[0] != NULL && results[1] != NULL,
+          "both calls have an answer");
+    if (results && results[0] && results[0]->result) {
+        check(results[0]->result_size == sizeof("first") &&
+              memcmp(results[0]->result, "first", sizeof("first")) == 0,
+              "the first answer is the one kept");
+    }
+
+    /* The second participant may still answer after all() gave up early; let
+     * that land before the client goes away. */
+    uint64_t until = uv_now(&loop) + 400;
+    while (uv_now(&loop) < until) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        uv_sleep(5);
+    }
+
+    if (results) {
+        for (int i = 0; i < 2; i++) uvrpc_async_result_free(results[i]);
+        uvrpc_free(results);
+    }
+    uvrpc_async_ctx_free(actx);
+    uvrpc_client_free(client);
+    uvrpc_server_stop(server);
+    uvrpc_server_free(server);
+    close_loop(&loop);
+}
+
 int main(void) {
     test_permit_promise();
     test_timeout_is_per_call();
@@ -699,6 +785,7 @@ int main(void) {
     test_all_sync_refusal();
     test_promise_all_order();
     test_any_null_index();
+    test_duplicate_answer_does_not_complete_all();
 
     if (failures == 0) {
         printf("review async regressions: OK\n");
