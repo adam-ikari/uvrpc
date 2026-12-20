@@ -1052,6 +1052,47 @@ if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
         TIMEOUT 300)
 endif()
 
+# Streamed responses over the socket transports: INPROC covers the semantics,
+# these cover the framing of the many-response path.
+add_executable(stream_transports
+    acceptance/stream_transports.c
+)
+
+target_link_libraries(stream_transports
+    uvrpc
+    pthread
+    m
+    rt
+)
+
+target_include_directories(stream_transports
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+
+add_test(NAME stream_transports COMMAND stream_transports)
+set_tests_properties(stream_transports PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60
+)
+
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
+    add_test(NAME stream_transports_memcheck
+        COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
+            --quiet
+            --error-exitcode=9
+            --leak-check=full
+            --show-leak-kinds=definite
+            --errors-for-leak-kinds=definite
+            $<TARGET_FILE:stream_transports>
+    )
+    set_tests_properties(stream_transports_memcheck PROPERTIES
+        LABELS "memcheck"
+        TIMEOUT 300)
+endif()
+
 # The INPROC half of this test is a use-after-free: the plain run reads the
 # freed block without noticing. Only a checking tool sees it, so the case is
 # only a regression gate when valgrind runs it.
