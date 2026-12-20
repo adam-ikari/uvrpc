@@ -8,9 +8,26 @@
 #include <uv.h>
 #include "../include/uvbus.h"
 
+/* The shutdown flag crosses threads: main sets it and the server thread reads
+ * it. A plain int is a data race however long the sleeps in between are
+ * (ThreadSanitizer reports it), so it lives behind a mutex. */
+static uv_mutex_t g_server_flag_mutex;
 static int g_server_running = 1;
 static int g_client_connected = 0;
 static int g_client_received = 0;
+
+static int server_running(void) {
+    uv_mutex_lock(&g_server_flag_mutex);
+    int running = g_server_running;
+    uv_mutex_unlock(&g_server_flag_mutex);
+    return running;
+}
+
+static void set_server_running(int running) {
+    uv_mutex_lock(&g_server_flag_mutex);
+    g_server_running = running;
+    uv_mutex_unlock(&g_server_flag_mutex);
+}
 
 /* Server receive callback */
 void server_recv(const uint8_t* data, size_t size, void* client_ctx, void* server_ctx) {
@@ -93,7 +110,7 @@ void server_thread(void* arg) {
     
     /* NOWAIT with a short sleep: UV_RUN_DEFAULT blocks inside epoll and the
      * thread would not observe the shutdown flag on join. */
-    while (g_server_running) {
+    while (server_running()) {
         uv_run(loop, UV_RUN_NOWAIT);
         uv_sleep(5);
     }
@@ -105,6 +122,10 @@ void server_thread(void* arg) {
 }
 
 int main() {
+    if (uv_mutex_init(&g_server_flag_mutex) != 0) {
+        printf("could not initialize the shutdown flag mutex\n");
+        return 1;
+    }
     printf("UVBus Standalone Test\n");
     printf("======================\n\n");
     
@@ -135,7 +156,7 @@ int main() {
     uvbus_t* client = uvbus_client_new(client_config);
     if (!client) {
         printf("[CLIENT] Failed to create client\n");
-        g_server_running = 0;
+        set_server_running(0);
         uv_thread_join(&server_tid);
         uv_loop_close(&server_loop);
         uvbus_config_free(client_config);
@@ -160,7 +181,7 @@ int main() {
     
     if (!g_client_connected) {
         printf("[TEST] Connection timeout\n");
-        g_server_running = 0;
+        set_server_running(0);
         uv_thread_join(&server_tid);
         uv_loop_close(&server_loop);
         uvbus_free(client);
@@ -190,7 +211,7 @@ int main() {
     
     /* Cleanup */
     printf("\n[TEST] Cleaning up...\n");
-    g_server_running = 0;
+    set_server_running(0);
     uv_thread_join(&server_tid);
     
     uvbus_free(client);
