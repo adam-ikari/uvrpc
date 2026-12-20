@@ -135,3 +135,18 @@ def test_struct_array_element_with_array_field_is_refused(tmp_path):
     )
     with pytest.raises(ValueError, match='arrays inside a struct-array element'):
         parse(schema)
+
+
+def test_c_keyword_field_name_is_refused(tmp_path):
+    # Field names become struct members, parameters and locals in generated C
+    # (`int int;`, `uint32_t return;` did not compile). The schema itself is
+    # valid FlatBuffers, so only the parser can catch it.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Req { return: uint32; }\n'
+        'table Resp { ok: bool; }\n'
+        'rpc_service S { M(Req):Resp; }\n',
+    )
+    with pytest.raises(ValueError, match='C/C\\+\\+ keyword'):
+        parse(schema)
