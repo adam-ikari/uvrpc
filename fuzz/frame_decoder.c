@@ -42,5 +42,11 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     /* The frame-type probe is reachable before either decoder runs. */
     (void)uvrpc_get_frame_type(data, size);
 
+    /* The server's refusal path reads a msgid before dispatching. It is the
+     * second peer-controlled root probe and had its own out-of-bounds read
+     * once (a 1-byte frame), so it is fuzzed too. */
+    uint32_t fmsgid = 0;
+    (void)uvrpc_frame_msgid_or_zero(data, size, &fmsgid);
+
     return 0;
 }
