@@ -192,8 +192,16 @@ static void scheduler_release(uvasync_scheduler_t* scheduler) {
  * running. Repointing data would hand that callback a scheduler where it
  * expects a semaphore. */
 static void scheduler_semaphore_closed(uv_handle_t* handle) {
-    scheduler_release((uvasync_scheduler_t*)((char*)handle
-        - offsetof(uvasync_scheduler_t, concurrency_limit.async_handle)));
+    uvasync_scheduler_t* scheduler = (uvasync_scheduler_t*)((char*)handle
+        - offsetof(uvasync_scheduler_t, concurrency_limit.async_handle));
+    scheduler->closing = 2;
+    /* A task submitted before destroy() can settle after it: destroy does not
+     * wait. Its completion still runs on this block, so the last task releases
+     * it instead (on_task_complete). Only release here when none is left. */
+    if (scheduler->waitgroup.count > 0) {
+        return;
+    }
+    scheduler_release(scheduler);
 }
 
 /* Queue a close on the handle embedded in this block, carrying the callback
@@ -266,6 +274,10 @@ void uvasync_scheduler_destroy(uvasync_scheduler_t* scheduler) {
         UVASYNC_FREE(scheduler->stats);
         scheduler->stats = NULL;
     }
+
+    /* From here the block is released by whoever sees the last task settle:
+     * see closing in the struct and the two release sites. */
+    scheduler->closing = 1;
 
     /* Queue the close first, so it carries the callback that releases this
      * block. uvrpc_semaphore_cleanup() below queues with a NULL callback and
@@ -356,6 +368,7 @@ static void on_task_permit_acquired(uvrpc_promise_t* permit_promise, void* user_
 
 static void on_task_complete(uvrpc_promise_t* result_promise, void* user_data) {
     task_context_t* task_ctx = (task_context_t*)user_data;
+    uvasync_scheduler_t* scheduler = task_ctx->scheduler;
     
     /* Update statistics (the block is optional, see on_task_permit_acquired) */
     uint64_t now = get_time_ms();
@@ -403,6 +416,13 @@ static void on_task_complete(uvrpc_promise_t* result_promise, void* user_data) {
 
     /* Cleanup task context */
     UVASYNC_FREE(task_ctx);
+
+    /* destroy() already ran and its close completed: this was the last task,
+     * so the block goes now -- the close callback left it for us. Both reads
+     * are of this block, which the waitgroup count has kept alive until here. */
+    if (scheduler->closing == 2 && scheduler->waitgroup.count == 0) {
+        scheduler_release(scheduler);
+    }
 }
 
 /* Shared body of submit(): the public entry point drops the task context,

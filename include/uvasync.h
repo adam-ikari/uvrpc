@@ -284,6 +284,17 @@ struct uvasync_scheduler {
      * semaphore to match and updates this value.
      */
     int concurrency_limit_value;
+    /**
+     * @brief Whether destroy() has run, and whether its close has completed
+     *
+     * 0 = live, 1 = destroy called (close queued), 2 = the close callback ran.
+     * destroy() does not wait for running tasks, and a task that settles later
+     * still runs its completion on this block. The waitgroup count is the
+     * refcount: the close callback releases the block only when no task is
+     * left, and the last task releases it otherwise (see on_task_complete()).
+     * 2 is what tells a task the async handle is really closed.
+     */
+    int closing;
 };
 
 /**

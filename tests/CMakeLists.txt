@@ -1008,6 +1008,50 @@ if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
         TIMEOUT 300)
 endif()
 
+# A task that settles after its scheduler was destroyed. Its completion runs
+# on the scheduler's block, so the close callback must not release that block
+# while a task is outstanding. The plain run usually survives (the block is
+# still mapped); valgrind is what makes it a gate.
+add_executable(scheduler_destroy_pending
+    acceptance/scheduler_destroy_pending.c
+)
+
+target_link_libraries(scheduler_destroy_pending
+    uvrpc
+    pthread
+    m
+    rt
+)
+
+target_include_directories(scheduler_destroy_pending
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../deps/libuv/include
+)
+
+add_test(NAME scheduler_destroy_pending COMMAND scheduler_destroy_pending)
+set_tests_properties(scheduler_destroy_pending PROPERTIES
+    LABELS "acceptance"
+    TIMEOUT 60
+)
+
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
+    add_test(NAME scheduler_destroy_pending_memcheck
+        COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
+            --quiet
+            --error-exitcode=9
+            --leak-check=full
+            --show-leak-kinds=definite
+            --errors-for-leak-kinds=definite
+            $<TARGET_FILE:scheduler_destroy_pending>
+    )
+    set_tests_properties(scheduler_destroy_pending_memcheck PROPERTIES
+        LABELS "memcheck"
+        TIMEOUT 300)
+endif()
+
 # The INPROC half of this test is a use-after-free: the plain run reads the
 # freed block without noticing. Only a checking tool sees it, so the case is
 # only a regression gate when valgrind runs it.
