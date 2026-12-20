@@ -1,0 +1,47 @@
+---
+id: valgrind-gtest-mimalloc-noise
+title: "valgrind 跑 mimalloc 链接的 gtest 二进制会报大量 Mismatched free"
+category: concept
+status: active
+tags: [valgrind, gtest, mimalloc, testing]
+created: "2026-12-20T16:56:30"
+updated: "2026-12-20T16:56:30"
+---
+
+<!-- compiled_truth -->
+## 结论
+
+对链接了 **mimalloc** 的 gtest 二进制跑 valgrind，会报大量
+`Mismatched free() / delete / delete []`。这是 mimalloc 全局接管 `free`
+之后，libstdc++ 内部 `operator new[]` / `operator delete[]` 的配对在
+valgrind 看来变成 new[]/free 不匹配，**不是项目缺陷**。
+
+## 证据（2026-12-20）
+
+- `uvrpc_tests`（Release, mimalloc）：valgrind rc=9，76 条 Mismatched，
+  **0 条 Invalid read/write**，无 definite leak。
+- 最小对照：gtest + mimalloc → 64 条 Mismatched；同一程序不链接 mimalloc → 0 条。
+- 仅有 `std::stringstream` + mimalloc（无 gtest）→ 0 条；需要 gtest 的静态
+  初始化才触发。
+
+## 实践
+
+- 要用 valgrind 检查 C++ 测试二进制，先建 system allocator 配置
+  （`-DUVRPC_ALLOCATOR_DEFAULT=system`），或者写 suppression。
+- 项目的 memcheck ctest 集合刻意只选 C acceptance 测试，正是避开这类噪声；
+  不要把 gtest 二进制加进 memcheck 集合。
+
+
+## Timeline
+
+- time: 2026-12-20T16:56:30
+  kind: decision
+  summary: "Created this page: valgrind 跑 mimalloc 链接的 gtest 二进制会报大量 Mismatched free"
+  source: "2026-12-20 uvrpc_tests valgrind + 最小对照"
+  affects: [valgrind-gtest-mimalloc-noise]
+
+- time: 2026-12-20T16:56:30
+  kind: decision
+  summary: "mimalloc 接管 free 后 valgrind 误判 libstdc++ 的 new[]/delete[] 配对；不是项目缺陷，检查 C++ 测试时用 system allocator"
+  source: "2026-12-20 对照实验"
+  affects: [valgrind-gtest-mimalloc-noise]
