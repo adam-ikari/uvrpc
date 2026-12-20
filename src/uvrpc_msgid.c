@@ -26,7 +26,11 @@ void uvrpc_msgid_ctx_free(uvrpc_msgid_ctx_t* ctx) {
 /* Set initial sequence number (for multi-client scenarios) */
 void uvrpc_msgid_ctx_set_start(uvrpc_msgid_ctx_t* ctx, uint32_t start_seq) {
     if (ctx) {
-        ctx->next_seq = start_seq;
+        /* 0 is reserved for "no id": the server reads a 0 msgid as "this frame
+         * never had one to answer", and uvrpc_msgid_next() already skips it on
+         * wrap. Handing it out as the first id would make that first request
+         * unaddressable on the error path. */
+        ctx->next_seq = start_seq ? start_seq : 1;
     }
 }
 

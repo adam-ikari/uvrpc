@@ -151,3 +151,11 @@ TEST_F(MsgIDTest, SetStartIsHonored) {
     EXPECT_EQ(uvrpc_msgid_next(ctx), 1000u);
     EXPECT_EQ(uvrpc_msgid_next(ctx), 1001u);
 }
+
+/* 0 is reserved for "no id" -- next() skips it on wrap, and the server reads a
+ * 0 msgid as "there is nobody to answer". A start of 0 must not hand it out. */
+TEST_F(MsgIDTest, SetStartZeroKeepsTheReservedValueOut) {
+    uvrpc_msgid_ctx_set_start(ctx, 0);
+    EXPECT_EQ(uvrpc_msgid_next(ctx), 1u);
+    EXPECT_EQ(uvrpc_msgid_next(ctx), 2u);
+}
