@@ -96,10 +96,14 @@ class RPCParser:
         # parsed as a real service and generate code that does not compile.
         content = re.sub(r'/\*.*?\*/', '', content, flags=re.DOTALL)
         content = re.sub(r'//[^\n]*', '', content)
-        # Extract namespace
-        ns_match = re.search(r'namespace\s+(\w+);', content)
+        # Extract namespace. Dotted namespaces are legal FlatBuffers and
+        # flatcc mangles them into underscores for C (foo.bar -> foo_bar);
+        # keeping the dot produced identifiers like foo.bar_Req_t, and the
+        # regex not matching at all produced an empty namespace -- either way
+        # the generated C did not compile.
+        ns_match = re.search(r'namespace\s+([\w.]+);', content)
         if ns_match:
-            self.namespace = ns_match.group(1)
+            self.namespace = ns_match.group(1).replace('.', '_')
 
         self.table_names = set(re.findall(r'table\s+(\w+)\s*\{', content))
         self.enum_names = set(re.findall(r'enum\s+(\w+)\s*:', content))

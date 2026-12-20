@@ -207,3 +207,18 @@ def test_struct_or_union_field_is_refused(tmp_path, decl, field_type):
     )
     with pytest.raises(ValueError, match='unsupported type'):
         parse(schema)
+
+
+def test_dotted_namespace_is_mangled_like_flatcc(tmp_path):
+    # `namespace foo.bar;` is legal FlatBuffers. flatcc names the C types
+    # foo_bar_Req_table_t, so the generator must use foo_bar too -- the
+    # original regex did not match the dotted form at all and the output was
+    # generated with an empty namespace.
+    schema = write_schema(
+        tmp_path,
+        'namespace foo.bar;\n'
+        'table Req { a: int; }\n'
+        'table Resp { b: int; }\n'
+        'rpc_service S { M(Req):Resp; }\n',
+    )
+    assert parse(schema)['namespace'] == 'foo_bar'
