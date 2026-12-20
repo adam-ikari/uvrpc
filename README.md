@@ -5,12 +5,10 @@ A minimalist, high-performance RPC framework built on libuv event loop and FlatB
 [![CI](https://github.com/adam-ikari/uvrpc/actions/workflows/ci.yml/badge.svg)](https://github.com/adam-ikari/uvrpc/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.3-orange.svg)](https://github.com/adam-ikari/uvrpc/releases/tag/v0.1.3)
-<!-- The badge reads the project version, 0.1.3, and links the v0.1.3 release.
-     It once claimed a v1.0.0a that never existed, contradicted the version in
-     CMakeLists.txt, and linked the releases index because no tag existed.
-     v0.1.2 was cut 2026-11-25; v0.1.3 follows 2026-11-26 with case-insensitive
-     handler registration, shared socket framing, and a CI-only performance
-     baseline with the gRPC comparison made informational. -->
+<!-- The badge follows the latest *release* (v0.1.3), not the version being
+     prepared in CMakeLists.txt (0.1.4, unreleased -- see CHANGELOG.md). It
+     once claimed a v1.0.0a that never existed, contradicted CMakeLists.txt,
+     and linked the releases index because no tag existed. -->
 
 ## 🚀 Quick Start
 
@@ -25,10 +23,24 @@ cd uvrpc
 # Configure + build (default: Release, mimalloc allocator)
 ./build.sh
 
-# Run examples
+# Run examples (both default to 127.0.0.1:5555)
 ./dist/bin/simple_server &
 ./dist/bin/simple_client
 ```
+
+Once built, the pair runs in under a second. This is the client's actual output:
+
+```
+[CLIENT] Starting client, connecting to: 127.0.0.1:5555
+[CLIENT] Connected successfully
+[CLIENT] Calling 'add' with params 10 + 20
+[CLIENT] Request sent successfully
+[CLIENT] Result: 10 + 20 = 30
+[CLIENT] Exiting
+```
+
+The long part is the build, not the demo: `./quickstart.sh` does the three steps
+above in one go.
 
 `setup_deps.sh` clones and builds the submodules; `build.sh` runs `cmake -S . -B build`
 with the default allocator. For the system allocator instead of mimalloc, use
