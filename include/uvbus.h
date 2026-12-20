@@ -488,11 +488,8 @@ int uvbus_is_connected(uvbus_t* bus);
  */
 int uvbus_is_server(uvbus_t* bus);
 
-/* Internal transport creation functions (not part of public API) */
-uvbus_transport_t* create_tcp_transport(uvbus_transport_type_t type, uv_loop_t* loop);
-uvbus_transport_t* create_udp_transport(uvbus_transport_type_t type, uv_loop_t* loop);
-uvbus_transport_t* create_ipc_transport(uvbus_transport_type_t type, uv_loop_t* loop);
-uvbus_transport_t* create_inproc_transport(uvbus_transport_type_t type, uv_loop_t* loop);
+/* The transport factories (create_tcp_transport and friends) are internal:
+ * uvbus.c declares and uses them; they are not part of this API. */
 
 /**
  * Free UVBus
