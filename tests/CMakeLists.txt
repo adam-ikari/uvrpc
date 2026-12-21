@@ -1887,3 +1887,14 @@ if(UVRPC_DOCS_BASH AND NOT UVRPC_SANITIZING AND UVRPC_STATIC_LINKING)
         LABELS "acceptance"
         TIMEOUT 300)
 endif()
+
+# examples/README.md must only reference binaries that exist: a README that
+# sends a newcomer to a missing executable is worse than none.
+find_program(UVRPC_README_BASH bash)
+if(UVRPC_README_BASH AND UVRPC_BUILD_EXAMPLES)
+    add_test(NAME examples_readme
+        COMMAND ${UVRPC_README_BASH} ${CMAKE_SOURCE_DIR}/scripts/check_examples_readme.sh)
+    set_tests_properties(examples_readme PROPERTIES
+        LABELS "acceptance"
+        TIMEOUT 60)
+endif()
