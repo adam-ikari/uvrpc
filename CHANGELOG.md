@@ -5,6 +5,48 @@ All notable changes to uvrpc, newest first. The format follows
 SemVer. The version in `CMakeLists.txt` is the one being prepared: it matches
 the latest tag except between a release and the next one.
 
+## [0.1.5] - Unreleased
+
+29 commits since v0.1.4, mostly the test and documentation debt the release
+review turned up.
+
+### Fixed
+
+- The build now works with clang as well as gcc: 77 sources were missing their
+  final newline, the log macros used a GNU variadic extension, and the C++
+  standard was never declared (gtest needs C++17; gcc defaults to gnu++17,
+  clang 14 to gnu++14) (`338a9ec`).
+- `uvrpc_config_set_address()` allocates the new address before freeing the
+  old one: a failed allocation used to leave a config that could no longer
+  create a server (`9936bba`).
+
+### Tests
+
+- `api_index_check`: the API index must match the public headers one to one,
+  carry valid status marks, and every public function must be used somewhere
+  in tests/examples/benchmark (`4940efc`, `d104f15`, `15a92c6`).
+- The 28 `uvrpcc` parser tests run in ctest (`cd63409`).
+- Streamed responses over TCP/IPC, and the pending slot held across
+  `ResponseMore` (`1059520`, `0259d16`).
+- The address prefix selects the transport (`206e42b`); transport lifetime
+  covers TCP/IPC and asserts the loop closes (`617981f`).
+- The examples README may only name binaries that exist and are non-empty
+  (`5e93560`, `90fa17a`).
+- Mutation pins for `set_address` and the stream slot (`dd87af9`, `7594d5f`,
+  `e52383c`).
+
+### Build
+
+- `release_check.sh` also builds the docs site (`3dbe25d`).
+
+### Docs
+
+- `RELEASING.md` (`5a98077`), the API reference pages and their index, and
+  the test READMEs corrected to commands that exist (`bc28064`, `45cb158`,
+  `a662c7b`, `3df0110`, `209aa5f`).
+- The examples README and the header examples corrected (`670ccdc`,
+  `fce3679`, `5d60874`, `8cd93d7`).
+
 ## [0.1.4] - 2026-12-21
 
 298 commits since v0.1.3. Grouped by area; each line names a commit inside

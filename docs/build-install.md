@@ -178,7 +178,7 @@ sudo make install
 - `include/uvrpc_allocator.h` - allocator header
 
 ### Shared and merged libraries
-- `dist/lib/libuvrpc.so.0.1.4` - the shared library (SONAME `libuvrpc.so.0`);
+- `dist/lib/libuvrpc.so.0.1.5` - the shared library (SONAME `libuvrpc.so.0`);
   it embeds libuv, flatcc and mimalloc, so it needs nothing else at link time
 - `dist/lib/libuvrpc_full.a` - the merged static archive: uvrpc plus libuv,
   flatcc (and mimalloc when it is the allocator)
