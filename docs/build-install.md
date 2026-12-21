@@ -177,6 +177,36 @@ sudo make install
 - `include/uvrpc.h` - main header
 - `include/uvrpc_allocator.h` - allocator header
 
+### Shared and merged libraries
+- `dist/lib/libuvrpc.so.0.1.4` - the shared library (SONAME `libuvrpc.so.0`);
+  it embeds libuv, flatcc and mimalloc, so it needs nothing else at link time
+- `dist/lib/libuvrpc_full.a` - the merged static archive: uvrpc plus libuv,
+  flatcc (and mimalloc when it is the allocator)
+
+## Installing
+
+```bash
+cmake --install build --prefix /your/prefix
+```
+
+installs the headers (including libuv's, because the public headers include
+`<uv.h>`), `libuvrpc.a`, the shared library and `libuvrpc_full.a`, plus a CMake
+package config and a pkg-config file.
+
+```cmake
+find_package(uvrpc CONFIG REQUIRED)
+target_link_libraries(app PRIVATE uvrpc::uvrpc_full)   # self-contained
+# or: uvrpc::uvrpc                                   # the shared library
+```
+
+```bash
+# shared library
+cc app.c $(pkg-config --cflags --libs uvrpc) -o app
+```
+
+`libuvrpc.a` alone is not self-contained: link libuv, flatcc and (with the
+default allocator) mimalloc yourself, or use `libuvrpc_full.a`.
+
 ## Running tests
 
 ### Unit tests
