@@ -2,6 +2,14 @@
 
 The UVRPC public API, declared in [`include/uvrpc.h`](https://github.com/adam-ikari/uvrpc/blob/main/include/uvrpc.h) and [`include/uvbus.h`](https://github.com/adam-ikari/uvrpc/blob/main/include/uvbus.h).
 
+For task-oriented pages with compiled examples, see the module pages:
+[Server](/api-reference/server), [Client](/api-reference/client),
+[Session and admission](/api-reference/session),
+[uvasync](/api-reference/uvasync), [Streaming](/api-reference/uvstream),
+[msgid and codec](/api-reference/msgid-codec). The
+[full index](/api-reference/) lists every public function with a
+stable/experimental mark. This page is the older function-by-function walkthrough.
+
 ## Configuration
 
 ### `uvrpc_config_t`
