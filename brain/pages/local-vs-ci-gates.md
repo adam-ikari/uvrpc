@@ -5,13 +5,15 @@ category: reference
 status: active
 tags: [ci, testing, build, valgrind, tsan]
 created: "2026-12-21T16:01:24"
-updated: "2026-12-21T16:01:24"
+updated: "2026-12-21T19:03:26"
 ---
 
 <!-- compiled_truth -->
 ## 结论
 
 `.github/workflows/ci.yml` 的每个 job 都能在本地用一条命令复现（下表均在本机实跑过）。TSan 不在 CI 里，本地需要关闭 ASLR。
+
+> Snapshot of 2026-12-21: `ci.yml` is authoritative. Nothing regenerates this page, so re-read the workflow when it changes.
 
 ## 对照
 
@@ -47,5 +49,11 @@ updated: "2026-12-21T16:01:24"
 - time: 2026-12-21T16:01:24
   kind: decision
   summary: "ci.yml 的每个 job 都有本地等价命令；TSan 不在 CI 里，本地需 setarch -R"
+  source: 2026-12-21
+  affects: [local-vs-ci-gates]
+
+- time: 2026-12-21T19:03:26
+  kind: decision
+  summary: "ci.yml 的每个 job 都有本地等价命令；本页是快照，以 ci.yml 为准"
   source: 2026-12-21
   affects: [local-vs-ci-gates]
