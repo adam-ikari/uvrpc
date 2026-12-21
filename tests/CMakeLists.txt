@@ -374,6 +374,23 @@ add_test(NAME no_globals
 )
 set_tests_properties(no_globals PROPERTIES LABELS "invariant" TIMEOUT 60)
 
+# The uvrpcc parser tests are a separate CI step today, so a local ctest
+# silently skipped them. Run them here when pytest is importable.
+if(UVRPC_DSL_PYTHON)
+    execute_process(
+        COMMAND ${UVRPC_DSL_PYTHON} -c "import pytest"
+        RESULT_VARIABLE _uvrpc_pytest_missing
+        OUTPUT_QUIET ERROR_QUIET)
+    if(_uvrpc_pytest_missing EQUAL 0)
+        add_test(NAME python_parser_tests
+            COMMAND ${UVRPC_DSL_PYTHON} -m pytest tests/python -q)
+        set_tests_properties(python_parser_tests PROPERTIES
+            LABELS "unit"
+            TIMEOUT 120
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    endif()
+endif()
+
 # The API reference index must list exactly what the public headers declare.
 # The script exists; running it by hand was the only thing keeping the two in
 # sync, so make it a gate.
