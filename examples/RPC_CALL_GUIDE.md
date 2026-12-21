@@ -153,7 +153,7 @@ uvbus_config_set_recv_callback(cfg, on_message, ctx);
   mode, and the code generator refuses services named `Broadcast...`
 - `uvbus_broadcast()` is server-side; a client answers with `uvbus_send()` or
   `uvbus_send_to()`
-- See `examples/uvbus_standalone_test.c` for a running publisher/subscriber
+- `uvbus_broadcast()` is exercised by the `uvbus_broadcast_tests` CTest; `examples/uvbus_standalone_test.c` is a running client/server that receives through the recv callback
 
 ---
 
