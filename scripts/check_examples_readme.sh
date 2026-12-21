@@ -20,6 +20,11 @@ while read -r name; do
     if [ ! -x "$BIN/$name" ]; then
         echo "missing example binary: $name (referenced by $README)"
         missing=$((missing + 1))
+    elif [ ! -s "$BIN/$name" ]; then
+        # An interrupted link leaves a 0-byte file, and make may treat it as
+        # up to date afterwards: executable but not runnable.
+        echo "empty example binary: $name (relink it; referenced by $README)"
+        missing=$((missing + 1))
     fi
 done < <(grep -oE 'dist/bin/[A-Za-z0-9_]+' "$README" | sed 's|dist/bin/||' | sort -u)
 
