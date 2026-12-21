@@ -56,14 +56,18 @@ uvrpc_config_t* uvrpc_config_set_loop_registry(uvrpc_config_t* config, uvbus_loo
 uvrpc_config_t* uvrpc_config_set_address(uvrpc_config_t* config, const char* address) {
     if (!config || !address) return NULL;
 
+    /* Allocate first, replace after: freeing the old address before knowing
+     * the new one can be had left a failed setter with no address at all,
+     * discarding a configuration that was still perfectly usable. */
+    char* copy = uvrpc_strdup(address);
+    if (!copy) {
+        return NULL;
+    }
+
     if (config->address) {
         uvrpc_free(config->address);
     }
-
-    config->address = uvrpc_strdup(address);
-    if (!config->address) {
-        return NULL;
-    }
+    config->address = copy;
 
     /* Auto-detect transport type from address prefix */
     if (strncmp(address, "inproc://", 9) == 0) {

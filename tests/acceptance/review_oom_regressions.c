@@ -1495,6 +1495,40 @@ static void test_server_client_table_grow_failure(void) {
     uv_loop_close(&loop);
 }
 
+/* A failed setter must not destroy the state it was replacing. set_address
+ * freed the old address first, so an allocation failure left a config with no
+ * address at all -- one that could no longer create a server. */
+static void test_config_set_address_failure_keeps_old(void) {
+    printf("[OOM32] config set_address failure keeps the previous address\n");
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    uvrpc_config_t* cfg = uvrpc_config_new();
+    check(cfg != NULL, "config created");
+    if (cfg) {
+        uvrpc_config_set_loop(cfg, &loop);
+        check(uvrpc_config_set_address(cfg, "inproc://keep-me") != NULL,
+              "the first address is accepted");
+
+        /* The address copy goes through uvrpc_strdup, which this binary wraps. */
+        fail_strdup = 1;
+        fail_strdup_skip = 0;
+        check(uvrpc_config_set_address(cfg, "inproc://other") == NULL,
+              "the failed set is reported");
+        check(fail_strdup == 0, "the injected failure was consumed");
+
+        /* Creating a server needs the address, so this is the observable
+         * half: it fails if the failed setter threw the old one away. */
+        uvrpc_server_t* server = uvrpc_server_create(cfg);
+        check(server != NULL, "the config is still usable after the failed set");
+        if (server) uvrpc_server_free(server);
+
+        uvrpc_config_free(cfg);
+    }
+    for (int i = 0; i < 20; i++) { if (uv_run(&loop, UV_RUN_NOWAIT) == 0) break; }
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     test_encoder_finalize_failure();
     test_inproc_strdup_failure();
@@ -1525,6 +1559,7 @@ int main(void) {
     test_frame_alloc_failure_keeps_framing();
     test_batch_result_alloc_failure_clears_outputs();
     test_batch_submit_failure_abandons_earlier_tasks();
+    test_config_set_address_failure_keeps_old();
     test_server_client_table_grow_failure();
 
     if (failures == 0) {
