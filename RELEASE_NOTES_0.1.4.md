@@ -52,7 +52,7 @@ cc app.c $(pkg-config --cflags --libs uvrpc) -o app   # shared library
 ```
 
 runs the full CTest suite, a valgrind sample and prints the hash. On this tree:
-303/303 tests, valgrind sample 3/3 clean. The script prints the hash of
+304/304 tests, valgrind sample 3/3 clean. The script prints the hash of
 whatever commit is checked out -- run it on the tag to reproduce the release
 number.
 
