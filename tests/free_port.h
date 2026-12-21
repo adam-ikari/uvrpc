@@ -11,6 +11,12 @@
  * binding, so a caller that hits it should retry; acceptance_free_port_retry()
  * does that and reports a port that a uvrpc server actually managed to bind.
  *
+ * Adoption is partial: retrying only means something when the caller can say
+ * "that port did not bind", and each test's setup has a different shape, so
+ * most callers still probe once and bind directly. The race is against other
+ * processes on the machine, not against ctest itself (tests run one at a time
+ * unless -j is given).
+ *
  * Static header because six scenarios need it and none of them should own a
  * copy of the trick.
  */
