@@ -27,14 +27,16 @@
  * @code
  * // Limit to 10 concurrent RPC calls
  * uvrpc_semaphore_t sem;
- * uvrpc_semaphore_init(&sem, 10);
+ * uvrpc_semaphore_init(&sem, loop, 10);
  * 
  * for (int i = 0; i < 100; i++) {
- *     uvrpc_semaphore_acquire(&sem, loop, on_acquired, &requests[i]);
+ *     uvrpc_promise_t* permit = uvrpc_promise_create(loop);
+ *     uvrpc_promise_then(permit, on_acquired, &requests[i]);
+ *     uvrpc_semaphore_acquire_async(&sem, permit);
  * }
  * 
- * // In callback, make RPC call then release
- * void on_acquired(uvrpc_semaphore_t* sem, void* ctx) {
+ * // In the callback, make RPC call then release
+ * void on_acquired(uvrpc_promise_t* permit, void* ctx) {
  *     request_t* req = (request_t*)ctx;
  *     uvrpc_client_call(client, req->method, req->params, req->size, on_response, req);
  * }
