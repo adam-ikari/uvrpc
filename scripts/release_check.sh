@@ -51,9 +51,24 @@ for name in $SAMPLE; do
 done
 
 echo
+echo "=== docs ==="
+# The site is part of what is released; a dead link fails its build. Skipped
+# when npm or the installed docs dependencies are not there.
+if command -v npm >/dev/null 2>&1 && [ -d "$ROOT/docs/node_modules" ]; then
+    if (cd "$ROOT/docs" && ./build-docs.sh >/dev/null 2>&1); then
+        echo "docs: built"
+    else
+        echo "docs: BUILD FAILED"
+        docs_failed=1
+    fi
+else
+    echo "docs: skipped (no npm or docs/node_modules)"
+fi
+
+echo
 echo "=== summary ==="
 echo "ctest: green"
 echo "valgrind sample: $clean/$total clean"
 echo "hash: $HASH"
 
-[ "$clean" -eq "$total" ]
+[ "$clean" -eq "$total" ] && [ "${docs_failed:-0}" -eq 0 ]
