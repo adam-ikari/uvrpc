@@ -1,6 +1,6 @@
 # Brain Index
 
-_Auto-generated. Last updated 2026-12-21T15:34:44.125Z._
+_Auto-generated. Last updated 2026-12-21T17:01:09.507Z._
 
 - [a-client-must-be-told-its-connection-died](pages/a-client-must-be-told-its-connection-died.md) — category: decision | tags: [client, transport, uvbus, lifecycle, error-reporting] | ## Constraint
 - [async-callback-lifetime-token](pages/async-callback-lifetime-token.md) — category: decision | tags: [libuv, lifetime, async, callback, refcount] | ## Constraint
@@ -36,6 +36,7 @@ _Auto-generated. Last updated 2026-12-21T15:34:44.125Z._
 - [tls-auth-deferred](pages/tls-auth-deferred.md) — category: decision | tags: [security, scope, roadmap] | ## Current state (2026-12-11: mTLS mandatory, minimal capability)
 - [uv-run-once-benchmark-methodology](pages/uv-run-once-benchmark-methodology.md) — category: concept | tags: [benchmark, measurement, methodology] | ## What these numbers measure
 - [uvbus-transport-abstraction](pages/uvbus-transport-abstraction.md) — category: decision | tags: [transport, architecture, uvbus] | UVBus is uvrpc's transport layer: one `uvbus_t` bus object + **one 7-slot vtable**, implemented as peers by 5 transport drivers (tcp / udp /
+- [uvhttp-consumer-integration](pages/uvhttp-consumer-integration.md) — category: reference | tags: [integration, uvhttp, consumer, packaging] | ## 结论
 - [uvrpc-tech-stack-lineage](pages/uvrpc-tech-stack-lineage.md) — category: decision | tags: [serialization, event-loop, lineage] | ## Lineage (every step backed by a commit, not memory)
 - [valgrind-gtest-mimalloc-noise](pages/valgrind-gtest-mimalloc-noise.md) — category: concept | tags: [valgrind, gtest, mimalloc, testing] | ## 结论
 - [zero-threads-locks-globals](pages/zero-threads-locks-globals.md) — category: concept | tags: [constraint, concurrency, architecture] | ## The rule (accurate version)
