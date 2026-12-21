@@ -62,6 +62,7 @@ static void plain_handler(uvrpc_request_t* req, void* ctx) {
 static int chunks_seen;
 static int end_seen;
 static int order_wrong;
+static uvrpc_client_t* stream_client;
 
 static void stream_callback(uvrpc_response_t* resp, void* ctx) {
     (void)ctx;
@@ -70,6 +71,9 @@ static void stream_callback(uvrpc_response_t* resp, void* ctx) {
      * stream delivered out of order or with a chunk repeated. */
     char expected[32];
     if (uvrpc_response_is_stream_more(resp)) {
+        /* A non-final chunk must not release the pending slot or the quota. */
+        check(uvrpc_client_get_pending_count(stream_client) == 1,
+              "the pending slot stays held across MORE frames");
         snprintf(expected, sizeof(expected), "chunk %d", chunks_seen);
         if (!resp->result || resp->result_size != strlen(expected) + 1 ||
             memcmp(resp->result, expected, resp->result_size) != 0) {
@@ -142,12 +146,15 @@ static void run_case(const char* label, const char* address) {
     chunks_seen = 0;
     end_seen = 0;
     order_wrong = 0;
+    stream_client = client;
     check(uvrpc_client_call(client, "stream", NULL, 0, stream_callback, NULL) == UVRPC_OK,
           "streamed call accepted");
     pump(&loop, &end_seen, 2000);
     check(end_seen == 1, "the final response arrived");
     check(chunks_seen == CHUNKS, "every chunk arrived before the end");
     check(order_wrong == 0, "the chunks arrived in order with their own payloads");
+    check(uvrpc_client_get_pending_count(client) == 0,
+          "the pending slot is released after the final frame");
 
     plain_seen = 0;
     check(uvrpc_client_call(client, "plain", NULL, 0, plain_callback, NULL) == UVRPC_OK,
