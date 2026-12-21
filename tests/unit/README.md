@@ -1,20 +1,30 @@
 # Unit Tests
 
-Unit tests for UVRPC components.
+Unit tests for UVRPC components, built as two GoogleTest binaries from this
+directory.
 
-## Running Tests
+## Running
+
+The tests are registered with CTest:
 
 ```bash
-# Run all unit tests
-make test-unit
-
-# Run with Google Test
-./build/tests/unit/unit_tests
+ctest --test-dir build -R 'uvrpc_tests|uvrpc_integration_tests' --output-on-failure
 ```
 
-## Test Coverage
+Or run a binary directly after a build:
 
-- Encoding/decoding
-- Transport layer
-- Client/Server logic
-- Memory management
+```bash
+./dist/bin/uvrpc_tests                  # no libuv needed
+./dist/bin/uvrpc_integration_tests      # needs a loop
+./dist/bin/uvrpc_tests --gtest_filter='MsgIDTest.*'
+```
+
+## What lives where
+
+- `uvrpc_tests` (no libuv): allocator, flatbuffers, msgid, client, server,
+  config, strerror.
+- `uvrpc_integration_tests` (needs libuv): async combinators and the scheduler,
+  primitives (promise, semaphore, waitgroup), retry, uvbus, contexts, client
+  concurrency / guards / retry, server stats and response.
+
+The boundary value suites are described in `BOUNDARY_TEST_README.md`.
