@@ -9,6 +9,8 @@ build-tsan/
 build-grpc/
 build-ubsan/
 build-verify/
+build-clang*/
+build-gate/
 build-rel*/
 dist/
 cmake-build-*/
