@@ -136,23 +136,24 @@ uvrpc_client_call(client, "Method", params, params_size, NULL, NULL);  // NULL c
 
 **API usage**:
 ```c
-// Publisher
-uvrpc_server_publish(server, "Broadcast", message, message_size);
+// Publisher: a uvbus server sends one frame to every connected client
+uvbus_broadcast(server_bus, message, message_size);
 
-// Subscriber
-uvrpc_client_call(client, "Broadcast", params, params_size, callback, ctx);
+// Subscriber: a uvbus client receives it through its recv callback
+uvbus_config_set_recv_callback(cfg, on_message, ctx);
 ```
 
 **Characteristics**:
 - One-to-many communication
 - The publisher does not care how many subscribers there are
 - Subscribers can join/leave at any time
-- The UDP transport is recommended
 
 **Key points**:
-- Use the address format: `udp://224.0.0.1:6000` (multicast address)
-- All subscribers listen on the same address
-- The publisher sends once and every subscriber receives it
+- There is no `uvrpc_server_publish()`: fan-out is a UVBus feature, not an RPC
+  mode, and the code generator refuses services named `Broadcast...`
+- `uvbus_broadcast()` is server-side; a client answers with `uvbus_send()` or
+  `uvbus_send_to()`
+- See `examples/uvbus_standalone_test.c` for a running publisher/subscriber
 
 ---
 
