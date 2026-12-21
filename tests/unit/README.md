@@ -8,8 +8,13 @@ directory.
 The tests are registered with CTest:
 
 ```bash
-ctest --test-dir build -R 'uvrpc_tests|uvrpc_integration_tests' --output-on-failure
+ctest --test-dir build --output-on-failure                     # the whole suite
+ctest --test-dir build -R '^Promises\.' --output-on-failure     # one gtest suite
 ```
+
+GoogleTest cases are registered individually as `Suite.Case`, so filter on
+those names -- the target names `uvrpc_tests` / `uvrpc_integration_tests` match
+no test.
 
 Or run a binary directly after a build:
 
