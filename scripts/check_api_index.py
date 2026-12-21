@@ -19,6 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HEADERS = sorted((ROOT / 'include').glob('*.h'))
 INDEX = ROOT / 'docs' / 'api-reference' / 'index.md'
+# A public function nobody exercises is a hole in the suite, so every declared
+# name has to appear somewhere in these trees.
+USAGE_DIRS = ('tests', 'examples', 'benchmark')
+USAGE_SUFFIXES = {'.c', '.cc', '.cpp', '.h', '.hpp', '.sh', '.py'}
 
 # Declarations are matched per `;`-terminated statement, after comments and
 # preprocessor lines are gone: many span several lines. A typedef is skipped
@@ -46,6 +50,24 @@ def declared_functions():
     return found
 
 
+def usage_text():
+    parts = []
+    for directory in USAGE_DIRS:
+        base = ROOT / directory
+        if not base.exists():
+            continue
+        for path in base.rglob('*'):
+            if path.is_file() and path.suffix in USAGE_SUFFIXES:
+                parts.append(path.read_text(encoding='utf-8', errors='ignore'))
+    return '\n'.join(parts)
+
+
+def unexercised(declared):
+    text = usage_text()
+    return sorted(name for name in declared
+                  if not re.search(r'\b' + re.escape(name) + r'\b', text))
+
+
 def indexed_functions():
     if not INDEX.exists():
         return {}
@@ -67,6 +89,11 @@ def main():
     # The status column is a claim too. TLS is a deferred area by project
     # decision, so every TLS function has to say experimental; anything else
     # must at least be one of the two words.
+    unexercised_names = unexercised(declared)
+    for name in unexercised_names:
+        print('declared but never used by tests/examples/benchmark: {} ({})'
+              .format(name, declared[name]))
+
     status_problems = 0
     if INDEX.exists():
         for line in INDEX.read_text(encoding='utf-8').splitlines():
@@ -86,10 +113,11 @@ def main():
     for name in stale:
         print('indexed but not declared: {}'.format(name))
 
-    print('{} declared, {} indexed, {} missing, {} stale, {} status problem(s)'
+    print('{} declared, {} indexed, {} missing, {} stale, {} status problem(s), '
+          '{} unexercised'
           .format(len(declared), len(indexed), len(missing), len(stale),
-                  status_problems))
-    return 1 if missing or stale or status_problems else 0
+                  status_problems, len(unexercised_names)))
+    return 1 if missing or stale or status_problems or unexercised_names else 0
 
 
 if __name__ == '__main__':
