@@ -1860,7 +1860,9 @@ endif()
 # The API reference examples must compile and run: a page showing code that no
 # longer builds is worse than no page at all.
 find_program(UVRPC_DOCS_BASH bash)
-if(UVRPC_DOCS_BASH)
+# The examples link the merged archive, which is instrumented in sanitizer
+# builds; a plain cc link would have no matching runtime.
+if(UVRPC_DOCS_BASH AND NOT UVRPC_SANITIZING)
     add_test(NAME docs_examples
         COMMAND ${UVRPC_DOCS_BASH} ${CMAKE_SOURCE_DIR}/scripts/check_docs_examples.sh)
     set_tests_properties(docs_examples PROPERTIES
