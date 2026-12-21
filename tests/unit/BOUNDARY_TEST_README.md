@@ -174,7 +174,7 @@ ctest --test-dir build -R boundary_simple --output-on-failure
 ### FlatBuffers encode/decode API
 
 - `uvrpc_encode_request()` - encode a request
-- `uvrpc_decode_frame()` - decode a frame
+- `uvrpc_decode_request()` / `uvrpc_decode_response()` - decode a frame
 - `uvrpc_encode_response()` - encode a response
 - `uvrpc_encode_response_more()` - encode a stream response
 - `uvrpc_encode_error()` - encode an error
