@@ -80,25 +80,42 @@ This suite focuses on unit tests for the streaming response feature, including e
 
 #### Test cases
 
-1. **Stream end detection**
-2. **Stream more detection**
-3. **Frame type field verification**
-4. **NULL response handling**
-5. **Empty response handling**
-6. **Invalid frame type handling**
-7. **Encode request**
-8. **Decode response**
-9. **Encode stream response**
-10. **Encode error response**
-11. **Multi-chunk stream response**
-12. **Single-chunk stream response**
-13. **Empty data stream**
+Six groups, 13 assertions:
+
+1. **Stream end detection** -- type=1 is end, not more
+2. **Stream more detection** -- type=2 is more, not end
+3. **Frame type field** -- Request 0, Response 1, ResponseMore 2
+4. **NULL response handling** -- both checks are safe on NULL
+5. **Empty response handling** -- zero-size result keeps the type decision
+6. **Invalid frame type** -- neither end nor more
 
 #### Test results
 
 ```
-Total tests: 13
-Passed: 13
+13 passed, 0 failed
+```
+
+### 3. Full-stack boundary tests (test_boundary_values.c)
+
+Real client/server traffic on a loop, with the edges exercised end to end:
+10 groups, 138 assertions.
+
+1. **Empty request**
+2. **Maximum request size**
+3. **Single-byte request**
+4. **NULL params**
+5. **Zero-length response**
+6. **Stream with a single chunk**
+7. **Stream with many chunks**
+8. **Oneway with a NULL callback**
+9. **Ring at the maximum pending callbacks**
+10. **Error response**
+
+#### Test results
+
+```
+Total tests: 138
+Passed: 138
 Failed: 0
 ```
 
