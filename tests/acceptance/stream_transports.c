@@ -105,7 +105,9 @@ static void pump(uv_loop_t* loop, int* condition, int turns) {
     }
 }
 
-static void run_case(const char* label, const char* address) {
+/* Returns 1 when the case ran, 0 when the server could not bind -- the port
+ * may have been taken between probe and bind, and the caller retries. */
+static int run_case(const char* label, const char* address) {
     printf("-- %s (%s)\n", label, address);
 
     uv_loop_t loop;
@@ -113,7 +115,7 @@ static void run_case(const char* label, const char* address) {
     if (uv_loop_init(&loop) != 0) {
         printf("FAIL: uv_loop_init\n");
         failures++;
-        return;
+        return 0;
     }
     uv_timer_init(&loop, &watchdog);
     uv_timer_start(&watchdog, watchdog_cb, WATCHDOG_MS, 0);
@@ -132,14 +134,22 @@ static void run_case(const char* label, const char* address) {
         uv_close((uv_handle_t*)&watchdog, NULL);
         uv_run(&loop, UV_RUN_NOWAIT);
         uv_loop_close(&loop);
-        return;
+        return 0;
     }
 
     check(uvrpc_server_register(server, "stream", stream_handler, NULL) == UVRPC_OK,
           "stream handler registered");
     check(uvrpc_server_register(server, "plain", plain_handler, NULL) == UVRPC_OK,
           "plain handler registered");
-    check(uvrpc_server_start(server) == UVRPC_OK, "server started");
+    if (uvrpc_server_start(server) != UVRPC_OK) {
+        /* Not a failure: the probed port may have been taken in between. */
+        uvrpc_client_free(client);
+        uvrpc_server_free(server);
+        uv_close((uv_handle_t*)&watchdog, NULL);
+        uv_run(&loop, UV_RUN_NOWAIT);
+        uv_loop_close(&loop);
+        return 0;
+    }
     check(uvrpc_client_connect(client) == UVRPC_OK, "connect accepted");
     for (int i = 0; i < 50; i++) uv_run(&loop, UV_RUN_NOWAIT);
 
@@ -172,22 +182,26 @@ static void run_case(const char* label, const char* address) {
         printf("FAIL: uv_loop_close did not return 0 -- a handle was never closed\n");
         failures++;
     }
+    return 1;
+}
+
+static int try_tcp_port(int port) {
+    char address[64];
+    snprintf(address, sizeof(address), "tcp://127.0.0.1:%d", port);
+    return run_case("tcp", address);
 }
 
 int main(void) {
-    char tcp_address[64];
     char ipc_address[64];
 
     setvbuf(stdout, NULL, _IONBF, 0);
 
-    int port = acceptance_free_port();
-    check(port > 0, "a free port");
-    snprintf(tcp_address, sizeof(tcp_address), "tcp://127.0.0.1:%d", port);
     snprintf(ipc_address, sizeof(ipc_address), "ipc:///tmp/uvrpc_stream_%d.sock",
              (int)getpid());
     unlink(ipc_address + strlen("ipc://"));
 
-    run_case("tcp", tcp_address);
+    check(acceptance_free_port_retry(try_tcp_port) > 0,
+          "the TCP case got a port it could bind");
     run_case("ipc", ipc_address);
     unlink(ipc_address + strlen("ipc://"));
 
