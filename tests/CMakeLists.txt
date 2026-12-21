@@ -1856,3 +1856,14 @@ if(TARGET uvrpc_merged AND UVRPC_STATIC_LINKING)
         LABELS "acceptance"
         TIMEOUT 60)
 endif()
+
+# The API reference examples must compile and run: a page showing code that no
+# longer builds is worse than no page at all.
+find_program(UVRPC_DOCS_BASH bash)
+if(UVRPC_DOCS_BASH)
+    add_test(NAME docs_examples
+        COMMAND ${UVRPC_DOCS_BASH} ${CMAKE_SOURCE_DIR}/scripts/check_docs_examples.sh)
+    set_tests_properties(docs_examples PROPERTIES
+        LABELS "acceptance"
+        TIMEOUT 300)
+endif()
