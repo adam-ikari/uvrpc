@@ -28,13 +28,17 @@
  * collides with the UVRPC_ERROR enum value below. Use UVRPC_LOG_ERROR for
  * always-on error/warning logging, UVRPC_LOG_DEBUG (or the legacy UVRPC_LOG
  * alias) for trace output that compiles out unless -DUVRPC_DEBUG is set. */
+/* The whole argument list is one __VA_ARGS__: `fmt, ##__VA_ARGS__` is a GNU
+ * extension (clang -Wpedantic rejects it under -Werror) and this form is plain
+ * C99. Every call site passes a string literal as the format, which is what
+ * makes the adjacent-literal concatenation below valid. */
 #ifdef UVRPC_DEBUG
-#define UVRPC_LOG_DEBUG(fmt, ...) fprintf(stderr, "[DEBUG] " fmt "\n", ##__VA_ARGS__)
+#define UVRPC_LOG_DEBUG(...) fprintf(stderr, "[DEBUG] " __VA_ARGS__)
 #else
-#define UVRPC_LOG_DEBUG(fmt, ...) ((void)0)
+#define UVRPC_LOG_DEBUG(...) ((void)0)
 #endif
-#define UVRPC_LOG(fmt, ...) UVRPC_LOG_DEBUG(fmt, ##__VA_ARGS__)
-#define UVRPC_LOG_ERROR(fmt, ...) fprintf(stderr, "[ERROR] " fmt "\n", ##__VA_ARGS__)
+#define UVRPC_LOG(...) UVRPC_LOG_DEBUG(__VA_ARGS__)
+#define UVRPC_LOG_ERROR(...) fprintf(stderr, "[ERROR] " __VA_ARGS__)
 
 #ifdef __cplusplus
 extern "C" {

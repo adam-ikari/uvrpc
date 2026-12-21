@@ -3,6 +3,10 @@ project(uvrpc VERSION 0.1.4 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+# gtest needs C++17 (string_view, *_v traits). gcc defaults to gnu++17, clang 14
+# to gnu++14, so leaving it unset made the build depend on the compiler.
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Default to Release if not specified
 if(NOT CMAKE_BUILD_TYPE)

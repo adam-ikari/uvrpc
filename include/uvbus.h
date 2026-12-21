@@ -32,13 +32,16 @@
  * collides with the UVBUS_ERROR enum value below. Use UVBUS_LOG_ERROR for
  * always-on error/warning logging, UVBUS_LOG_DEBUG (or the legacy UVBUS_LOG
  * alias) for trace output that compiles out unless -DUVBUS_DEBUG is set. */
+/* Same shape as UVRPC_LOG in uvrpc.h: the whole list is one __VA_ARGS__
+ * because `fmt, ##__VA_ARGS__` is a GNU extension clang rejects under
+ * -Wpedantic -Werror. Call sites pass a string literal as the format. */
 #ifdef UVBUS_DEBUG
-#define UVBUS_LOG_DEBUG(fmt, ...) fprintf(stderr, "[UVBUS] " fmt "\n", ##__VA_ARGS__)
+#define UVBUS_LOG_DEBUG(...) fprintf(stderr, "[UVBUS] " __VA_ARGS__)
 #else
-#define UVBUS_LOG_DEBUG(fmt, ...) ((void)0)
+#define UVBUS_LOG_DEBUG(...) ((void)0)
 #endif
-#define UVBUS_LOG(fmt, ...) UVBUS_LOG_DEBUG(fmt, ##__VA_ARGS__)
-#define UVBUS_LOG_ERROR(fmt, ...) fprintf(stderr, "[ERROR] " fmt "\n", ##__VA_ARGS__)
+#define UVBUS_LOG(...) UVBUS_LOG_DEBUG(__VA_ARGS__)
+#define UVBUS_LOG_ERROR(...) fprintf(stderr, "[ERROR] " __VA_ARGS__)
 
 #ifdef __cplusplus
 extern "C" {
