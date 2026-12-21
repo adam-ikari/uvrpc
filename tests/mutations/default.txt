@@ -212,3 +212,6 @@ stream-frame-type-kept|uvrpc_client.c|        resp.frame_type = frame_type;|    
 batch-submit-failure-stops|uvasync.c|                          promises[i], &contexts[i]);\n        if (ret != UVASYNC_OK) {\n            break;|                          promises[i], &contexts[i]);\n        if (ret != UVASYNC_OK) {\n            continue;|NoFilter|review_oom_regressions
 client-conn-close-clears-state|uvrpc_client.c|    UVRPC_LOG("client_conn_closed: client=%p", (void*)client);\n    client->is_connected = 0;|    UVRPC_LOG("client_conn_closed: client=%p", (void*)client);|NoFilter|read_buffer_overflow
 address-prefix-detection|uvrpc_config.c|    } else if (strncmp(address, "ipc://", 6) == 0) {|    } else if (strncmp(address, "ipcc://", 6) == 0) {|UVRPCConfigTest.AddressPrefixSelectsTheTransport|uvrpc_tests
+
+# A failed setter must not discard the old address (OOM32).
+config-address-keeps-old|uvrpc_config.c|    char* copy = uvrpc_strdup(address);\n    if (!copy) {\n        return NULL;\n    }\n\n    if (config->address) {\n        uvrpc_free(config->address);\n    }\n    config->address = copy;|    if (config->address) {\n        uvrpc_free(config->address);\n    }\n    config->address = uvrpc_strdup(address);|NoFilter|review_oom_regressions
