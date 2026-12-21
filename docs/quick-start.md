@@ -39,7 +39,18 @@ To use the system allocator instead: `cmake -S . -B build -DUVRPC_ALLOCATOR_DEFA
 ./dist/bin/simple_client
 ```
 
-You should see a request/response round-trip. Congratulations — that's UVRPC.
+Both default to `127.0.0.1:5555`. The client prints the round trip:
+
+```
+[CLIENT] Starting client, connecting to: 127.0.0.1:5555
+[CLIENT] Connected successfully
+[CLIENT] Calling 'add' with params 10 + 20
+[CLIENT] Request sent successfully
+[CLIENT] Result: 10 + 20 = 30
+[CLIENT] Exiting
+```
+
+Congratulations — that's UVRPC.
 
 That example talks to the wire format by hand. For the path a real project
 takes — your own schema, generated bindings, a server and a client that are
@@ -49,6 +60,8 @@ separate programs — see [A Complete Application: KV Service](/guide/kv-example
 ./dist/bin/kv_server &
 ./dist/bin/kv_client          # exits non-zero if any check fails
 ```
+
+The client ends with `kv_client: 0 failure(s)` when every check passed.
 
 ## Core concepts
 
