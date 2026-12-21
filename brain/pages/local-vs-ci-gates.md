@@ -5,7 +5,7 @@ category: reference
 status: active
 tags: [ci, testing, build, valgrind, tsan]
 created: "2026-12-21T16:01:24"
-updated: "2026-12-21T19:03:26"
+updated: "2026-12-21T23:34:44"
 ---
 
 <!-- compiled_truth -->
@@ -30,6 +30,7 @@ updated: "2026-12-21T19:03:26"
 | fuzz | `clang -fsanitize=fuzzer,address,undefined ... fuzz/frame_decoder.c`（命令见 ci.yml 的 fuzz job） |
 | docs | `docs/build-docs.sh` |
 | benchmark workflow | `dist/bin/perf_benchmark` + `benchmark/check_baseline.py`（比例门） |
+| （CI 无此 job）clang | `cmake -S . -B build-clang -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DUVRPC_BUILD_TESTS=ON && cmake --build build-clang -j && ctest --test-dir build-clang`（2026-12-21 实测 308/308；抓出过换行/GNU 宏/C++17 三处问题） |
 
 ## 注意
 
@@ -56,4 +57,16 @@ updated: "2026-12-21T19:03:26"
   kind: decision
   summary: "ci.yml 的每个 job 都有本地等价命令；本页是快照，以 ci.yml 为准"
   source: 2026-12-21
+  affects: [local-vs-ci-gates]
+
+- time: 2026-12-21T23:34:17
+  kind: decision
+  summary: "ci.yml 的每个 job 都有本地等价命令；clang 构建不在 CI 里但在本地跑过；本页是快照，以 ci.yml 为准"
+  source: "2026-12-21 clang 构建"
+  affects: [local-vs-ci-gates]
+
+- time: 2026-12-21T23:34:44
+  kind: decision
+  summary: "ci.yml 的每个 job 都有本地等价命令；clang 构建不在 CI 里但在本地跑过；本页是快照，以 ci.yml 为准"
+  source: "2026-12-21 clang 构建"
   affects: [local-vs-ci-gates]
