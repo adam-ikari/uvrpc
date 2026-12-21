@@ -243,3 +243,19 @@ target_include_directories(test_transport_lifetime
 add_test(NAME test_transport_lifetime COMMAND test_transport_lifetime)
 set_tests_properties(test_transport_lifetime PROPERTIES TIMEOUT 30)
 
+# Teardown ordering is exactly where errors are invisible without a checker.
+if(UVRPC_VALGRIND_EXECUTABLE AND NOT UVRPC_SANITIZING)
+    add_test(NAME test_transport_lifetime_memcheck
+        COMMAND ${UVRPC_VALGRIND_EXECUTABLE}
+            --quiet
+            --error-exitcode=9
+            --leak-check=full
+            --show-leak-kinds=definite
+            --errors-for-leak-kinds=definite
+            $<TARGET_FILE:test_transport_lifetime>
+    )
+    set_tests_properties(test_transport_lifetime_memcheck PROPERTIES
+        LABELS "memcheck"
+        TIMEOUT 300)
+endif()
+

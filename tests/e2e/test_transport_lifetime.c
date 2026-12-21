@@ -9,13 +9,58 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include <uv.h>
 #include "../../include/uvrpc.h"
 #include "../../include/uvbus.h"
+#include "../free_port.h"
 
 static int got=0;
 static void s_recv(const uint8_t* d, size_t s, void* c, void* sx){(void)d;(void)s;(void)c;(void)sx;got++;}
 static void c_recv(const uint8_t* d, size_t s, void* c, void* sx){(void)d;(void)s;(void)c;(void)sx;got++;}
+
+/* Same ordering on a transport with handles: free the server first, then the
+ * client, and require the loop to close cleanly. */
+static int socket_server_freed_first(const char* label,const char* address,
+                                     uvbus_transport_type_t type){
+    uv_loop_t loop={0};
+    uv_loop_init(&loop);
+
+    uvbus_config_t* sc=uvbus_config_new();
+    uvbus_config_set_loop(sc,&loop);
+    uvbus_config_set_address(sc,address);
+    uvbus_config_set_transport(sc,type);
+    uvbus_config_set_recv_callback(sc,s_recv,NULL);
+    uvbus_t* sb=uvbus_server_new(sc);
+
+    uvbus_config_t* cc=uvbus_config_new();
+    uvbus_config_set_loop(cc,&loop);
+    uvbus_config_set_address(cc,address);
+    uvbus_config_set_transport(cc,type);
+    uvbus_config_set_recv_callback(cc,c_recv,NULL);
+    uvbus_t* cb=uvbus_client_new(cc);
+
+    int rc=0;
+    if(!sb||!cb){printf("%s creation failed\n",label);rc=1;goto out;}
+    if(uvbus_listen(sb)!=UVBUS_OK){printf("%s listen failed\n",label);rc=1;goto out;}
+    if(uvbus_connect(cb)!=UVBUS_OK){printf("%s connect failed\n",label);rc=1;goto out;}
+    /* Socket connects complete on the loop, unlike the in-process ones. */
+    for(int i=0;i<20;i++) uv_run(&loop,UV_RUN_NOWAIT);
+
+    uvbus_free(sb);
+    sb=NULL;
+    uvbus_free(cb);
+    cb=NULL;
+    for(int i=0;i<100;i++){ if(uv_run(&loop,UV_RUN_NOWAIT)==0) break; }
+    if(uv_loop_close(&loop)!=0){printf("%s loop did not close\n",label);rc=1;}
+    else printf("%s server-freed-first: OK\n",label);
+out:
+    if(sb) uvbus_free(sb);
+    if(cb) uvbus_free(cb);
+    uvbus_config_free(sc);
+    uvbus_config_free(cc);
+    return rc;
+}
 
 int main(void){
     uv_loop_t loop={0};
@@ -54,7 +99,7 @@ int main(void){
     uvbus_loop_registry_free(reg);
     /* run loop to process any pending close callbacks */
     for(int i=0;i<10;i++) uv_run(&loop,UV_RUN_NOWAIT);
-    uv_loop_close(&loop);
+    if(uv_loop_close(&loop)!=0){printf("INPROC loop did not close\n");return 1;}
     printf("INPROC server-freed-first: OK (no crash/double-free)\n");
 
     /* SAMELOOP same test */
@@ -84,7 +129,22 @@ int main(void){
     uvbus_config_free(c2);
     uvbus_loop_registry_free(reg2);
     for(int i=0;i<10;i++) uv_run(&loop2,UV_RUN_NOWAIT);
-    uv_loop_close(&loop2);
+    if(uv_loop_close(&loop2)!=0){printf("SAMELOOP loop did not close\n");return 1;}
     printf("SAMELOOP server-freed-first: OK (no crash/double-free)\n");
+
+    /* The socket transports own real libuv handles, so the same ordering is
+     * more dangerous there and the loop close is the observable: a leaked or
+     * double-closed handle makes uv_loop_close fail. */
+    char tcp_address[64];
+    int port=acceptance_free_port();
+    if(port<=0){printf("no free port\n");return 1;}
+    snprintf(tcp_address,sizeof(tcp_address),"tcp://127.0.0.1:%d",port);
+    if(socket_server_freed_first("TCP",tcp_address,UVBUS_TRANSPORT_TCP)!=0)return 1;
+
+    char ipc_address[64];
+    snprintf(ipc_address,sizeof(ipc_address),"ipc:///tmp/uvrpc_lifetime_%d.sock",(int)getpid());
+    unlink(ipc_address+6);
+    if(socket_server_freed_first("IPC",ipc_address,UVBUS_TRANSPORT_IPC)!=0)return 1;
+    unlink(ipc_address+6);
     return 0;
 }
