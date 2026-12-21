@@ -182,11 +182,11 @@ reports no error and exits 0, and no build configuration can observe it. Free po
 
 The RPC layer has no "publish-subscribe" API; broadcast is a transport-layer capability: `uvbus_broadcast()`
 (`include/uvbus.h`). The publisher does not care how many subscribers there are, and subscribers can come and go at any time; UDP is its typical use.
-For a reference implementation see `examples/scenario_4_broadcast_mode.c` (currently not in the build targets, see below).
+For a reference implementation see `examples/scenario_4_broadcast_mode.c`.
 
 ## Scenario demos and uvbus-level examples
 
-These 13 previously had no build targets, i.e. "nobody compiled them again after they were written". They run, but have no output description; below is
+These 14 previously had no build targets, i.e. "nobody compiled them again after they were written". They run, but have no output description; below is
 what each of them is for.
 
 | Example | Description |
