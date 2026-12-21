@@ -145,3 +145,27 @@ TEST_F(UVRPCConfigTest, SetLoop) {
     
     EXPECT_EQ(0, uv_loop_close(&loop));
 }
+/* The address prefix selects the transport, and an address without a known
+ * prefix keeps the current one. Nothing asserted either half before: a
+ * regression here would send a request to the wrong transport driver.
+ */
+TEST_F(UVRPCConfigTest, AddressPrefixSelectsTheTransport) {
+    struct {
+        const char* address;
+        uvbus_transport_type_t expected;
+    } cases[] = {
+        {"tcp://127.0.0.1:5555", UVBUS_TRANSPORT_TCP},
+        {"udp://127.0.0.1:5555", UVBUS_TRANSPORT_UDP},
+        {"ipc:///tmp/uvrpc_test.sock", UVBUS_TRANSPORT_IPC},
+        {"inproc://name", UVBUS_TRANSPORT_INPROC},
+        {"sameloop://name", UVBUS_TRANSPORT_SAMELOOP},
+    };
+    for (const auto& c : cases) {
+        ASSERT_NE(uvrpc_config_set_address(config, c.address), nullptr) << c.address;
+        EXPECT_EQ(config->transport, c.expected) << c.address;
+    }
+
+    /* No known prefix: the transport set last stays. */
+    ASSERT_NE(uvrpc_config_set_address(config, "127.0.0.1:5555"), nullptr);
+    EXPECT_EQ(config->transport, UVBUS_TRANSPORT_SAMELOOP);
+}

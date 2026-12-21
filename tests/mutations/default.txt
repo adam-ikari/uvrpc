@@ -211,3 +211,4 @@ stream-frame-type-kept|uvrpc_client.c|        resp.frame_type = frame_type;|    
 # half-owned.
 batch-submit-failure-stops|uvasync.c|                          promises[i], &contexts[i]);\n        if (ret != UVASYNC_OK) {\n            break;|                          promises[i], &contexts[i]);\n        if (ret != UVASYNC_OK) {\n            continue;|NoFilter|review_oom_regressions
 client-conn-close-clears-state|uvrpc_client.c|    UVRPC_LOG("client_conn_closed: client=%p", (void*)client);\n    client->is_connected = 0;|    UVRPC_LOG("client_conn_closed: client=%p", (void*)client);|NoFilter|read_buffer_overflow
+address-prefix-detection|uvrpc_config.c|    } else if (strncmp(address, "ipc://", 6) == 0) {|    } else if (strncmp(address, "ipcc://", 6) == 0) {|UVRPCConfigTest.AddressPrefixSelectsTheTransport|uvrpc_tests
