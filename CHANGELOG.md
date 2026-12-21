@@ -5,9 +5,9 @@ All notable changes to uvrpc, newest first. The format follows
 SemVer. The version in `CMakeLists.txt` is the one being prepared: it matches
 the latest tag except between a release and the next one.
 
-## [0.1.4] - Unreleased
+## [0.1.4] - 2026-12-21
 
-286 commits since v0.1.3. Grouped by area; each line names a commit inside
+298 commits since v0.1.3. Grouped by area; each line names a commit inside
 `git log v0.1.3..HEAD`, which is the complete list.
 
 ### Fixed
@@ -44,6 +44,14 @@ the latest tag except between a release and the next one.
 - TSan builds runnable with `setarch -R` on hosts with high ASLR entropy
   (`e1d1588`).
 - A minimal microservice composition example (`5bd4c83`).
+- Install rules, a CMake package config and a relocatable pkg-config file:
+  `find_package(uvrpc CONFIG)` gives `uvrpc::uvrpc_full` and `uvrpc::uvrpc`
+  (`8599ecc`).
+- `scripts/release_check.sh`: the suite, a valgrind sample and the hash in
+  one command (`7b7c885`).
+- API reference under `docs/api-reference/`: six module pages with compiled
+  examples and an index checked against the public headers by ctest
+  (`5fe7eed`, `54824f7`, `d104f15`).
 
 ### Tests
 
