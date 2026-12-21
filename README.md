@@ -4,11 +4,12 @@ A minimalist, high-performance RPC framework built on libuv event loop and FlatB
 
 [![CI](https://github.com/adam-ikari/uvrpc/actions/workflows/ci.yml/badge.svg)](https://github.com/adam-ikari/uvrpc/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.3-orange.svg)](https://github.com/adam-ikari/uvrpc/releases/tag/v0.1.3)
-<!-- The badge follows the latest *release* (v0.1.3), not the version being
-     prepared in CMakeLists.txt (0.1.4, unreleased -- see CHANGELOG.md). It
-     once claimed a v1.0.0a that never existed, contradicted CMakeLists.txt,
-     and linked the releases index because no tag existed. -->
+[![Version](https://img.shields.io/badge/version-0.1.4-orange.svg)](https://github.com/adam-ikari/uvrpc/releases)
+<!-- The badge shows the version CMakeLists.txt prepares (0.1.4) and links the
+     releases index: the v0.1.4 tag is not published yet, so a tag URL would be
+     a dead link. Point it at /releases/tag/v0.1.4 once the tag is pushed.
+     It once claimed a v1.0.0a that never existed and contradicted
+     CMakeLists.txt. -->
 
 ## 🚀 Quick Start
 

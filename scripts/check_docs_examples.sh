@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compile and run every example under docs/api-reference/examples/ against the
 # merged archive -- the same way the pages say they were built -- and require
-# the loop to close cleanly (each example prints "loop close=0").
+# the loop to close cleanly (examples that own one print "loop close=0").
 #
 # Run from anywhere after a build: scripts/check_docs_examples.sh
 set -euo pipefail
