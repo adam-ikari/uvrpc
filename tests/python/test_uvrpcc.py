@@ -312,3 +312,19 @@ def test_oneway_attribute_belongs_to_its_own_declaration(tmp_path):
     methods = parse(schema)['services'][0]['methods']
     assert methods[0]['is_oneway']
     assert not methods[1]['is_oneway']
+
+
+def test_alias_vector_types_resolve_to_flatcc_names(tmp_path):
+    # [float32] used to fall back to flatbuffers_float32, a typedef flatcc does
+    # not define (it is flatbuffers_float), so the generated code for a response
+    # vector did not compile.
+    schema = write_schema(
+        tmp_path,
+        'namespace probe;\n'
+        'table Req { xs: [float32]; ys: [int8]; }\n'
+        'table Resp { ok: bool; }\n'
+        'rpc_service S { M(Req):Resp; }\n',
+    )
+    fields = {f['name']: f for f in parse(schema)['tables']['Req']}
+    assert fields['xs']['flatcc_vec_type'] == 'flatbuffers_float'
+    assert fields['ys']['flatcc_vec_type'] == 'flatbuffers_int8'

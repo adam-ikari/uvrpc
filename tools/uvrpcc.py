@@ -320,6 +320,15 @@ class RPCParser:
                     'float': 'flatbuffers_float',
                     'double': 'flatbuffers_double',
                     'bool': 'flatbuffers_uint8',
+                    # The alias spellings from type_mapping. flatcc has no
+                    # flatbuffers_float32/float64 typedef, so the fallback
+                    # ('flatbuffers_' + base) named one that does not exist.
+                    'int8': 'flatbuffers_int8',
+                    'uint8': 'flatbuffers_uint8',
+                    'int16': 'flatbuffers_int16',
+                    'uint16': 'flatbuffers_uint16',
+                    'float32': 'flatbuffers_float',
+                    'float64': 'flatbuffers_double',
                 }
                 if not is_array:
                     flatcc_vec_type = None
